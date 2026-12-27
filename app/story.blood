@@ -1,0 +1,130 @@
+/// An artist's full biography.
+namespace ownplayer.app
+
+const STORY_SIDE_W: f32 = 270.0
+const STORY_GAP: f32 = 44.0
+const TIMELINE_ACROSS: u64 = 5
+
+fn story(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let who: view Person = a.online.person
+    let left = std.num.max(a.page_w() - STORY_SIDE_W - STORY_GAP, 280.0)
+    v.scroll("page", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets { left: PAD, top: TOP, right: PAD, bottom: PAD } }) { mut v =>
+        v.row("up", ui.Box { h: .Fixed { pt: 38.0 } }) { mut v => pill(mut v, "back", who.artist.name, .Some(.Back), false, 38.0, t, .Open { page: .Artists, key: a.at.open.clone() }) }
+        v.row("columns", ui.Box { w: .Fill, h: .Hug, gap: STORY_GAP }) { mut v =>
+            v.col("text", ui.Box { w: .Fixed { pt: left }, h: .Hug, gap: 14.0 }) { mut v =>
+                words(mut v, "name", who.artist.name, .Fill, 46.0, ui.FACE_BOLD, t.text)
+                match who.profile {
+                    .Found { it } => told(it, left, t, mut v)
+                    _ => untold(who, t, mut v)
+                }
+            }
+            v.col("side", ui.Box { w: .Fixed { pt: STORY_SIDE_W }, h: .Hug, gap: 16.0 }) { mut v =>
+                for g in a.artists { if g.key == a.at.open { picture(mut v, "photo", a, a.portrait_of(g), g.songs[0], STORY_SIDE_W, 18.0); break } }
+                if who.profile is .Found { it } { aside(it, t, mut v) }
+            }
+        }
+    }
+}
+
+priv fn untold(who: Person, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if who.bio is .Some(b) { paragraph(mut v, "short", b.text, 600.0, 16.5, ui.FACE_REGULAR, t.text) }
+    let note = match who.profile {
+        .Looking => match who.stage { .Story => "Reading about ${who.artist.name}", .Facts => "Looking up dates, members and places", .Releases => "Looking up releases" }
+        .Nothing => "Nobody seems to have written about ${who.artist.name} yet."
+        .Failed => "The sources can't be reached right now."
+        _ => "The full biography hasn't been looked up."
+    }
+    words(mut v, "note", note, .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+    if !(who.profile is .Looking) { v.row("ask", ui.Box { h: .Fixed { pt: 42.0 } }) { mut v => pill(mut v, "look", "Look it up", .Some(.Search), true, 42.0, t, .Online { step: .Story }) } }
+}
+
+priv fn told(p: ownplayer.online.profile.Profile, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let wide = std.num.min(w, 600.0)
+    if p.sections.is_empty() { paragraph(mut v, "summary", p.summary, wide, 16.5, ui.FACE_REGULAR, t.text) }
+    for i in 0..p.sections.len() {
+        v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+            if !p.sections[i].heading.is_empty() { section(mut v, "heading", p.sections[i].heading, t) }
+            for n in 0..p.sections[i].paragraphs.len() { paragraph(mut v, "p$n", p.sections[i].paragraphs[n], wide, 16.5, ui.FACE_REGULAR, t.text) }
+        }
+    }
+    if !p.career.is_empty() { timeline(p.career, w, t, mut v) }
+    if !p.releases.is_empty() { releases(p.releases, t, mut v) }
+}
+
+priv fn timeline(events: [ownplayer.online.profile.Event], w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.spacer("timeline_space", .Fill, .Fixed { pt: 8.0 })
+    section(mut v, "timeline", "Career timeline", t)
+    let each = (w - 14.0 * (TIMELINE_ACROSS - 1).to_f32()) / TIMELINE_ACROSS.to_f32()
+    let row: u64 = 0
+    while row * TIMELINE_ACROSS < events.len() {
+        let rule = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.accent)) })
+        v.rect("rule$row", ui.Box { w: .Fill, h: .Fixed { pt: 3.0 }, style: rule })
+        v.row("events$row", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+            for i in (row * TIMELINE_ACROSS)..std.num.min((row + 1) * TIMELINE_ACROSS, events.len()) {
+                let e: view ownplayer.online.profile.Event = events[i]
+                v.col_ix(i, ui.Box { w: .Fixed { pt: each }, h: .Hug, gap: 2.0 }) { mut v =>
+                    words(mut v, "date", ownplayer.online.profile.show_date(e.date), .Fill, 17.0, ui.FACE_BOLD, t.text)
+                    words(mut v, "title", e.title, .Fill, 13.0, ui.FACE_SEMIBOLD, t.text)
+                    if !e.detail.is_empty() { paragraph(mut v, "detail", e.detail, each, 13.0, ui.FACE_REGULAR, t.soft) }
+                }
+            }
+        }
+        row += 1
+    }
+}
+
+const RELEASES_SHOWN: u64 = 60
+
+priv fn releases(all: [ownplayer.online.profile.Release], t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.spacer("releases_space", .Fill, .Fixed { pt: 8.0 })
+    section(mut v, "releases", "Releases", t)
+    v.col("list", ui.Box { w: .Fill, h: .Hug }) { mut v => for i in 0..std.num.min(all.len(), RELEASES_SHOWN) { release(i, all[i], t, mut v) } }
+    if all.len() > RELEASES_SHOWN { words(mut v, "more", "and ${all.len() - RELEASES_SHOWN} more", .Fill, 13.0, ui.FACE_REGULAR, t.soft) }
+}
+
+priv fn release(i: u64, r: ownplayer.online.profile.Release, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ownplayer.themes.ink(t.hover)) })
+    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 12.0, align: .Center, style: st }) { mut v =>
+        if !r.page.is_empty() { v.on_click(.Online { step: .Visit { url: r.page.clone() } }) }
+        words(mut v, "year", ownplayer.online.profile.show_date(r.date), .Fixed { pt: 140.0 }, 14.0, ui.FACE_REGULAR, t.soft)
+        words(mut v, "title", r.title, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
+        words(mut v, "kind", r.kind, .Hug, 13.0, ui.FACE_REGULAR, t.soft)
+    }
+}
+
+priv fn aside(p: ownplayer.online.profile.Profile, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let f: view ownplayer.online.profile.Facts = p.facts
+    let facts = [
+        ("Type", f.kind.clone()), ("Origin", if f.origin.is_empty() { f.country.clone() } else { f.origin.clone() }), ("Active", f.years())
+        ("Genres", std.text.join(first(f.genres, 3), ", ")), ("Label", std.text.join(first(f.labels, 2), ", ")), ("Also", std.text.join(first(f.aliases, 2), ", "))
+    ]
+    let known: Vec<(str, str)> = [(x.0.clone(), x.1.clone()) for x in facts if !x.1.is_empty()]
+    if !known.is_empty() { card(mut v, "facts", "At a glance", known, 76.0, t) }
+    if !p.members.is_empty() { card(mut v, "members", "Members", [(m.name.clone(), if m.role.is_empty() && !m.now { "Former" } else { m.role.clone() }) for m in p.members], 118.0, t) }
+    if p.sources.is_empty() { return }
+    v.col("sources", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        words(mut v, "title", "Sources", .Fill, 13.0, ui.FACE_SEMIBOLD, t.soft)
+        for i in 0..p.sources.len() { link(mut v, "source$i", p.sources[i], t) }
+    }
+}
+
+priv fn first(all: [str], most: u64) -> Vec<str> { [all[i].clone() for i in 0..std.num.min(all.len(), most)] }
+
+priv fn link(mut v: ui.View<Msg>, key: str, l: ownplayer.online.profile.Link, t: ownplayer.themes.Theme) {
+    let st = v.style(ui.Style { font: face(13.0, ui.FACE_MEDIUM), color: .Some(ownplayer.themes.ink(t.accent_text)), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+    v.button_box(key, l.label, .Hug, .Fixed { pt: 20.0 }, st, .Online { step: .Visit { url: l.url.clone() } })
+}
+
+priv fn card(mut v: ui.View<Msg>, key: str, title: str, lines: [(str, str)], label_w: f32, t: ownplayer.themes.Theme) {
+    let st = v.style(ui.Style { radius: 16.0, bg: .Some(ownplayer.themes.ink(t.bar)), pad: ui.Insets.all(18.0) })
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: st }) { mut v =>
+        words(mut v, "title", title, .Fill, 15.0, ui.FACE_BOLD, t.text)
+        for i in 0..lines.len() {
+            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                let is_name = key == "members"
+                paragraph(mut v, "label", lines[i].0, label_w, 13.0, ui.FACE_REGULAR, if is_name { t.text } else { t.soft })
+                paragraph(mut v, "value", lines[i].1, STORY_SIDE_W - 44.0 - label_w, 13.0, ui.FACE_REGULAR, if is_name { t.soft } else { t.text })
+            }
+        }
+    }
+}

@@ -1,0 +1,26 @@
+/// How complete the songs' details are, for the home page.
+namespace ownplayer.health
+
+@derive(Copy, Eq, Show)
+pub enum Gap { Genre, Year, Lyrics, Bio }
+
+pub const GAPS: [Gap; 4] = [.Genre, .Year, .Lyrics, .Bio]
+
+/// What the page calls it, and the key it opens under.
+pub fn Gap.title(g: Gap) -> str { match g { .Genre => "Genre", .Year => "Year", .Lyrics => "Lyrics", .Bio => "Artist biography" } }
+pub fn Gap.key(g: Gap) -> str { match g { .Genre => "genre", .Year => "year", .Lyrics => "lyrics", .Bio => "bio" } }
+pub fn Gap.missing(g: Gap) -> str {
+    match g { .Genre => "Songs without a genre", .Year => "Songs without a year", .Lyrics => "Songs without lyrics", .Bio => "Songs without an artist biography" }
+}
+
+pub fn from_key(key: str) -> Gap {
+    for g in GAPS { if g.key() == key { return g } }
+    .Genre
+}
+
+/// How many of a hundred are complete. Only a library without a gap gets the full hundred.
+pub fn percent(missing: u64, total: u64) -> u64 {
+    if total == 0 { return 0 }
+    if missing == 0 { return 100 }
+    std.num.min(((total - missing) * 100 + total / 2) / total, 99)
+}

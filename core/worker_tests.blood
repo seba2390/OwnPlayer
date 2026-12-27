@@ -1,0 +1,38 @@
+namespace ownplayer.worker
+
+/// Runs one scan to its end and returns what it reported.
+fn scan_once(job: ScanJob) -> (Vec<str>, Option<ownplayer.scan.Reconciled>) needs { std.sys.Fs, std.tasks.Tasks, ownplayer.media.Foreign } {
+    let jobs = std.sync.Channel.new<ScanJob>(0)
+    let news = std.sync.Channel.new<News>(0)
+    scan(job, jobs, news)
+    let paths: Vec<str> = []
+    let end: Option<ownplayer.scan.Reconciled> = .None
+    for item in std.sync.Channel.into_vec(move news) {
+        match item {
+            .Tracks { tracks, .. } => for t in tracks { paths.push(t.path.clone()) }
+            .ScanEnded { gone, .. } => end = .Some(gone.clone())
+            _ => {}
+        }
+    }
+    std.sync.Channel.release(move jobs)
+    (paths, end)
+}
+
+test "a rescan reads only new and changed files, and reports the ones that went" {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic, ownplayer.media.Foreign.Missing } {
+        std.sys.Fs.make_dir_all("/m")?
+        for name in ["same", "changed", "new"] { std.sys.write_text("/m/$name.mp3", "12345")? }
+        let known: Vec<(str, str, u64)> = [("s", "/m/same.mp3", 5u64), ("c", "/m/changed.mp3", 9), ("g", "/m/gone.mp3", 5)]
+        let (paths, end) = scan_once(ScanJob { folders: ["/m"], known })
+        paths.sort()
+        assert paths == ["/m/changed.mp3", "/m/new.mp3"]
+        assert end == .Some(.Remove { ids: ["g"] })
+    }
+}
+
+test "a folder that can't be reached keeps its songs, however few they are" {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic, ownplayer.media.Foreign.Missing } {
+        let (_, end) = scan_once(ScanJob { folders: ["/unplugged"], known: [("a", "/unplugged/a.mp3", 5u64)] })
+        assert end == .Some(.Remove { ids: [] })
+    }
+}

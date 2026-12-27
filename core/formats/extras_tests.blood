@@ -1,0 +1,76 @@
+namespace ownplayer.extras
+
+priv fn be(n: u64) -> Vec<u8> { [(n >> 24).to_u8(), ((n >> 16) & 0xFF).to_u8(), ((n >> 8) & 0xFF).to_u8(), (n & 0xFF).to_u8()] }
+priv fn le(n: u64) -> Vec<u8> { let b = be(n); [b[3], b[2], b[1], b[0]] }
+priv fn join(parts: [Vec<u8>]) -> Vec<u8> { let out: Vec<u8> = []; for p in parts { for b in p { out.push(b) } }; out }
+priv fn ascii(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+priv fn image() -> Vec<u8> { let v: Vec<u8> = [0xFF, 0xD8, 0xFF, 0]; for _ in 0..200u64 { v.push(7) }; v }
+
+priv fn id3_frame(name: str, move data: Vec<u8>) -> Vec<u8> { join([ascii(name), be(data.len()), [0, 0], data]) }
+
+test "an ID3 tag gives up its cover, lyrics and rarer fields" {
+    let frames = join([
+        id3_frame("TPE2", ascii("\u{3}Various"))
+        id3_frame("TPOS", ascii("\u{0}2/3"))
+        id3_frame("TBPM", join([[1, 0xFF, 0xFE], [0x39, 0], [0x32, 0]]))
+        id3_frame("USLT", join([[3], ascii("eng"), [0], ascii("[00:01.00]Hello")]))
+        id3_frame("COMM", join([[0], ascii("eng"), [0], [0x63, 0x61, 0x66, 0xE9]]))
+        id3_frame("TXXX", join([[3], ascii("MusicBrainz Album Id"), [0], ascii("abc")]))
+        id3_frame("APIC", join([[0], ascii("image/jpeg"), [0], [3], ascii("x"), [0], image()]))
+    ])
+    let n = frames.len()
+    let x = Extras {}
+    id3(join([ascii("ID3"), [3, 0, 0], [0, 0, (n >> 7).to_u8(), (n & 0x7F).to_u8()], frames]), mut x)
+    assert x.album_artist == "Various" && x.disc == 2 && x.bpm == 92
+    assert x.lyrics == "[00:01.00]Hello" && x.comments == "café" && x.release == "abc"
+    assert x.picture == image()
+}
+
+test "a FLAC file gives up its cover and comments" {
+    let comment = join([le(1), ascii("v"), le(2), le(15), ascii("ALBUMARTIST=Low"), le(8), ascii("BPM=120 ")])
+    let pic = join([be(3), be(10), ascii("image/jpeg"), be(0), be(1), be(1), be(24), be(0), be(image().len()), image()])
+    let file = join([ascii("fLaC"), [4, 0, 0, comment.len().to_u8()], comment, [0x86, 0, (pic.len() >> 8).to_u8(), (pic.len() & 0xFF).to_u8()], pic])
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/m")?
+        std.sys.Fs.write("/m/a.flac", file)?
+        let x = read("/m/a.flac")
+        assert x.album_artist == "Low" && x.bpm == 120 && x.picture == image()
+        assert read("/m/none.flac") == Extras {}
+    }
+}
+
+priv fn atom(move name: Vec<u8>, move body: Vec<u8>) -> Vec<u8> { join([be(body.len() + 8), name, body]) }
+
+priv fn data(move b: Vec<u8>) -> Vec<u8> { atom(ascii("data"), join([be(1), be(0), b])) }
+
+test "an MP4 file gives up its cover and lyrics" {
+    let ilst = join([atom(ascii("covr"), data(image())), atom([0xA9, 'l', 'y', 'r'], data(ascii("La la"))), atom(ascii("disk"), data([0, 0, 0, 2, 0, 3]))])
+    let x = Extras {}
+    mp4_tags(atom(ascii("udta"), atom(ascii("meta"), join([be(0), atom(ascii("ilst"), ilst)]))), mut x)
+    assert x.lyrics == "La la" && x.disc == 2 && x.picture == image()
+}
+
+test "damaged tags are read as far as they go" {
+    let x = Extras {}
+    id3([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0x7F, 0x7F, 0x54, 0x50, 0x45, 0x32, 0x7F, 0x7F, 0x7F, 0x7F, 0, 0, 3], mut x)
+    comments([0xFF, 0xFF, 0xFF, 0xFF, 1], mut x)
+    flac_picture([0, 0, 0, 3, 0xFF, 0xFF, 0xFF, 0xFF], mut x)
+    mp4_tags([0, 0, 0, 0xFF, 1], mut x)
+    ogg(ascii("OggS"), mut x)
+    assert x == Extras {}
+}
+
+test "files beside the music count, and one for the whole folder only when it can't be another song's" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/m")?
+        std.sys.Fs.write("/m/a.mp3", [1])?
+        std.sys.Fs.write("/m/lyrics.txt", ascii("Alone"))?
+        std.sys.Fs.write("/m/Cover.JPG", image())?
+        assert beside("/m/a.mp3") == "Alone"
+        assert folder_picture("/m/a.mp3") == .Some(image())
+        std.sys.Fs.write("/m/b.mp3", [1])?
+        assert beside("/m/a.mp3") == ""
+        std.sys.Fs.write("/m/a.lrc", ascii("[00:01.00]Mine"))?
+        assert beside("/m/a.mp3") == "[00:01.00]Mine"
+    }
+}

@@ -1,0 +1,59 @@
+/// Which part of a map is in sight, and what lies under the pointer.
+namespace ownplayer.camera
+
+const MIN_SCALE: f32 = 0.12
+const MAX_SCALE: f32 = 5.0
+/// Fitting a handful of songs shouldn't blow them up.
+const FIT_SCALE: f32 = 2.2
+const FIT_MARGIN: f32 = 48.0
+/// How near the pointer has to be to a song, in points on the screen.
+const REACH: f32 = 13.0
+
+/// A place on the map shows at `place * scale + (x, y)`.
+@derive(Copy, Eq, Show)
+pub struct Camera { pub x: f32 = 0.0, pub y: f32 = 0.0, pub scale: f32 = 1.0 }
+
+/// Shows the whole map in a view of `w` by `h`.
+pub fn fit(nodes: [ownplayer.graph.Node], w: f32, h: f32) -> Camera {
+    if nodes.is_empty() { return Camera { x: w / 2.0, y: h / 2.0 } }
+    let (x0, y0, x1, y1) = (nodes[0].x, nodes[0].y, nodes[0].x, nodes[0].y)
+    for n in nodes {
+        x0 = std.num.min(x0, n.x)
+        y0 = std.num.min(y0, n.y)
+        x1 = std.num.max(x1, n.x)
+        y1 = std.num.max(y1, n.y)
+    }
+    let across = std.num.max(w - FIT_MARGIN * 2.0, 1.0) / std.num.max(x1 - x0, 1.0)
+    let down = std.num.max(h - FIT_MARGIN * 2.0, 1.0) / std.num.max(y1 - y0, 1.0)
+    let scale = std.num.clamp(std.num.min(across, down), MIN_SCALE, FIT_SCALE)
+    Camera { x: w / 2.0 - (x0 + x1) / 2.0 * scale, y: h / 2.0 - (y0 + y1) / 2.0 * scale, scale }
+}
+
+pub fn Camera.show(c: Camera, x: f32, y: f32) -> (f32, f32) { (x * c.scale + c.x, y * c.scale + c.y) }
+
+/// Zooms by `factor`, holding still whatever is at (`x`, `y`) on the screen.
+pub fn Camera.zoom(c: Camera, x: f32, y: f32, factor: f32) -> Camera {
+    let scale = std.num.clamp(c.scale * factor, MIN_SCALE, MAX_SCALE)
+    let k = scale / c.scale
+    Camera { x: x - (x - c.x) * k, y: y - (y - c.y) * k, scale }
+}
+
+pub fn Camera.pan(c: Camera, dx: f32, dy: f32) -> Camera { Camera { x: c.x + dx, y: c.y + dy, scale: c.scale } }
+
+/// Puts a place in the middle of the view, no farther away than `closest`.
+pub fn Camera.center(c: Camera, x: f32, y: f32, w: f32, h: f32, closest: f32) -> Camera {
+    let scale = std.num.max(c.scale, closest)
+    Camera { x: w / 2.0 - x * scale, y: h / 2.0 - y * scale, scale }
+}
+
+/// The song nearest to (`x`, `y`) on the screen, if one is within reach.
+pub fn Camera.pick(c: Camera, nodes: [ownplayer.graph.Node], x: f32, y: f32) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least = REACH * REACH
+    for i in 0..nodes.len() {
+        let (nx, ny) = c.show(nodes[i].x, nodes[i].y)
+        let far = (nx - x) * (nx - x) + (ny - y) * (ny - y)
+        if far <= least { least = far; best = .Some(i) }
+    }
+    best
+}

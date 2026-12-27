@@ -1,0 +1,31 @@
+namespace ownplayer.spectrum
+
+fn tone(hz: f32, loud: f32) -> Vec<f32> { [loud * std.f32.sin(6.2831853 * hz * i.to_f32() / 44_100.0) for i in 0..WINDOW] }
+
+fn strongest(b: [f32]) -> u64 {
+    let at: u64 = 0
+    for k in 0..b.len() { if b[k] > b[at] { at = k } }
+    at
+}
+
+test "a tone shows in one place, higher tones further right" {
+    let low = bands(tone(110.0, 0.5), 44_100, 48)
+    let high = bands(tone(5000.0, 0.5), 44_100, 48)
+    assert strongest(low) < 12
+    assert strongest(high) > 34
+    assert high[strongest(high)] > 0.8
+    assert high[4] < 0.2
+}
+
+test "silence and too little sound show nothing" {
+    let quiet: Vec<f32> = Vec.filled(WINDOW, 0.0)
+    for v in bands(quiet, 44_100, 8) { assert v == 0.0 }
+    for v in bands([0.5, 0.5], 44_100, 8) { assert v == 0.0 }
+}
+
+test "levels jump up and sink slowly" {
+    let now: Vec<f32> = [0.0, 1.0]
+    settle(mut now, [1.0, 0.0])
+    assert now[0] > 0.6
+    assert now[1] > 0.9 && now[1] < 1.0
+}

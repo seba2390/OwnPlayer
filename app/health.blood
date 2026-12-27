@@ -1,0 +1,38 @@
+/// The home page's cards about how complete the library is. One with gaps opens the songs that have them.
+namespace ownplayer.app
+
+fn health(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let n = ownplayer.health.GAPS.len()
+    let w = (a.page_w() - 18.0 * (n - 1).to_f32()) / n.to_f32()
+    v.row("health", ui.Box { w: .Fill, h: .Fixed { pt: 104.0 }, gap: 18.0 }) { mut v =>
+        for k in 0..n { health_card(a, ownplayer.health.GAPS[k], a.glance.gaps[k], w, t, mut v) }
+    }
+}
+
+priv fn health_card(a: App, g: ownplayer.health.Gap, missing: u64, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let total = a.tracks.len()
+    let percent = ownplayer.health.percent(missing, total)
+    let open = missing > 0
+    let st = v.style(ui.Style { radius: 16.0, bg: .Some(ownplayer.themes.ink(t.bar)), hover_bg: .Some(ownplayer.themes.ink(if open { t.selected } else { t.bar })), pad: ui.Insets.xy(18.0, 14.0) })
+    v.col(g.key(), ui.Box { w: .Fixed { pt: w }, h: .Fill, gap: 4.0, style: st }) { mut v =>
+        if open { v.on_click(.Open { page: .Gaps, key: g.key() }) }
+        v.row("line", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center }) { mut v =>
+            words(mut v, "label", g.title(), .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
+            words(mut v, "percent", "$percent%", .Hug, 24.0, ui.FACE_BOLD, t.accent_text)
+        }
+        let track = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.line)), clip_children: true })
+        v.row("track", ui.Box { w: .Fill, h: .Fixed { pt: 6.0 }, style: track }) { mut v =>
+            let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.accent)) })
+            v.rect("fill", ui.Box { w: .Fixed { pt: (w - 36.0) * percent.to_f32() / 100.0 }, h: .Fill, style: fill })
+        }
+        words(mut v, "note", if open { "${counted(missing, "song")} missing" } else { "All ${counted(total, "song")}" }, .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+    }
+}
+
+/// The library in numbers, with a way to play all of it.
+fn numbers(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.row("numbers", ui.Box { h: .Fixed { pt: 42.0 }, align: .Center }) { mut v =>
+        words(mut v, "text", "${counted(a.tracks.len(), "song")} on ${counted(a.albums.len(), "album")} by ${counted(a.artists.len(), "artist")}, ${long_time(a.glance.length_ms)}", .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+        pill(mut v, "shuffle", "Shuffle everything", .Some(.Shuffle), false, 38.0, t, .ShuffleLibrary)
+    }
+}

@@ -1,0 +1,43 @@
+/// How strong each pitch is in a short piece of sound, for the visualizer.
+namespace ownplayer.spectrum
+
+/// Samples looked at, about a twentieth of a second.
+pub const WINDOW: u64 = 2048
+
+const LOWEST_HZ: f32 = 45.0
+const HIGHEST_HZ: f32 = 14_000.0
+
+/// Loudness that shows as nothing, and how many dB up from there fill the scale.
+const FLOOR_DB: f32 = -62.0
+const RANGE_DB: f32 = 50.0
+
+/// `n` bands from low to high, each from 0 to 1, for `WINDOW` samples at `rate`.
+pub fn bands(sound: [f32], rate: u32, n: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    if sound.len() != WINDOW || rate == 0 { return out }
+    let window = audio.hann_window(WINDOW)
+    let re: Vec<f32> = [sound[i] * window[i] for i in 0..WINDOW]
+    let im: Vec<f32> = Vec.filled(WINDOW, 0.0)
+    audio.fft_radix2_inplace(mut re, mut im, WINDOW)
+    let per_bin = rate.to_f32() / WINDOW.to_f32()
+    let top = std.num.min(HIGHEST_HZ, rate.to_f32() / 2.0)
+    for k in 0..n {
+        let from = (LOWEST_HZ * std.f32.pow(top / LOWEST_HZ, k.to_f32() / n.to_f32()) / per_bin).to_u64()
+        let to = (LOWEST_HZ * std.f32.pow(top / LOWEST_HZ, (k + 1).to_f32() / n.to_f32()) / per_bin).to_u64()
+        let most: f32 = 0.0
+        for b in std.num.max(from, 1)..std.num.min(std.num.max(to, from + 1) + 1, WINDOW / 2) {
+            most = std.num.max(most, re[b] * re[b] + im[b] * im[b])
+        }
+        // A full-scale tone comes out of the window at a quarter of its length.
+        let level = 10.0 * std.f32.log10(std.num.max(most, 1.0e-12)) - 20.0 * std.f32.log10(WINDOW.to_f32() / 4.0)
+        // High pitches carry less energy, so they get a little help.
+        out[k] = std.num.clamp((level + 14.0 * k.to_f32() / n.to_f32() - FLOOR_DB) / RANGE_DB, 0.0, 1.0)
+    }
+    out
+}
+
+/// Moves `now` towards `to`: up almost at once, down slowly, so a beat can be seen.
+pub fn settle(mut now: Vec<f32>, to: [f32]) {
+    if now.len() != to.len() { now = to.to_vec(); return }
+    for k in 0..to.len() { now[k] = if to[k] > now[k] { now[k] + (to[k] - now[k]) * 0.7 } else { std.num.max(now[k] - 0.045, to[k]) } }
+}

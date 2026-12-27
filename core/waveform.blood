@@ -1,0 +1,31 @@
+/// How loud a song is from start to end, for drawing it.
+namespace ownplayer.waveform
+
+pub const PARTS: u64 = 240
+
+/// The loudest sample of each of `PARTS` equal parts, where the loudest part of all is 1.
+pub fn peaks(b: audio.Buffer) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(PARTS, 0.0)
+    let n = b.samples.len()
+    if n == 0 { return out }
+    let loudest: f32 = 0.0
+    for k in 0..PARTS {
+        let top: f32 = 0.0
+        for v in b.samples.view_of()[(n * k / PARTS)..(n * (k + 1) / PARTS)] { top = std.num.max(top, std.f32.abs(v)) }
+        out[k] = top
+        loudest = std.num.max(loudest, top)
+    }
+    if loudest > 0.0 { for k in 0..PARTS { out[k] = out[k] / loudest } }
+    out
+}
+
+/// `peaks` as `n` bars. Fewer bars take the loudest of the parts they cover.
+pub fn bars(peaks: [f32], n: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    if peaks.is_empty() { return out }
+    for i in 0..n {
+        let from = i * peaks.len() / n
+        for k in from..std.num.max((i + 1) * peaks.len() / n, from + 1) { out[i] = std.num.max(out[i], peaks[k]) }
+    }
+    out
+}

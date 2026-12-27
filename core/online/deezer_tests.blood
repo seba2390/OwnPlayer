@@ -1,0 +1,16 @@
+namespace ownplayer.online.deezer
+
+const PIC: str = "https://cdn-images.dzcdn.net/images/artist"
+
+priv fn chosen(list: str, name: str) -> Option<u64> { let d = std.json.Doc.parse("{\"data\":[$list]}") ?? std.json.Doc.new(); choose(d.root(), name) }
+
+test "the best known of several artists with the name wins" {
+    let list = "{\"name\":\"Air\",\"nb_fan\":3,\"nb_album\":1,\"picture_xl\":\"$PIC/a/1.jpg\"},{\"name\":\"AIR\",\"nb_fan\":90000,\"picture_xl\":\"$PIC/b/1.jpg\"},{\"name\":\"Air\",\"nb_fan\":99999999,\"picture_xl\":\"$PIC//1.jpg\"}"
+    assert chosen(list, "Air") == .Some(1u64)
+}
+
+test "spelling of initials doesn't matter, strangers do" {
+    assert chosen("{\"name\":\"Run-D.M.C.\",\"nb_fan\":500,\"picture_xl\":\"$PIC/a/1.jpg\"}", "Run DMC") == .Some(0u64)
+    assert chosen("{\"name\":\"Chance\",\"nb_fan\":500,\"picture_xl\":\"$PIC/a/1.jpg\"}", "Chance the Rapper") is .None
+    assert chosen("{\"name\":\"Low\",\"nb_fan\":0,\"nb_album\":0,\"picture_xl\":\"$PIC/a/1.jpg\"}", "Low") is .None
+}

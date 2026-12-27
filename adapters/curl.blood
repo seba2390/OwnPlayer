@@ -1,0 +1,24 @@
+/// NOT NATIVE: runs the `curl` program, which macOS, Windows and most Linux systems have, for the one
+/// lyrics source that refuses TLS 1.3. Blood's TLS speaks nothing older. Drop this when that source or
+/// Blood changes; `OldTls.Missing` runs the app without it.
+namespace ownplayer.online.web
+
+pub layer OldTls.Curl: OldTls needs { std.sys.Process } {
+    fn get(ask: Ask, agent: str) -> Answer fails { Unreachable } {
+        let cmd = std.sys.command("curl")
+        let seconds = std.num.max(ask.timeout_ms / 1000, 1)
+        for a in [
+            "--silent", "--show-error", "--fail", "--proto", "=https", "--tlsv1.2", "--compressed"
+            "--max-time", "$seconds", "--max-filesize", "$MAX_BYTES", "--user-agent", agent.clone()
+        ] { std.sys.arg(mut cmd, a) }
+        for h in ask.headers { std.sys.arg(mut cmd, "--header"); std.sys.arg(mut cmd, "${h.0}: ${h.1}") }
+        std.sys.arg(mut cmd, "--url")
+        std.sys.arg(mut cmd, ask.url)
+        cmd.timeout_ns = (seconds + 2) * 1_000_000_000
+        let out = try { std.sys.Process.run(cmd)?.stdout } catch {
+            std.sys.IoError { kind, .. } => fail Unreachable { why: "curl did not run: $kind", gone: true }
+            std.sys.Nonzero { .. } => fail Unreachable { why: "curl could not reach ${host_of(ask.url)}" }
+        }
+        Answer { status: 200, body: std.bytes.of_str(out) }
+    }
+}

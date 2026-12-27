@@ -1,0 +1,25 @@
+namespace ownplayer.edits
+
+test "values are checked like the original's form" {
+    assert check(.Title, "  ") == .Err("Title is required.")
+    assert check(.Genre, "") == .Ok("")
+    assert check(.Year, "19x4") == .Err("Year takes digits only.")
+    assert check(.Year, "999") == .Err("Year must be between 1000 and 3000.")
+    assert check(.Number, " 007 ") == .Ok("7")
+    assert check(.Bpm, "99999999999999999999999") == .Err("BPM must be between 1 and 400.")
+    assert check(.Genre, "hip-hop; rap") == .Ok("Hip Hop")
+    assert check(.Release, "nonsense") is .Err(_)
+}
+
+test "changes lie over the song, and a cleared field stays cleared" {
+    let t = ownplayer.track.from_file("/m/a.mp3", 1, ownplayer.track.Tags { title: "Old", genre: "Rock", year: 1990 })
+    let e = Edits {}
+    e.set(.Title, "First")
+    e.set(.Title, "New")
+    e.set(.Genre, "")
+    e.set(.Year, "2001")
+    e.apply(mut t)
+    assert t.title == "New" && t.genre == "" && t.year == 2001
+    let shown = values(t, ownplayer.extras.Extras { disc: 2 }, e, "La")
+    assert shown.contains((Field.Disc, "2")) && shown.contains((Field.Genre, "")) && shown.contains((Field.Lyrics, "La"))
+}

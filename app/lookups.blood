@@ -1,0 +1,64 @@
+/// The Library tab's lower half: what may be looked up online, and how far a pass has come.
+namespace ownplayer.app
+
+fn lookups(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.spacer("lookups_space", .Fill, .Fixed { pt: 12.0 })
+    if !a.online.steps.is_empty() { pass_steps(a, t, mut v); v.spacer("progress_space", .Fill, .Fixed { pt: 12.0 }) }
+    if a.online.without_bio > 0 && !a.online.running { deeper(a, t, mut v) }
+    section(mut v, "online", "Look up online", t)
+    words(mut v, "online_note", "OwnPlayer only goes online for the things you switch on here.", .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+    for s in SOURCES {
+        setting(mut v, s.label(), s.label(), t) { mut v =>
+            if s is .Details && a.online.is_on(s) && !a.online.running && !a.artists.is_empty() { plain_button(mut v, "all", "Get for every artist", t, .Online { step: .FillDetails }) }
+            toggle(mut v, "switch", s.label(), a.online.is_on(s), t, .Online { step: .Switch { source: s, on: !a.online.is_on(s) } })
+        }
+    }
+    if !a.online.running && !a.tracks.is_empty() {
+        v.row("fill", ui.Box { h: .Fixed { pt: 42.0 }, gap: 10.0 }) { mut v => pill(mut v, "fill_now", "Look for what is missing", .Some(.Search), false, 42.0, t, .Online { step: .Fill }) }
+    }
+}
+
+priv fn pass_steps(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let running = a.online.running
+    v.row("progress_title", ui.Box { h: .Fixed { pt: 48.0 }, gap: 10.0, align: .Center }) { mut v =>
+        v.col("titles", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            section(mut v, "filling", if running { "Filling in the gaps" } else { "The gaps are filled in" }, t)
+            words(mut v, "note", if running { "You can keep listening while this runs." } else { "What couldn't be found is looked for again in a month." }, .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+        }
+        if running {
+            plain_button(mut v, "skip", "Skip this step", t, .Online { step: .Skip })
+            plain_button(mut v, "stop", "Stop", t, .Online { step: .Stop })
+        }
+    }
+    let current = true
+    for s in a.online.steps {
+        let on = running && !s.ended && current
+        if !s.ended { current = false }
+        step_line(s, on, std.num.max(a.page_w() - 530.0, 60.0), t, mut v)
+    }
+}
+
+priv fn step_line(s: StepLine, on: bool, room: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { radius: 14.0, bg: .Some(ownplayer.themes.ink(t.bar)), pad: ui.Insets.xy(18.0, 0.0) })
+    v.row(s.step.name(), ui.Box { h: .Fixed { pt: 54.0 }, gap: 14.0, align: .Center, style: st }) { mut v =>
+        v.row("mark", ui.Box { w: .Fixed { pt: 18.0 }, h: .Hug }) { mut v =>
+            if s.ended { icon(mut v, "icon", if s.note == "Done" { .Check } else { .Close }, 16.0, ownplayer.themes.ink(t.accent_text)) } else if on { icon(mut v, "icon", .Restore, 16.0, ownplayer.themes.ink(t.accent_text)) }
+        }
+        words(mut v, "name", s.step.name(), .Fixed { pt: 150.0 }, 14.0, ui.FACE_SEMIBOLD, t.text)
+        meter(mut v, "bar", s.done.to_f32() / std.num.max(s.total, 1).to_f32(), room, 8.0, t)
+        words(mut v, "status", if s.ended { s.note.clone() } else if on { s.now.clone() } else { "Waiting" }, .Fixed { pt: 170.0 }, 13.0, ui.FACE_REGULAR, t.soft)
+        words(mut v, "count", "${s.done} of ${s.total}", .Fixed { pt: 86.0 }, 13.0, ui.FACE_REGULAR, t.soft)
+    }
+}
+
+priv fn deeper(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { radius: 14.0, bg: .Some(ownplayer.themes.ink(t.selected)), pad: ui.Insets.xy(18.0, 14.0) })
+    v.row("deeper", ui.Box { h: .Fixed { pt: 76.0 }, gap: 10.0, align: .Center, style: st }) { mut v =>
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            words(mut v, "ask", "Search deeper for biographies?", .Fill, 15.0, ui.FACE_BOLD, t.text)
+            words(mut v, "note", "${counted(a.online.without_bio, "artist")} ${if a.online.without_bio == 1 { "has" } else { "have" }} none yet. A deeper search runs quietly in the background.", .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+        }
+        plain_button(mut v, "no", "Not now", t, .Online { step: .NotDeeper })
+        filled_button(mut v, "yes", "Search deeper", t, .Online { step: .Deeper })
+    }
+}

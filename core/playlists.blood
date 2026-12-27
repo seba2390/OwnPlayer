@@ -1,0 +1,78 @@
+/// The listener's playlists on disk. A song that leaves the library keeps its place, for when it comes back.
+namespace ownplayer.playlists
+
+pub const MAX_NAME: u64 = 48
+
+@derive(Eq, Show)
+pub struct Playlist {
+    pub id: i64
+    pub name: str
+    pub songs: Vec<str> = []
+    /// Rules that choose the songs, in a playlist that fills itself. Its songs aren't written down.
+    pub smart: Option<ownplayer.smart.Smart> = .None
+}
+
+@derive(sql.Row)
+priv struct ListRow { id: i64, name: str }
+
+@derive(sql.Row)
+priv struct RulesRow { playlist_id: i64, rules: str }
+
+@derive(sql.Row)
+priv struct SongRow { playlist_id: i64, track_id: str }
+
+/// Every playlist, in the order they were made.
+pub fn load() -> Vec<Playlist> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<Playlist> = []
+    for r in sql"SELECT id, name FROM playlists ORDER BY id".query_as<ListRow>()? { out.push(Playlist { id: r.id, name: r.name.clone() }) }
+    for r in sql"SELECT playlist_id, track_id FROM playlist_tracks ORDER BY playlist_id, position".query_as<SongRow>()? {
+        for i in 0..out.len() { if out[i].id == r.playlist_id { out[i].songs.push(r.track_id.clone()); break } }
+    }
+    for r in sql"SELECT playlist_id, rules FROM playlist_rules".query_as<RulesRow>()? {
+        // Rules that can't be read any more leave an empty playlist, whose rules can be written again.
+        let rules = (try std.json.decode<ownplayer.smart.Smart>(r.rules)).ok() ?? ownplayer.smart.Smart {}
+        for i in 0..out.len() { if out[i].id == r.playlist_id { out[i].smart = .Some(rules.clone()) } }
+    }
+    out
+}
+
+/// Writes the rules of a playlist that fills itself.
+pub fn set_rules(id: i64, s: ownplayer.smart.Smart) needs { sql.Db } fails { sql.Error } {
+    let text = std.json.encode(s)
+    let _ = sql"INSERT INTO playlist_rules(playlist_id, rules) VALUES($id, $text) ON CONFLICT(playlist_id) DO UPDATE SET rules = excluded.rules".exec()?
+}
+
+/// A name as it is kept, or `.None` when nothing is left of it.
+pub fn clean_name(typed: str) -> Option<str> {
+    let name = ownplayer.track.shorten(typed.trim(), MAX_NAME)
+    if name.is_empty() { .None } else { .Some(name) }
+}
+
+/// Makes an empty playlist and returns its id.
+pub fn create(name: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    let id = 1 + sql"SELECT COALESCE(MAX(id), 0) FROM playlists".scalar_opt<i64>()?.unwrap_or(0)
+    let _ = sql"INSERT INTO playlists(id, name) VALUES($id, $name)".exec()?
+    id
+}
+
+pub fn rename(id: i64, name: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE playlists SET name = $name WHERE id = $id".exec()?
+}
+
+pub fn delete(id: i64) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        let _ = tx.exec(sql"DELETE FROM playlist_tracks WHERE playlist_id = $id")?
+        let _ = tx.exec(sql"DELETE FROM playlist_rules WHERE playlist_id = $id")?
+        let _ = tx.exec(sql"DELETE FROM playlists WHERE id = $id")?
+    }?
+}
+
+/// Writes the songs of a playlist, in their order.
+pub fn set_songs(p: Playlist) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        let _ = tx.exec(sql"DELETE FROM playlist_tracks WHERE playlist_id = ${p.id}")?
+        for i in 0..p.songs.len() {
+            let _ = tx.exec(sql"INSERT INTO playlist_tracks(playlist_id, position, track_id) VALUES(${p.id}, $i, ${p.songs[i]})")?
+        }
+    }?
+}

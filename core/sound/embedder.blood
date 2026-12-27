@@ -1,0 +1,31 @@
+/// Turns the sound of a song into numbers that lie close together when two songs sound alike. This is the
+/// place to swap the model: write another layer for `Embedder` and name it in main.blood.
+namespace ownplayer.embedder
+
+/// Which model it is and what it wants to hear. Results are stored under both names, so two models'
+/// numbers are never compared. Give a changed model a new version.
+@derive(Eq, Show)
+pub struct Model { pub provider: str, pub version: str, pub rate: u32, pub samples: u64 }
+
+@derive(Eq, Show)
+pub struct Embedding {
+    /// Of length one.
+    pub vector: Vec<f32>
+    /// What the model hears most, strongest first.
+    pub tags: Vec<str>
+}
+
+@derive(Eq, Show)
+pub struct Unavailable { pub why: str }
+
+pub shareable service Embedder {
+    fn model() -> Model
+    /// `samples` is one or more stretches of `Model.samples`, one after another.
+    fn embed(samples: [f32]) -> Embedding fails { Unavailable }
+}
+
+/// Hears nothing. For tests.
+pub layer Embedder.Missing: Embedder {
+    fn model() -> Model { Model { provider: "none", version: "none", rate: 1000, samples: 100 } }
+    fn embed(_samples: [f32]) -> Embedding fails { Unavailable } { fail Unavailable { why: "there is no model" } }
+}

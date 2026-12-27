@@ -1,0 +1,47 @@
+namespace ownplayer.clips
+
+test "the three stretches start at the original's places and never past the end" {
+    let p = plan(1000, 2000, 12_000)
+    assert std.f64.abs(p.starts[0] - 1.2) < 1e-9 && std.f64.abs(p.starts[1] - 4.8) < 1e-9 && std.f64.abs(p.starts[2] - 8.2) < 1e-9
+    assert plan(1000, 2000, 500).starts == [0.0, 0.0, 0.0]
+}
+
+/// Interleaved stereo, `hz` in the left ear and silence in the right.
+fn tone(rate: u32, hz: f64, frames: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..frames {
+        out.push(std.f64.sin(2.0 * std.f64.PI * hz * i.to_f64() / rate.to_f64()).to_f32())
+        out.push(0.0)
+    }
+    out
+}
+
+fn loudness(x: [f32]) -> f64 {
+    let sum: f64 = 0.0
+    for s in x { sum += s.to_f64() * s.to_f64() }
+    std.f64.sqrt(sum / x.len().to_f64())
+}
+
+test "resampling keeps the sound that fits and drops what would fold back" {
+    let p = Plan { rate: 22050, samples: 2000, starts: [0.1] }
+    let low = cut(tone(44100, 440.0, 20_000), 44100, p)
+    for n in 0..low.len() {
+        let want = 0.5 * std.f64.sin(2.0 * std.f64.PI * 440.0 * (2205 + n).to_f64() / 22050.0)
+        assert std.f64.abs(low[n].to_f64() - want) < 0.002
+    }
+    assert loudness(cut(tone(44100, 15_000.0, 20_000), 44100, p)) < 0.002
+    assert std.f64.abs(loudness(cut(tone(48000, 440.0, 20_000), 48000, p)) - loudness(low)) < 0.002
+}
+
+test "a short song is filled up with silence" {
+    let p = Plan { rate: 1000, samples: 50, starts: [0.0] }
+    let out = cut(Vec.filled(40, 1.0f32), 1000, p)
+    assert out.len() == 50 && std.f32.abs(out[10] - 1.0) < 0.05 && std.f32.abs(out[49]) < 0.001
+}
+
+test "a format Blood can't read is asked of the other decoder" {
+    provide { std.sys.MemFs, ForeignClips.Missing } {
+        std.sys.write_text("/a.mp3", "x")?
+        assert (try read("/a.mp3", 1000, 100, 5000)) is .Err(_)
+    }
+}

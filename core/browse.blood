@@ -1,0 +1,137 @@
+/// The library by artist, album, genre and year.
+namespace ownplayer.browse
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Artist, Album, Genre, Year }
+
+@derive(Eq, Show)
+pub struct Group {
+    /// Names the group for as long as its songs stay.
+    pub key: str
+    pub title: str
+    /// An album's artist and year. Empty for the rest.
+    pub note: str = ""
+    /// Places in the library, in the order the songs are played.
+    pub songs: Vec<u64> = []
+    pub duration_ms: u64 = 0
+    pub year: u64 = 0
+    /// When its newest song joined the library.
+    pub added: u64 = 0
+}
+
+/// Every group of `kind`, by title, or by year with the newest first. Songs that don't say come last.
+pub fn groups(tracks: [ownplayer.track.Track], kind: Kind) -> Vec<Group> {
+    let sorter = Sorter {}
+    for i in 0..tracks.len() {
+        let slot = if kind is .Album && tracks[i].album != ownplayer.track.UNKNOWN_ALBUM { sorter.album(tracks[i]) } else {
+            sorter.slot(std.text.lower(label(tracks[i], kind)))
+        }
+        sorter.members[slot].push(i)
+    }
+    let out: Vec<Group> = []
+    for slot in 0..sorter.members.len() {
+        // Slots found to be the same album were emptied into one.
+        let into = sorter.root(slot)
+        if into != slot { continue }
+        let songs: Vec<u64> = []
+        for other in slot..sorter.members.len() { if sorter.root(other) == slot { for i in sorter.members[other] { songs.push(i) } } }
+        out.push(group(tracks, kind, move songs))
+    }
+    out.sort_by(|a: Group, b: Group| -> Ordering { compare(a, b, kind) })
+    out
+}
+
+/// Works out which songs belong together. An album is one title shared by an artist or by a folder: two
+/// artists' "Greatest Hits" stay apart, while a compilation, or an album split over two folders, stays whole.
+priv struct Sorter {
+    by_name: Map<str, u64> = Map.new()
+    members: Vec<Vec<u64>> = []
+    /// Where each slot was merged into, always an earlier one, or itself.
+    merged: Vec<u64> = []
+}
+
+priv fn Sorter.root(s: Sorter, slot: u64) -> u64 {
+    let at = slot
+    while s.merged[at] != at { at = s.merged[at] }
+    at
+}
+
+priv fn Sorter.slot(mut s: Sorter, name: str) -> u64 {
+    if (try s.by_name.get(name)) is .Ok(at) { return s.root(at) }
+    let at = s.members.len()
+    s.members.push([])
+    s.merged.push(at)
+    let _ = s.by_name.insert(name.clone(), at)
+    at
+}
+
+priv fn Sorter.album(mut s: Sorter, t: ownplayer.track.Track) -> u64 {
+    let title = std.text.lower(t.album)
+    let a = s.slot("$title\nby ${std.text.lower(t.artist)}")
+    let b = s.slot("$title\nin ${folder(t.path)}")
+    let (first, second) = (std.num.min(a, b), std.num.max(a, b))
+    s.merged[second] = first
+    first
+}
+
+priv fn folder(path: str) -> str { path[0..(path.len() - ownplayer.track.file_name(path).len())].clone() }
+
+priv fn label(t: ownplayer.track.Track, kind: Kind) -> str {
+    match kind {
+        .Artist => t.artist.clone()
+        .Album => t.album.clone()
+        .Genre => if t.genre.is_empty() { "No genre" } else { t.genre.clone() }
+        .Year => if t.year == 0 { "No year" } else { "${t.year}" }
+    }
+}
+
+priv fn group(tracks: [ownplayer.track.Track], kind: Kind, move songs: Vec<u64>) -> Group {
+    songs.sort_by(|x: u64, y: u64| -> Ordering { in_group(tracks[x], tracks[y], kind) })
+    let g = Group { key: "", title: label(tracks[songs[0]], kind) }
+    let artist: str = tracks[songs[0]].artist.clone()
+    let mixed = false
+    let year: u64 = 0
+    for i in songs {
+        let t: view ownplayer.track.Track = tracks[i]
+        g.duration_ms += t.duration_ms
+        g.added = std.num.max(g.added, t.added)
+        year = std.num.max(year, t.year)
+        if std.text.lower(t.artist) != std.text.lower(artist) { mixed = true }
+        if kind is .Album && (g.key.is_empty() || std.text.cmp(t.id, g.key) is .Less) { g.key = t.id.clone() }
+    }
+    if kind is .Album {
+        let by = if mixed { "Various artists" } else { artist }
+        g.note = if year == 0 { by } else { "$by, $year" }
+    } else { g.key = std.text.lower(g.title) }
+    g.year = year
+    g.songs = move songs
+    g
+}
+
+/// The order songs are played in: an album by track number, everything else album by album.
+priv fn in_group(x: ownplayer.track.Track, y: ownplayer.track.Track, kind: Kind) -> Ordering {
+    if !(kind is .Album) {
+        let by_artist = std.text.cmp(std.text.lower(x.artist), std.text.lower(y.artist))
+        if !(by_artist is .Equal) { return by_artist }
+        if x.year != y.year { return x.year.cmp(y.year) }
+        let by_album = std.text.cmp(std.text.lower(x.album), std.text.lower(y.album))
+        if !(by_album is .Equal) { return by_album }
+    }
+    if x.number != y.number { return x.number.cmp(y.number) }
+    ownplayer.track.compare_title(x, y)
+}
+
+priv fn compare(a: Group, b: Group, kind: Kind) -> Ordering {
+    let (x, y) = (is_unsaid(a.title), is_unsaid(b.title))
+    if x != y { return if x { .Greater } else { .Less } }
+    if kind is .Year { return std.text.cmp(b.title, a.title) }
+    let by_title = std.text.cmp(std.text.lower(a.title), std.text.lower(b.title))
+    if by_title is .Equal { std.text.cmp(a.note, b.note) } else { by_title }
+}
+
+priv fn is_unsaid(title: str) -> bool {
+    title == ownplayer.track.UNKNOWN_ARTIST || title == ownplayer.track.UNKNOWN_ALBUM || title == "No genre" || title == "No year"
+}
+
+/// Whether every word of `query` is in the group's title or note.
+pub fn matches(g: Group, query: str) -> bool { ownplayer.track.has_words("${g.title} ${g.note}", query) }

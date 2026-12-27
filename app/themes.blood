@@ -1,0 +1,100 @@
+/// The looks to choose from. To add one, add a row to `THEMES`; the contrast test checks it can be read.
+namespace ownplayer.themes
+
+/// Colours as 0xRRGGBB.
+@derive(Eq, Show)
+pub struct Theme {
+    /// What the settings store, so a renamed theme keeps its owner's choice.
+    pub key: str
+    pub name: str
+    /// Which of Blood's two window styles frames it.
+    pub dark: bool
+    /// The page behind the song list, and the sidebar's gradient from top to bottom.
+    pub page: u32
+    pub side_top: u32
+    pub side_bottom: u32
+    pub bar: u32
+    pub hover: u32
+    pub selected: u32
+    pub line: u32
+    pub text: u32
+    pub soft: u32
+    pub accent: u32
+    /// The accent as text on `page`, `selected` and the sidebar.
+    pub accent_text: u32
+    /// Text and icons on top of `accent`.
+    pub on_accent: u32
+    pub error: u32
+}
+
+/// `mistral` and `midnight` carry over the original's two themes. The rest are new.
+pub const THEMES: [Theme; 10] = [
+    Theme {
+        key: "mistral", name: "Mistral", dark: false
+        page: 0xffffff, side_top: 0xfffaeb, side_bottom: 0xfff0c2, bar: 0xfff8e0, hover: 0xfffaeb, selected: 0xfff0c2
+        line: 0xe6d5a8, text: 0x1f1f1f, soft: 0x5a5a5a
+        accent: 0xfa520f, accent_text: 0xb83404, on_accent: 0x1f1f1f, error: 0xa3180e
+    }
+    Theme {
+        key: "midnight", name: "Midnight", dark: true
+        page: 0x0f1115, side_top: 0x171b22, side_bottom: 0x0c0e12, bar: 0x171a20, hover: 0x1a1e25, selected: 0x12294a
+        line: 0x2a2f38, text: 0xf4f5f7, soft: 0xaab0b7
+        accent: 0x0a7dff, accent_text: 0x6cb2ff, on_accent: 0x000000, error: 0xff9c94
+    }
+    Theme {
+        key: "fjord", name: "Fjord", dark: true
+        page: 0x0d1f26, side_top: 0x17353f, side_bottom: 0x0a181e, bar: 0x112a33, hover: 0x142d37, selected: 0x1b4350
+        line: 0x24434e, text: 0xe9f4f4, soft: 0xa3bfc4
+        accent: 0x5fd4c4, accent_text: 0x7fe3d5, on_accent: 0x06201d, error: 0xffa99a
+    }
+    Theme {
+        key: "vinyl", name: "Vinyl", dark: true
+        page: 0x1a1412, side_top: 0x2e2019, side_bottom: 0x130e0c, bar: 0x241a16, hover: 0x271d18, selected: 0x432b1c
+        line: 0x41312a, text: 0xf7ece1, soft: 0xc7b09f
+        accent: 0xf0a33e, accent_text: 0xf5b661, on_accent: 0x211200, error: 0xffa08c
+    }
+    Theme {
+        key: "orchard", name: "Orchard", dark: false
+        page: 0xfbfdf8, side_top: 0xedf5e4, side_bottom: 0xd8e8cb, bar: 0xeaf3e1, hover: 0xf0f6ea, selected: 0xdbebce
+        line: 0xc3d6b4, text: 0x1b2a1a, soft: 0x4d6049
+        accent: 0x37803a, accent_text: 0x28632a, on_accent: 0xffffff, error: 0x9c2015
+    }
+    Theme {
+        key: "plum", name: "Plum", dark: true
+        page: 0x1a1022, side_top: 0x35194a, side_bottom: 0x140b1b, bar: 0x25162f, hover: 0x281833, selected: 0x47235f
+        line: 0x432c52, text: 0xf8effc, soft: 0xc6b0d2
+        accent: 0xf07ab8, accent_text: 0xf79dcb, on_accent: 0x2b0a1c, error: 0xffa39c
+    }
+    Theme {
+        key: "contrast", name: "High contrast", dark: true
+        page: 0x000000, side_top: 0x000000, side_bottom: 0x000000, bar: 0x000000, hover: 0x262626, selected: 0x3a3a00
+        line: 0x8c8c8c, text: 0xffffff, soft: 0xe0e0e0
+        accent: 0xffe600, accent_text: 0xffe600, on_accent: 0x000000, error: 0xffb3ab
+    }
+    Theme {
+        key: "paper", name: "Paper", dark: false
+        page: 0xfafaf9, side_top: 0xf0f0ee, side_bottom: 0xe7e7e4, bar: 0xf0f0ee, hover: 0xf2f2f0, selected: 0xe0e0dc
+        line: 0xd2d2cd, text: 0x161616, soft: 0x565652
+        accent: 0x1c1c1c, accent_text: 0x161616, on_accent: 0xffffff, error: 0xa3180e
+    }
+    Theme {
+        key: "glacier", name: "Glacier", dark: false
+        page: 0xf8fbfe, side_top: 0xe6f0fa, side_bottom: 0xcfe1f3, bar: 0xe4eef9, hover: 0xeef5fc, selected: 0xd0e3f7
+        line: 0xb9cfe4, text: 0x10202f, soft: 0x46596b
+        accent: 0x1f6fd6, accent_text: 0x134f9e, on_accent: 0xffffff, error: 0xa3180e
+    }
+    Theme {
+        key: "oxblood", name: "Oxblood", dark: true
+        page: 0x190b0d, side_top: 0x3d1218, side_bottom: 0x140809, bar: 0x260f13, hover: 0x2a1216, selected: 0x541a23
+        line: 0x4a252b, text: 0xfbeeee, soft: 0xd0adb0
+        accent: 0xe5484d, accent_text: 0xff9a9c, on_accent: 0x1a0204, error: 0xffc2b8
+    }
+]
+
+/// The theme stored under `key`, or the original's default.
+pub fn find(key: str) -> Theme {
+    for t in THEMES { if t.key == key { return t.clone() } }
+    THEMES[0].clone()
+}
+
+pub fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }

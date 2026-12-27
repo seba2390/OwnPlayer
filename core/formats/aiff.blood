@@ -1,0 +1,78 @@
+/// Decodes uncompressed AIFF, and AIFF-C with `NONE`, `twos` or `sowt` samples.
+namespace ownplayer.aiff
+
+@derive(Eq, Show)
+pub struct Comm {
+    pub channels: u64 = 0
+    pub frames: u64 = 0
+    pub bits: u64 = 0
+    pub rate: u64 = 0
+    /// The AIFF-C compression type, or "NONE".
+    pub codec: str = "NONE"
+}
+
+pub fn parse_comm(b: [u8]) -> Comm {
+    if b.len() < 18 { return Comm {} }
+    let codec = if b.len() >= 22 { ownplayer.chunks.fourcc(b, 18) } else { "NONE" }
+    Comm {
+        channels: ownplayer.chunks.u16_at(b, 0, .Big)
+        frames: ownplayer.chunks.u32_at(b, 2, .Big)
+        bits: ownplayer.chunks.u16_at(b, 6, .Big)
+        rate: rate_from_extended(b[8..18])
+        codec
+    }
+}
+
+/// An 80-bit extended float holding a whole sample rate.
+priv fn rate_from_extended(b: [u8]) -> u64 {
+    let exponent = ownplayer.chunks.u16_at(b, 0, .Big) & 0x7FFF
+    // 16383 is the exponent of 1.0 and the mantissa's top bit is its units.
+    if exponent < 16383 || exponent > 16383 + 31 { return 0 }
+    ownplayer.chunks.u32_at(b, 2, .Big) >> (31 - (exponent - 16383))
+}
+
+/// `.None` for anything it can't decode, so the caller can try another decoder.
+pub fn decode(b: [u8]) -> Option<audio.Buffer> {
+    if ownplayer.chunks.fourcc(b, 0) != "FORM" { return .None }
+    let comm = Comm {}
+    let at: u64 = 12
+    while at + 8 <= b.len() {
+        let id = ownplayer.chunks.fourcc(b, at)
+        let len = std.num.min(ownplayer.chunks.u32_at(b, at + 4, .Big), b.len() - at - 8)
+        let body = at + 8
+        if id == "COMM" {
+            comm = parse_comm(b[body..(body + std.num.min(len, 22))])
+        } else if id == "SSND" && len >= 8 {
+            let from = std.num.min(body + 8 + ownplayer.chunks.u32_at(b, body, .Big), body + len)
+            return samples(b[from..(body + len)], comm)
+        }
+        at = body + len + len % 2
+    }
+    .None
+}
+
+priv fn samples(b: [u8], c: Comm) -> Option<audio.Buffer> {
+    let little = c.codec == "sowt"
+    if !(little || c.codec == "NONE" || c.codec == "twos") { return .None }
+    let width = (c.bits + 7) / 8
+    if c.rate == 0 || c.channels == 0 || c.channels > 2 || width == 0 || width > 4 { return .None }
+    let frame = width * c.channels
+    let frames = std.num.min(c.frames, b.len() / frame)
+    let out: Vec<f32> = Vec.with_capacity(frames * 2)
+    for i in 0..frames {
+        let l = sample(b, i * frame, width, little)
+        out.push(l)
+        out.push(if c.channels == 2 { sample(b, i * frame + width, width, little) } else { l })
+    }
+    .Some(audio.Buffer { sample_rate: c.rate.to_u32(), samples: move out })
+}
+
+/// One signed sample, shifted up to 32 bits and scaled to -1..1.
+priv fn sample(b: [u8], at: u64, width: u64, little: bool) -> f32 {
+    let bits: u64 = 0
+    for k in 0..width {
+        bits = (bits << 8) | b[if little { at + width - 1 - k } else { at + k }].to_u64()
+    }
+    let word = bits << (64 - 8 * width)
+    word.cast_signed().to_f64().to_f32() / 9223372036854775808.0
+}

@@ -1,0 +1,43 @@
+/// `--measure`: how long the slow parts take on this machine, with the library as it is. Changes nothing.
+namespace ownplayer
+
+/// The time since `from`, for reading.
+priv fn since(from: u64) -> str needs { std.sys.Clock } {
+    "${std.f64.round((std.sys.Clock.now() - from).to_f64() / 100_000.0) / 10.0} ms"
+}
+
+/// `folder` is read anew, without keeping anything. `began` is when the library started to open.
+fn measure(app: ownplayer.app.App, folder: Option<str>, began: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, ownplayer.media.Foreign } {
+    say("Opening a library of ${app.tracks.len()} songs: ${since(began)}")
+    for q in ["a", "love", "the blue", "zzzz"] {
+        let from = std.sys.Clock.now()
+        let songs = ownplayer.search.find(app.tracks, app.artists, app.albums, q).songs.len()
+        say("Searching for \"$q\", $songs songs shown: ${since(from)}")
+    }
+    let .Some(dir) = folder else { try_songs(app.tracks); return 0 }
+    let from = std.sys.Clock.now()
+    let files = ownplayer.scan.discover([dir.clone()]).files
+    say("Finding ${files.len()} files: ${since(from)}")
+    let from_tags = std.sys.Clock.now()
+    let read = std.tasks.par_map(files.view_of(), |path: str| -> Option<ownplayer.track.Track> { ownplayer.scan.read_track(path) })
+    let songs: Vec<ownplayer.track.Track> = []
+    for t in move read { if move t is .Some(track) { songs.push(track) } }
+    say("Reading the tags of ${songs.len()} songs: ${since(from_tags)}")
+    try_songs(songs)
+    0
+}
+
+/// How long the first song of each format takes from pressing play to being ready to sound.
+priv fn try_songs(songs: [ownplayer.track.Track]) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, ownplayer.media.Foreign } {
+    let seen: Set<str> = Set.new()
+    for t in songs {
+        // Anything shorter says little.
+        if t.duration_ms < 60_000 || !seen.insert(t.format.clone()) { continue }
+        for turn in ["first", "second"] {
+            let from = std.sys.Clock.now()
+            let .Ok(b) = try ownplayer.media.decode(t.path) else { say("${t.format}: can't be played"); break }
+            let took = since(from)
+            say("${t.format}, ${ownplayer.track.format_duration(t.duration_ms)} long, $turn time: ready after $took, ${b.samples.len() * 4 / 1_000_000} MB of memory")
+        }
+    }
+}

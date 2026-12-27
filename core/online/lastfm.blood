@@ -1,0 +1,40 @@
+/// Biographies and albums from Last.fm, which needs a free key. Ported from the original's
+/// `catalog-artist-profile-providers.ts` and its Last.fm biography lookup.
+namespace ownplayer.online.lastfm
+
+priv fn ask(method: str, name: str, key: str) -> str {
+    ownplayer.online.text.url("https://ws.audioscrobbler.com/2.0/", [("method", method.clone()), ("artist", name.clone()), ("autocorrect", "1"), ("limit", "100"), ("format", "json"), ("api_key", key.clone())])
+}
+
+pub fn page_of(name: str) -> str { "https://www.last.fm/music/${ownplayer.online.text.segment(name)}" }
+
+pub fn bio(names: [str], key: str) -> str needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    if key.is_empty() { return "" }
+    for name in names {
+        let doc = ownplayer.online.web.json(ask("artist.getinfo", name, key))?
+        let text = ownplayer.online.bio.short(ownplayer.online.json.first(doc.root(), ["artist.bio.summary", "artist.bio.content"]))
+        // One page for several artists of a name opens by saying so.
+        let shared = std.text.lower(text).contains("more than one artist") || std.text.lower(text).contains("multiple artists")
+        if !text.is_empty() && !shared && !text.starts_with("Read more") { return text }
+    }
+    ""
+}
+
+pub fn releases(name: str, key: str) -> Vec<ownplayer.online.profile.Release> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let out: Vec<ownplayer.online.profile.Release> = []
+    if key.is_empty() { return out }
+    let doc = ownplayer.online.web.json(ask("artist.gettopalbums", name, key))?
+    let n = doc.root()
+    for i in 0..ownplayer.online.json.count(n, "topalbums.album") {
+        let at = "topalbums.album.$i"
+        let title = ownplayer.online.json.text(n, "$at.name")
+        if title.is_empty() || title == "(null)" { continue }
+        let cover = ""
+        for p in 0..ownplayer.online.json.count(n, "$at.image") {
+            let url = ownplayer.online.json.text(n, "$at.image.$p.#text")
+            if url.starts_with("https://") { cover = url }
+        }
+        out.push(ownplayer.online.profile.Release { key: "lastfm:${ownplayer.online.text.key(title)}", title, page: ownplayer.online.links.tidy(ownplayer.online.json.text(n, "$at.url")) ?? "", cover })
+    }
+    out
+}

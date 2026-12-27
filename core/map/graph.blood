@@ -1,0 +1,277 @@
+/// The map of a library: which songs are close to each other, why, and which groups they form.
+/// Ported from the original's `similarity-graph-engine.ts`; `ownplayer.communities` and `ownplayer.layout`
+/// do the grouping and the placing.
+namespace ownplayer.graph
+
+/// What a song is compared by. An empty text, a zero or an empty vector means it isn't known.
+@derive(Eq, Show)
+pub struct Song {
+    pub id: str
+    pub artist: str = ""
+    pub album: str = ""
+    pub genre: str = ""
+    pub year: u64 = 0
+    pub bpm: f64 = 0.0
+    pub duration_ms: u64 = 0
+    pub vector: Vec<f32> = []
+    pub tags: Vec<str> = []
+}
+
+@derive(Eq, Show)
+pub struct Node { pub id: str, pub x: f32, pub y: f32, pub group: u64, pub degree: u64 }
+
+/// `a` and `b` are places in `Graph.nodes`, `a` first.
+@derive(Eq, Show)
+pub struct Edge { pub a: u64, pub b: u64, pub similarity: f64, pub reasons: Vec<str> }
+
+/// `Graph.groups[n]` is group `n`. The largest comes first.
+@derive(Eq, Show)
+pub struct Group { pub size: u64, pub label: str }
+
+@derive(Eq, Show)
+pub struct Graph {
+    pub nodes: Vec<Node> = []
+    pub edges: Vec<Edge> = []
+    pub groups: Vec<Group> = []
+}
+
+/// Songs a song looks to, and how many of the closest are linked whether or not they look back.
+const NEIGHBORS: u64 = 9
+const GUARANTEED: u64 = 3
+/// Neighbors kept per song at first. Only one whose closest are nearly all by one artist needs more.
+const SHORTLIST: u64 = 64
+
+/// Songs are compared in id order, so the same library always gives the same map.
+pub fn build(songs: [Song]) -> Graph needs { std.tasks.Tasks } {
+    if songs.is_empty() { return Graph {} }
+    let traits = [Traits.of(s) for s in songs]
+    let edges = connect(songs, traits)
+    let groups = ownplayer.communities.detect(songs.len(), edges)
+    let degree: Vec<u64> = Vec.filled(songs.len(), 0)
+    for e in edges { degree[e.a] += 1; degree[e.b] += 1 }
+    let at = ownplayer.layout.place(edges, groups, degree)
+    let nodes: Vec<Node> = Vec.with_capacity(songs.len())
+    for i in 0..songs.len() {
+        nodes.push(Node { id: songs[i].id.clone(), x: at[i].0.to_f32(), y: at[i].1.to_f32(), group: groups[i], degree: degree[i] })
+    }
+    Graph { nodes, edges, groups: ownplayer.communities.summarize(songs, groups) }
+}
+
+/// A song's details in the form the comparison needs, worked out once.
+priv struct Traits { artist: str, album: str, genres: Vec<str>, square: f64 }
+
+priv fn Traits.of(s: Song) -> Traits {
+    let square: f64 = 0.0
+    for v in s.vector { square += v.to_f64() * v.to_f64() }
+    Traits { artist: plain(s.artist), album: plain(s.album), genres: split_genre(s.genre), square }
+}
+
+/// A label with its case and outer spaces taken away, for comparing.
+pub fn plain(s: str) -> str { std.text.lower(s.trim()) }
+
+/// "Rock / Indie, rock" is rock and indie.
+pub fn split_genre(genre: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let even = std.text.lower(genre).replace("/", ",").replace(";", ",").replace("|", ",")
+    for part in even.split(",") {
+        let p = part.trim().clone()
+        if !p.is_empty() && !out.contains(p) { out.push(p) }
+    }
+    out
+}
+
+/// How alike two songs are in one way, from 0 to 1, and how much that way counts.
+@derive(Copy)
+priv struct Part { score: f64, weight: f64, why: Why }
+
+@derive(Copy, Eq)
+priv enum Why { Sound, Genre, Tempo, Era, Shape }
+
+/// The ways two songs can be compared. `None` where one of them doesn't say.
+priv fn parts(a: Song, b: Song, ta: Traits, tb: Traits) -> [Option<Part>; 5] {
+    let heard = !a.vector.is_empty() && !b.vector.is_empty()
+    [
+        if heard { .Some(Part { score: std.num.clamp(cosine(a.vector, b.vector, ta.square, tb.square), 0.0, 1.0), weight: 0.78, why: .Sound }) } else { .None }
+        if ta.genres.is_empty() || tb.genres.is_empty() { .None } else { .Some(Part { score: overlap(ta.genres, tb.genres), weight: 0.10, why: .Genre }) }
+        if a.bpm > 0.0 && b.bpm > 0.0 { .Some(Part { score: tempo(a.bpm, b.bpm), weight: 0.06, why: .Tempo }) } else { .None }
+        if a.year > 0 && b.year > 0 { .Some(Part { score: std.f64.exp(-std.f64.abs(a.year.to_f64() - b.year.to_f64()) / 16.0), weight: 0.04, why: .Era }) } else { .None }
+        .Some(Part { score: shape(a.duration_ms, b.duration_ms), weight: 0.02, why: .Shape })
+    ]
+}
+
+/// The weighted mean over the ways that are known.
+priv fn score(p: [Option<Part>; 5]) -> f64 {
+    let (sum, weight): (f64, f64) = (0.0, 0.0)
+    for i in 0..5u64 { if p[i] is .Some(x) { sum += x.score * x.weight; weight += x.weight } }
+    std.num.clamp(sum / weight, 0.0, 1.0)
+}
+
+/// Up to three things that speak most for the two songs belonging together.
+priv fn reasons(a: Song, b: Song, p: [Option<Part>; 5]) -> Vec<str> {
+    let known: Vec<Part> = []
+    for i in 0..5u64 { if p[i] is .Some(x) { if x.score >= 0.58 { known.push(x) } } }
+    known.sort_by(|x: Part, y: Part| -> Ordering { (y.score * y.weight).cmp(x.score * x.weight) })
+    known.truncate(std.num.min(known.len(), 3))
+    if known.is_empty() { return ["nearest available profile"] }
+    [match x.why {
+        .Sound => character(a, b)
+        .Genre => "related genre profile"
+        .Tempo => "close rhythmic pace"
+        .Era => "nearby musical era"
+        .Shape => "similar track shape"
+    } for x in known]
+}
+
+priv fn character(a: Song, b: Song) -> str {
+    for t in a.tags { if b.tags.contains(t) { return "shared $t character" } }
+    "similar sonic character"
+}
+
+priv fn cosine(a: [f32], b: [f32], aa: f64, bb: f64) -> f64 {
+    let dot: f64 = 0.0
+    for i in 0..std.num.min(a.len(), b.len()) { dot += a[i].to_f64() * b[i].to_f64() }
+    let size = std.f64.sqrt(aa * bb)
+    if size > 0.0 { dot / size } else { 0.0 }
+}
+
+priv fn overlap(a: [str], b: [str]) -> f64 {
+    let both: u64 = 0
+    for x in a { for y in b { if x == y { both += 1 } } }
+    both.to_f64() / (a.len() + b.len() - both).to_f64()
+}
+
+/// Half and double time count as the same pace.
+priv fn tempo(a: f64, b: f64) -> f64 {
+    let d = std.f64.abs(std.f64.log2(a / b))
+    std.f64.exp(-std.num.min(d, std.f64.abs(d - 1.0)) / 0.17)
+}
+
+priv fn shape(a: u64, b: u64) -> f64 {
+    if a == 0 || b == 0 { return 0.0 }
+    std.f64.exp(-std.f64.abs(std.f64.ln(a.to_f64() / b.to_f64())) / 0.6)
+}
+
+/// What one song sees around it.
+priv struct Outlook {
+    /// Its closest songs, closest first.
+    closest: Vec<u64>
+    /// Its closest songs with at most two by its own artist, one of them from its own album.
+    varied: Vec<u64>
+    /// How close its ninth neighbor is: how crowded it is here.
+    scale: Option<f64>
+}
+
+priv fn look_around(i: u64, songs: [Song], traits: [Traits]) -> Outlook {
+    let near: Vec<(f64, u64)> = Vec.with_capacity(SHORTLIST + 1)
+    for j in 0..songs.len() {
+        if j == i { continue }
+        let s = pair_score(i, j, songs, traits)
+        if near.len() == SHORTLIST && s <= near[SHORTLIST - 1].0 { continue }
+        let at = near.len()
+        near.push((s, j))
+        while at > 0 && near[at - 1].0 < s { near[at] = near[at - 1]; at -= 1 }
+        near[at] = (s, j)
+        near.truncate(std.num.min(near.len(), SHORTLIST))
+    }
+    let varied = vary(i, near, traits)
+    if varied.len() < NEIGHBORS && songs.len() - 1 > SHORTLIST {
+        let all: Vec<(f64, u64)> = [(pair_score(i, j, songs, traits), j) for j in 0..songs.len() if j != i]
+        all.sort_by(|x: (f64, u64), y: (f64, u64)| -> Ordering {
+            match y.0.cmp(x.0) { .Equal => x.1.cmp(y.1), other => other }
+        })
+        varied = vary(i, all, traits)
+    }
+    Outlook {
+        closest: [near[k].1 for k in 0..std.num.min(near.len(), GUARANTEED)]
+        varied
+        scale: if near.len() >= NEIGHBORS { .Some(near[NEIGHBORS - 1].0) } else { .None }
+    }
+}
+
+priv fn pair_score(i: u64, j: u64, songs: [Song], traits: [Traits]) -> f64 {
+    // Always compared in the same order, so both songs get exactly the same number.
+    let (a, b) = if i < j { (i, j) } else { (j, i) }
+    score(parts(songs[a], songs[b], traits[a], traits[b]))
+}
+
+priv fn vary(i: u64, near: [(f64, u64)], traits: [Traits]) -> Vec<u64> {
+    let own: view Traits = traits[i]
+    let out: Vec<u64> = []
+    let room = Variety {}
+    for n in near {
+        let t: view Traits = traits[n.1]
+        if room.admits(if t.artist != own.artist { Kin.None } else if t.album == own.album { .Album } else { .Artist }) { out.push(n.1) }
+        if out.len() == NEIGHBORS { break }
+    }
+    out
+}
+
+/// How a song's labels relate it to the one a list is made for.
+@derive(Copy, Eq, Show)
+pub enum Kin { None, Artist, Album }
+
+pub struct Label { pub artist: str, pub album: str }
+
+pub fn Label.kin(a: Label, b: Label) -> Kin {
+    if plain(a.artist) != plain(b.artist) { return .None }
+    if plain(a.album) == plain(b.album) { .Album } else { .Artist }
+}
+
+/// Keeps one artist or album from filling a list of similar songs.
+@derive(Copy)
+pub struct Variety { artist: u64 = 0, album: u64 = 0 }
+
+/// Whether another song may join, and if so, counts it. An album counts for its artist too.
+pub fn Variety.admits(mut v: Variety, k: Kin) -> bool {
+    if (k is .Album && v.album >= 1) || (!(k is .None) && v.artist >= 2) { return false }
+    if !(k is .None) { v.artist += 1 }
+    if k is .Album { v.album += 1 }
+    true
+}
+
+priv fn connect(songs: [Song], traits: [Traits]) -> Vec<Edge> needs { std.tasks.Tasks } {
+    let all: Vec<u64> = [i for i in 0..songs.len()]
+    let views = std.tasks.par_map(all, |i: u64| -> Outlook { look_around(i, songs, traits) })
+    let linked: Vec<Vec<u64>> = [[] for _ in all]
+    for i in all {
+        for j in views[i].varied { if i < j && views[j].varied.contains(i) { linked[i].push(j) } }
+        for j in views[i].closest {
+            let (a, b) = if i < j { (i, j) } else { (j, i) }
+            linked[a].push(b)
+        }
+    }
+    let out: Vec<Edge> = []
+    for a in all {
+        linked[a].sort()
+        for k in 0..linked[a].len() {
+            let b = linked[a][k]
+            if k > 0 && linked[a][k - 1] == b { continue }
+            let p = parts(songs[a], songs[b], traits[a], traits[b])
+            let s = score(p)
+            // Closeness is judged by how crowded it is around both songs.
+            let usual = std.f64.sqrt(std.num.max((views[a].scale ?? s) * (views[b].scale ?? s), std.f64.EPSILON))
+            out.push(Edge {
+                a, b
+                similarity: std.num.clamp(0.5 + 0.5 * ((s - usual) / std.num.max(0.0001, 1.0 - usual)), 0.0, 1.0)
+                reasons: reasons(songs[a], songs[b], p)
+            })
+        }
+    }
+    out
+}
+
+/// The place of song `id` in the map.
+pub fn Graph.find(g: Graph, id: str) -> Option<u64> {
+    for i in 0..g.nodes.len() { if g.nodes[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Every song linked to node `at`, closest first: its place, and the place of its edge.
+pub fn Graph.neighbors(g: Graph, at: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for i in 0..g.edges.len() {
+        if g.edges[i].a == at { out.push((g.edges[i].b, i)) } else if g.edges[i].b == at { out.push((g.edges[i].a, i)) }
+    }
+    out.sort_by(|x: (u64, u64), y: (u64, u64)| -> Ordering { g.edges[y.1].similarity.cmp(g.edges[x.1].similarity) })
+    out
+}

@@ -1,0 +1,85 @@
+/// Artist pictures from Deezer. Ported from the original's `deezer-artist-provider.ts`.
+namespace ownplayer.online.deezer
+
+/// Deezer reports being asked too often as an ordinary answer with an error inside.
+pub fn check(n: std.json.DocNode) fails { ownplayer.online.web.Unreachable } {
+    if ownplayer.online.json.has(n, "error.code") && ownplayer.online.json.text(n, "error.code") != "800" {
+        fail ownplayer.online.web.Unreachable { why: "Deezer: ${ownplayer.online.json.text(n, "error.message")}" }
+    }
+}
+
+/// Whether the address is the grey figure Deezer shows for artists without a picture. Its name is the MD5
+/// of nothing.
+pub fn is_placeholder(url: str) -> bool {
+    url.is_empty() || url.contains("/images/artist//") || url.contains("/images/cover//") || url.contains("d41d8cd98f00b204e9800998ecf8427e")
+}
+
+/// The address of the artist's picture. Of several artists with the name, the most followed is meant.
+pub fn picture_of(names: [str]) -> Option<str> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    for name in names {
+        let doc = ownplayer.online.web.json(ownplayer.online.text.url("https://api.deezer.com/search/artist", [("q", name.clone()), ("limit", "25")]))?
+        let n = doc.root()
+        check(n)?
+        if choose(n, name) is .Some(i) { return .Some(ownplayer.online.json.text(n, "data.$i.picture_xl")) }
+    }
+    .None
+}
+
+priv fn choose(n: std.json.DocNode, name: str) -> Option<u64> {
+    let want = ownplayer.online.text.key(name)
+    let joined = ownplayer.online.text.join_initials(want)
+    let (exact, close): (Option<u64>, Option<u64>) = (.None, .None)
+    let (exact_fans, close_fans) = (-1.0f64, -1.0f64)
+    for i in 0..ownplayer.online.json.count(n, "data") {
+        if is_placeholder(ownplayer.online.json.text(n, "data.$i.picture_xl")) { continue }
+        let has = ownplayer.online.text.key(ownplayer.online.json.text(n, "data.$i.name"))
+        let fans = ownplayer.online.json.number(n, "data.$i.nb_fan")
+        // An entry nobody follows, or with neither followers nor albums to speak of, is a stray duplicate.
+        let real = fans >= 100.0 || (fans > 0.0 && ownplayer.online.json.number(n, "data.$i.nb_album") >= 1.0)
+        if ownplayer.online.text.join_initials(has) == joined {
+            if (real || want.split(" ").len() >= 3) && fans > exact_fans { exact = .Some(i); exact_fans = fans }
+        } else if real && ownplayer.online.text.is_same_artist(want, has) && fans > close_fans { close = .Some(i); close_fans = fans }
+    }
+    if exact is .Some(_) { exact } else { close }
+}
+
+/// The artist's releases and page.
+pub fn releases(names: [str]) -> Option<(str, Vec<ownplayer.online.profile.Release>)> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    for name in names {
+        let doc = ownplayer.online.web.json(ownplayer.online.text.url("https://api.deezer.com/search/artist", [("q", name.clone()), ("limit", "25")]))?
+        let n = doc.root()
+        check(n)?
+        let .Some(i) = choose(n, name) else { continue }
+        let id = ownplayer.online.json.text(n, "data.$i.id")
+        let list = albums(id)?
+        if !list.is_empty() { return .Some(("https://www.deezer.com/artist/$id", list)) }
+    }
+    .None
+}
+
+priv fn albums(id: str) -> Vec<ownplayer.online.profile.Release> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let out: Vec<ownplayer.online.profile.Release> = []
+    let at: u64 = 0
+    while at < 500 {
+        let doc = ownplayer.online.web.json("https://api.deezer.com/artist/$id/albums?limit=100&index=$at")?
+        let n = doc.root()
+        check(n)?
+        let page = ownplayer.online.json.count(n, "data")
+        for i in 0..page {
+            let album = ownplayer.online.json.text(n, "data.$i.id")
+            let title = ownplayer.online.json.text(n, "data.$i.title")
+            if album.is_empty() || title.is_empty() { continue }
+            let cover = ownplayer.online.json.text(n, "data.$i.cover_medium")
+            out.push(ownplayer.online.profile.Release {
+                key: "deezer:$album", title, kind: kind_of(ownplayer.online.json.text(n, "data.$i.record_type")), date: ownplayer.online.json.text(n, "data.$i.release_date")
+                page: "https://www.deezer.com/album/$album", cover: if is_placeholder(cover) { "" } else { cover }
+            })
+        }
+        at += page
+        if page < 100 { break }
+    }
+    out.sort_by(|a: ownplayer.online.profile.Release, b: ownplayer.online.profile.Release| -> Ordering { a.date.cmp(b.date) })
+    out
+}
+
+priv fn kind_of(s: str) -> str { match s { "ep" => "EP", "single" => "Single", _ => "Album" } }

@@ -1,0 +1,99 @@
+/// Accented letters and what they are made of, from Unicode's canonical decompositions. Blood's
+/// standard library has no normalization yet; when it does, `compose` and `base` can call that and
+/// this table can go.
+namespace ownplayer.online.letters
+
+/// Triples: the plain letter, the combining mark, the letter with the mark. Latin, Greek and Cyrillic.
+const MADE_OF: [str; 32] = [
+    "A\u{300}ÀA\u{301}ÁA\u{302}ÂA\u{303}ÃA\u{308}ÄA\u{30a}ÅC\u{327}ÇE\u{300}ÈE\u{301}ÉE\u{302}ÊE\u{308}ËI\u{300}ÌI\u{301}ÍI\u{302}ÎI\u{308}ÏN\u{303}ÑO\u{300}ÒO\u{301}Ó"
+    "O\u{302}ÔO\u{303}ÕO\u{308}ÖU\u{300}ÙU\u{301}ÚU\u{302}ÛU\u{308}ÜY\u{301}Ýa\u{300}àa\u{301}áa\u{302}âa\u{303}ãa\u{308}äa\u{30a}åc\u{327}çe\u{300}èe\u{301}ée\u{302}ê"
+    "e\u{308}ëi\u{300}ìi\u{301}íi\u{302}îi\u{308}ïn\u{303}ño\u{300}òo\u{301}óo\u{302}ôo\u{303}õo\u{308}öu\u{300}ùu\u{301}úu\u{302}ûu\u{308}üy\u{301}ýy\u{308}ÿA\u{304}Ā"
+    "a\u{304}āA\u{306}Ăa\u{306}ăA\u{328}Ąa\u{328}ąC\u{301}Ćc\u{301}ćC\u{302}Ĉc\u{302}ĉC\u{307}Ċc\u{307}ċC\u{30c}Čc\u{30c}čD\u{30c}Ďd\u{30c}ďE\u{304}Ēe\u{304}ēE\u{306}Ĕ"
+    "e\u{306}ĕE\u{307}Ėe\u{307}ėE\u{328}Ęe\u{328}ęE\u{30c}Ěe\u{30c}ěG\u{302}Ĝg\u{302}ĝG\u{306}Ğg\u{306}ğG\u{307}Ġg\u{307}ġG\u{327}Ģg\u{327}ģH\u{302}Ĥh\u{302}ĥI\u{303}Ĩ"
+    "i\u{303}ĩI\u{304}Īi\u{304}īI\u{306}Ĭi\u{306}ĭI\u{328}Įi\u{328}įI\u{307}İJ\u{302}Ĵj\u{302}ĵK\u{327}Ķk\u{327}ķL\u{301}Ĺl\u{301}ĺL\u{327}Ļl\u{327}ļL\u{30c}Ľl\u{30c}ľ"
+    "N\u{301}Ńn\u{301}ńN\u{327}Ņn\u{327}ņN\u{30c}Ňn\u{30c}ňO\u{304}Ōo\u{304}ōO\u{306}Ŏo\u{306}ŏO\u{30b}Őo\u{30b}őR\u{301}Ŕr\u{301}ŕR\u{327}Ŗr\u{327}ŗR\u{30c}Řr\u{30c}ř"
+    "S\u{301}Śs\u{301}śS\u{302}Ŝs\u{302}ŝS\u{327}Şs\u{327}şS\u{30c}Šs\u{30c}šT\u{327}Ţt\u{327}ţT\u{30c}Ťt\u{30c}ťU\u{303}Ũu\u{303}ũU\u{304}Ūu\u{304}ūU\u{306}Ŭu\u{306}ŭ"
+    "U\u{30a}Ůu\u{30a}ůU\u{30b}Űu\u{30b}űU\u{328}Ųu\u{328}ųW\u{302}Ŵw\u{302}ŵY\u{302}Ŷy\u{302}ŷY\u{308}ŸZ\u{301}Źz\u{301}źZ\u{307}Żz\u{307}żZ\u{30c}Žz\u{30c}žO\u{31b}Ơ"
+    "o\u{31b}ơU\u{31b}Ưu\u{31b}ưA\u{30c}Ǎa\u{30c}ǎI\u{30c}Ǐi\u{30c}ǐO\u{30c}Ǒo\u{30c}ǒU\u{30c}Ǔu\u{30c}ǔÜ\u{304}Ǖü\u{304}ǖÜ\u{301}Ǘü\u{301}ǘÜ\u{30c}Ǚü\u{30c}ǚÜ\u{300}Ǜ"
+    "ü\u{300}ǜÄ\u{304}Ǟä\u{304}ǟȦ\u{304}Ǡȧ\u{304}ǡÆ\u{304}Ǣæ\u{304}ǣG\u{30c}Ǧg\u{30c}ǧK\u{30c}Ǩk\u{30c}ǩO\u{328}Ǫo\u{328}ǫǪ\u{304}Ǭǫ\u{304}ǭƷ\u{30c}Ǯʒ\u{30c}ǯj\u{30c}ǰ"
+    "G\u{301}Ǵg\u{301}ǵN\u{300}Ǹn\u{300}ǹÅ\u{301}Ǻå\u{301}ǻÆ\u{301}Ǽæ\u{301}ǽØ\u{301}Ǿø\u{301}ǿA\u{30f}Ȁa\u{30f}ȁA\u{311}Ȃa\u{311}ȃE\u{30f}Ȅe\u{30f}ȅE\u{311}Ȇe\u{311}ȇ"
+    "I\u{30f}Ȉi\u{30f}ȉI\u{311}Ȋi\u{311}ȋO\u{30f}Ȍo\u{30f}ȍO\u{311}Ȏo\u{311}ȏR\u{30f}Ȑr\u{30f}ȑR\u{311}Ȓr\u{311}ȓU\u{30f}Ȕu\u{30f}ȕU\u{311}Ȗu\u{311}ȗS\u{326}Șs\u{326}ș"
+    "T\u{326}Țt\u{326}țH\u{30c}Ȟh\u{30c}ȟA\u{307}Ȧa\u{307}ȧE\u{327}Ȩe\u{327}ȩÖ\u{304}Ȫö\u{304}ȫÕ\u{304}Ȭõ\u{304}ȭO\u{307}Ȯo\u{307}ȯȮ\u{304}Ȱȯ\u{304}ȱY\u{304}Ȳy\u{304}ȳ"
+    "¨\u{301}΅Α\u{301}ΆΕ\u{301}ΈΗ\u{301}ΉΙ\u{301}ΊΟ\u{301}ΌΥ\u{301}ΎΩ\u{301}Ώϊ\u{301}ΐΙ\u{308}ΪΥ\u{308}Ϋα\u{301}άε\u{301}έη\u{301}ήι\u{301}ίϋ\u{301}ΰι\u{308}ϊυ\u{308}ϋ"
+    "ο\u{301}όυ\u{301}ύω\u{301}ώϒ\u{301}ϓϒ\u{308}ϔЕ\u{300}ЀЕ\u{308}ЁГ\u{301}ЃІ\u{308}ЇК\u{301}ЌИ\u{300}ЍУ\u{306}ЎИ\u{306}Йи\u{306}йе\u{300}ѐе\u{308}ёг\u{301}ѓі\u{308}ї"
+    "к\u{301}ќи\u{300}ѝу\u{306}ўѴ\u{30f}Ѷѵ\u{30f}ѷЖ\u{306}Ӂж\u{306}ӂА\u{306}Ӑа\u{306}ӑА\u{308}Ӓа\u{308}ӓЕ\u{306}Ӗе\u{306}ӗӘ\u{308}Ӛә\u{308}ӛЖ\u{308}Ӝж\u{308}ӝЗ\u{308}Ӟ"
+    "з\u{308}ӟИ\u{304}Ӣи\u{304}ӣИ\u{308}Ӥи\u{308}ӥО\u{308}Ӧо\u{308}ӧӨ\u{308}Ӫө\u{308}ӫЭ\u{308}Ӭэ\u{308}ӭУ\u{304}Ӯу\u{304}ӯУ\u{308}Ӱу\u{308}ӱУ\u{30b}Ӳу\u{30b}ӳЧ\u{308}Ӵ"
+    "ч\u{308}ӵЫ\u{308}Ӹы\u{308}ӹA\u{325}Ḁa\u{325}ḁB\u{307}Ḃb\u{307}ḃB\u{323}Ḅb\u{323}ḅB\u{331}Ḇb\u{331}ḇÇ\u{301}Ḉç\u{301}ḉD\u{307}Ḋd\u{307}ḋD\u{323}Ḍd\u{323}ḍD\u{331}Ḏ"
+    "d\u{331}ḏD\u{327}Ḑd\u{327}ḑD\u{32d}Ḓd\u{32d}ḓĒ\u{300}Ḕē\u{300}ḕĒ\u{301}Ḗē\u{301}ḗE\u{32d}Ḙe\u{32d}ḙE\u{330}Ḛe\u{330}ḛȨ\u{306}Ḝȩ\u{306}ḝF\u{307}Ḟf\u{307}ḟG\u{304}Ḡ"
+    "g\u{304}ḡH\u{307}Ḣh\u{307}ḣH\u{323}Ḥh\u{323}ḥH\u{308}Ḧh\u{308}ḧH\u{327}Ḩh\u{327}ḩH\u{32e}Ḫh\u{32e}ḫI\u{330}Ḭi\u{330}ḭÏ\u{301}Ḯï\u{301}ḯK\u{301}Ḱk\u{301}ḱK\u{323}Ḳ"
+    "k\u{323}ḳK\u{331}Ḵk\u{331}ḵL\u{323}Ḷl\u{323}ḷḶ\u{304}Ḹḷ\u{304}ḹL\u{331}Ḻl\u{331}ḻL\u{32d}Ḽl\u{32d}ḽM\u{301}Ḿm\u{301}ḿM\u{307}Ṁm\u{307}ṁM\u{323}Ṃm\u{323}ṃN\u{307}Ṅ"
+    "n\u{307}ṅN\u{323}Ṇn\u{323}ṇN\u{331}Ṉn\u{331}ṉN\u{32d}Ṋn\u{32d}ṋÕ\u{301}Ṍõ\u{301}ṍÕ\u{308}Ṏõ\u{308}ṏŌ\u{300}Ṑō\u{300}ṑŌ\u{301}Ṓō\u{301}ṓP\u{301}Ṕp\u{301}ṕP\u{307}Ṗ"
+    "p\u{307}ṗR\u{307}Ṙr\u{307}ṙR\u{323}Ṛr\u{323}ṛṚ\u{304}Ṝṛ\u{304}ṝR\u{331}Ṟr\u{331}ṟS\u{307}Ṡs\u{307}ṡS\u{323}Ṣs\u{323}ṣŚ\u{307}Ṥś\u{307}ṥŠ\u{307}Ṧš\u{307}ṧṢ\u{307}Ṩ"
+    "ṣ\u{307}ṩT\u{307}Ṫt\u{307}ṫT\u{323}Ṭt\u{323}ṭT\u{331}Ṯt\u{331}ṯT\u{32d}Ṱt\u{32d}ṱU\u{324}Ṳu\u{324}ṳU\u{330}Ṵu\u{330}ṵU\u{32d}Ṷu\u{32d}ṷŨ\u{301}Ṹũ\u{301}ṹŪ\u{308}Ṻ"
+    "ū\u{308}ṻV\u{303}Ṽv\u{303}ṽV\u{323}Ṿv\u{323}ṿW\u{300}Ẁw\u{300}ẁW\u{301}Ẃw\u{301}ẃW\u{308}Ẅw\u{308}ẅW\u{307}Ẇw\u{307}ẇW\u{323}Ẉw\u{323}ẉX\u{307}Ẋx\u{307}ẋX\u{308}Ẍ"
+    "x\u{308}ẍY\u{307}Ẏy\u{307}ẏZ\u{302}Ẑz\u{302}ẑZ\u{323}Ẓz\u{323}ẓZ\u{331}Ẕz\u{331}ẕh\u{331}ẖt\u{308}ẗw\u{30a}ẘy\u{30a}ẙſ\u{307}ẛA\u{323}Ạa\u{323}ạA\u{309}Ảa\u{309}ả"
+    "Â\u{301}Ấâ\u{301}ấÂ\u{300}Ầâ\u{300}ầÂ\u{309}Ẩâ\u{309}ẩÂ\u{303}Ẫâ\u{303}ẫẠ\u{302}Ậạ\u{302}ậĂ\u{301}Ắă\u{301}ắĂ\u{300}Ằă\u{300}ằĂ\u{309}Ẳă\u{309}ẳĂ\u{303}Ẵă\u{303}ẵ"
+    "Ạ\u{306}Ặạ\u{306}ặE\u{323}Ẹe\u{323}ẹE\u{309}Ẻe\u{309}ẻE\u{303}Ẽe\u{303}ẽÊ\u{301}Ếê\u{301}ếÊ\u{300}Ềê\u{300}ềÊ\u{309}Ểê\u{309}ểÊ\u{303}Ễê\u{303}ễẸ\u{302}Ệẹ\u{302}ệ"
+    "I\u{309}Ỉi\u{309}ỉI\u{323}Ịi\u{323}ịO\u{323}Ọo\u{323}ọO\u{309}Ỏo\u{309}ỏÔ\u{301}Ốô\u{301}ốÔ\u{300}Ồô\u{300}ồÔ\u{309}Ổô\u{309}ổÔ\u{303}Ỗô\u{303}ỗỌ\u{302}Ộọ\u{302}ộ"
+    "Ơ\u{301}Ớơ\u{301}ớƠ\u{300}Ờơ\u{300}ờƠ\u{309}Ởơ\u{309}ởƠ\u{303}Ỡơ\u{303}ỡƠ\u{323}Ợơ\u{323}ợU\u{323}Ụu\u{323}ụU\u{309}Ủu\u{309}ủƯ\u{301}Ứư\u{301}ứƯ\u{300}Ừư\u{300}ừ"
+    "Ư\u{309}Ửư\u{309}ửƯ\u{303}Ữư\u{303}ữƯ\u{323}Ựư\u{323}ựY\u{300}Ỳy\u{300}ỳY\u{323}Ỵy\u{323}ỵY\u{309}Ỷy\u{309}ỷY\u{303}Ỹy\u{303}ỹ"
+]
+
+/// The highest letter in the table.
+const LAST: u32 = 0x1eff
+
+pub fn is_mark(c: u32) -> bool { c >= 0x300 && c <= 0x36f }
+
+/// `c` without its accents, so "ế" is "e". A letter with no accents is itself.
+pub fn base(c: std.text.Char) -> std.text.Char {
+    let now = c
+    while now >= 0xc0 && now <= LAST {
+        let .Some(plain) = part_of(now) else { break }
+        now = plain
+    }
+    now
+}
+
+priv fn part_of(c: std.text.Char) -> Option<std.text.Char> {
+    for row in MADE_OF {
+        let plain: std.text.Char = 0
+        let slot: u64 = 0
+        for x in row.chars() {
+            if slot == 0 { plain = x }
+            if slot == 2 && x == c { return .Some(plain) }
+            slot = (slot + 1) % 3
+        }
+    }
+    .None
+}
+
+priv fn joined(plain: std.text.Char, mark: std.text.Char) -> Option<std.text.Char> {
+    for row in MADE_OF {
+        let a: std.text.Char = 0
+        let b: std.text.Char = 0
+        let slot: u64 = 0
+        for x in row.chars() {
+            if slot == 0 { a = x }
+            if slot == 1 { b = x }
+            if slot == 2 && a == plain && b == mark { return .Some(x) }
+            slot = (slot + 1) % 3
+        }
+    }
+    .None
+}
+
+/// Joins letters with the marks that follow them. macOS writes "é" in file names as two characters.
+pub fn compose(s: str) -> str {
+    if s.is_ascii() { return s.clone() }
+    let out = ""
+    let held: Option<std.text.Char> = .None
+    for c in s.chars() {
+        if held is .Some(h) {
+            if is_mark(c) && joined(h, c) is .Some(one) { held = .Some(one); continue }
+            out.push_char(h)
+        }
+        held = .Some(c)
+    }
+    if held is .Some(h) { out.push_char(h) }
+    out
+}

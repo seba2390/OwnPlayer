@@ -1,0 +1,36 @@
+namespace ownplayer.aiff
+
+const RATE_44100: [u8; 10] = [0x40, 0x0E, 0xAC, 0x44, 0, 0, 0, 0, 0, 0]
+
+fn put(mut out: Vec<u8>, bytes: [u8]) { for b in bytes { out.push(b) } }
+
+/// A two-frame 16-bit stereo file: `form` is AIFF or AIFC, `codec` goes at the end of its COMM chunk.
+fn file(form: str, codec: [u8], pcm: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    put(mut out, std.bytes.of_str("FORM")); put(mut out, [0, 0, 0, 0]); put(mut out, std.bytes.of_str(form))
+    put(mut out, std.bytes.of_str("COMM")); put(mut out, [0, 0, 0, (18 + codec.len()).to_u8()])
+    put(mut out, [0, 2, 0, 0, 0, 2, 0, 16]); put(mut out, RATE_44100); put(mut out, codec)
+    put(mut out, std.bytes.of_str("SSND")); put(mut out, [0, 0, 0, (8 + pcm.len()).to_u8()])
+    put(mut out, [0, 0, 0, 0, 0, 0, 0, 0]); put(mut out, pcm)
+    out
+}
+
+test "big-endian AIFF and little-endian AIFF-C give the same samples" {
+    let big = file("AIFF", [], [0x40, 0, 0xC0, 0, 0, 0, 0x20, 0])
+    let sowt: Vec<u8> = []
+    put(mut sowt, std.bytes.of_str("sowt")); put(mut sowt, [0, 0])
+    let little = file("AIFC", sowt, [0, 0x40, 0, 0xC0, 0, 0, 0, 0x20])
+    for bytes in [big, little] {
+        let .Some(b) = decode(bytes) else { assert false; return }
+        assert b.sample_rate == 44_100 && b.samples == [0.5f32, -0.5, 0.0, 0.25]
+    }
+}
+
+test "compressed and damaged files are turned down" {
+    let packed: Vec<u8> = []
+    put(mut packed, std.bytes.of_str("ima4")); put(mut packed, [0, 0])
+    assert decode(file("AIFC", packed, [0, 0, 0, 0])) is .None
+    assert decode([]) is .None && decode(std.bytes.of_str("FORM")) is .None
+    let whole = file("AIFF", [], [0x40, 0, 0xC0, 0, 0, 0, 0x20, 0])
+    for n in 0..whole.len() { let _ = decode(whole.view_of()[0..n]) }
+}

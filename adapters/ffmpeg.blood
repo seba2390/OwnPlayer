@@ -1,0 +1,120 @@
+/// NOT NATIVE: runs the `ffmpeg` and `ffprobe` programs for MP3, M4A/AAC, Ogg and WMA, and for WAV, FLAC
+/// or AIFF variants the Blood decoders turn down. The original has the same dependency.
+/// Replace format by format with Blood decoders in core/media.blood; then `Foreign.Missing` is enough.
+namespace ownplayer.media
+
+const PROBE_SECONDS: u64 = 5
+const DECODE_SECONDS: u64 = 300
+
+/// The most the decoded copies may take on disk, about 45 albums. The original never cleans up.
+const CACHE_BYTES: u64 = 20_000_000_000
+
+/// Where the programs are, and where decoded files are kept as WAV so a second play starts at once.
+pub struct Programs { pub ffmpeg: str, pub ffprobe: str, pub cache_dir: str }
+
+pub fn Programs.find(cache_dir: str) -> Programs needs { std.sys.Fs, std.sys.Env } {
+    Programs { ffmpeg: program("ffmpeg"), ffprobe: program("ffprobe"), cache_dir: cache_dir.clone() }
+}
+
+pub layer Foreign.Ffmpeg(move at: Programs): Foreign needs { std.sys.Fs, std.sys.Process } {
+    fn probe(path: str) -> ownplayer.track.Tags fails { Error } {
+        let out = run(at.ffprobe, [
+            "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "file:$path",
+        ], PROBE_SECONDS)?
+        parse_probe(out)
+    }
+    fn decode(path: str) -> audio.Buffer fails { Error } {
+        let wav = cached_wav(at, path)?
+        try { audio.decode_wav(std.sys.Fs.read(wav)?)? } catch {
+            std.sys.IoError { .. } => fail .Unreadable { detail: "the decoded copy of $path is gone" }
+            audio.Error { detail } => fail .Unsupported { detail }
+        }
+    }
+}
+
+/// The original's order: an environment override, the usual install folders, then `PATH`. The folders
+/// matter because an app opened from the macOS Finder doesn't get the shell's `PATH`.
+priv fn program(name: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let key = if name == "ffmpeg" { "OWNPLAYER_FFMPEG_PATH" } else { "OWNPLAYER_FFPROBE_PATH" }
+    if std.sys.Env.var(key) is .Some(p) { if !p.trim().is_empty() { return p.trim().clone() } }
+    if !(std.os.target() is .Windows) {
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin"] {
+            let p = "$dir/$name"
+            if std.sys.Fs.exists(p) ?? false { return p }
+        }
+    }
+    name.clone()
+}
+
+priv fn run(program: str, args: Vec<str>, seconds: u64) -> str needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd.timeout_ns = seconds * 1_000_000_000
+    try { std.sys.Process.run(cmd)?.stdout } catch {
+        std.sys.IoError { kind, .. } => fail .Unsupported { detail: "$program did not run: $kind" }
+        std.sys.Nonzero { .. } => fail .Unsupported { detail: "$program could not read the file" }
+    }
+}
+
+priv fn cached_wav(at: Programs, path: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    let st = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))? } catch { e => fail .Unreadable { detail: "$e" } }
+    let key = "$path|${st.len}|${st.modified.ns / 1_000_000}"
+    let out = std.path.join(at.cache_dir, "${std.enc.hex_str(std.crypto.sha1(std.bytes.of_str(key)))}.wav")
+    if std.sys.Fs.exists(out) ?? false { return out }
+    // Written under another name first, so a stopped run never leaves half a track in the cache.
+    let part = "$out.part"
+    try { std.sys.Fs.make_dir_all(at.cache_dir)? } catch { e => fail .Unreadable { detail: "$e" } }
+    let _ = run(at.ffmpeg, [
+        "-v", "error", "-nostdin", "-y", "-i", "file:$path", "-vn", "-acodec", "pcm_s16le"
+        "-ar", "44100", "-ac", "2", "-f", "wav", part.clone(),
+    ], DECODE_SECONDS)?
+    try { std.sys.Fs.rename(part, out)? } catch { e => fail .Unreadable { detail: "$e" } }
+    prune(at.cache_dir, out, CACHE_BYTES)
+    out
+}
+
+/// Deletes the oldest decoded copies until the rest fit in `limit`. `keep` was just made and stays.
+priv fn prune(dir: str, keep: str, limit: u64) needs { std.sys.Fs } {
+    let .Ok(entries) = try std.sys.Fs.list(dir) else { return }
+    let files: Vec<(i64, u64, str)> = []
+    let total: u64 = 0
+    for e in entries {
+        // A decode that was cut short leaves its `.part` behind. It ages out like the rest.
+        if !e.name.ends_with(".wav") && !e.name.ends_with(".part") { continue }
+        let path = std.path.join(dir, e.name)
+        let .Ok(st) = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) else { continue }
+        total += st.len
+        if path != keep { files.push((st.modified.ns, st.len, path)) }
+    }
+    files.sort()
+    for f in files {
+        if total <= limit { return }
+        if (try std.sys.Fs.remove(f.2)) is .Ok(_) { total -= f.1 }
+    }
+}
+
+/// Container tags first, then stream tags, which is where Ogg keeps them.
+pub fn parse_probe(json: str) -> ownplayer.track.Tags {
+    let tags = ownplayer.track.Tags {}
+    let .Ok(root) = try std.json.Value.parse(json) else { return tags }
+    if root.get_view("format") is .Some(format) {
+        if format.get_view("duration") is .Some(std.json.Value.Str(d)) {
+            let seconds = std.num.parse_f64(d) ?? 0.0
+            if seconds > 0.0 { tags.duration_ms = (seconds * 1000.0).to_u64() }
+        }
+        take_tags(format, mut tags)
+    }
+    if root.get_view("streams") is .Some(std.json.Value.List(streams)) {
+        for i in 0..streams.len() { take_tags(streams.get(i), mut tags) }
+    }
+    tags
+}
+
+priv fn take_tags(v: std.json.Value, mut tags: ownplayer.track.Tags) {
+    let .Some(map) = v.get_view("tags") else { return }
+    if map is std.json.Value.Object { keys, values } {
+        for i in 0..keys.len() {
+            if values.get(i) is std.json.Value.Str(s) { ownplayer.tags.set(mut tags, keys.get(i), s) }
+        }
+    }
+}

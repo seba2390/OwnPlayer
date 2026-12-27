@@ -1,0 +1,52 @@
+/// What the sound analysis found out about each song, kept so that a song is heard only once. The table and
+/// its contents are the original's, number for number.
+namespace ownplayer.features
+
+pub const TABLE: str = """
+CREATE TABLE track_similarity_features (
+  track_id TEXT NOT NULL, provider_id TEXT NOT NULL, provider_version TEXT NOT NULL,
+  source_size INTEGER NOT NULL, source_modified_at REAL NOT NULL,
+  vector_dimensions INTEGER NOT NULL, vector_data BLOB NOT NULL, dominant_tags TEXT NOT NULL DEFAULT '[]',
+  analyzed_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (track_id, provider_id, provider_version)
+);
+"""
+
+@derive(sql.Row)
+priv struct Row { track_id: str, vector_data: Vec<u8>, dominant_tags: str }
+
+/// What `model` heard in the library's songs, by song id. A song whose file changed size since is left out.
+pub fn load(model: ownplayer.embedder.Model) -> Map<str, ownplayer.embedder.Embedding> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"""
+SELECT f.track_id, f.vector_data, f.dominant_tags FROM track_similarity_features f
+JOIN tracks t ON t.id = f.track_id
+WHERE f.provider_id = ${model.provider} AND f.provider_version = ${model.version} AND f.source_size = t.file_size
+""".query_as<Row>()?
+    let out: Map<str, ownplayer.embedder.Embedding> = Map.new()
+    for r in move rows {
+        let vector = ownplayer.onnx.floats(r.vector_data)
+        if vector.is_empty() { continue }
+        let tags = try std.json.decode<Vec<str>>(r.dominant_tags)
+        let _ = out.insert(r.track_id, ownplayer.embedder.Embedding { vector, tags: tags.ok() ?? [] })
+    }
+    out
+}
+
+pub fn save(id: str, model: ownplayer.embedder.Model, size: u64, modified_ms: f64, e: ownplayer.embedder.Embedding) needs { sql.Db } fails { sql.Error } {
+    let bytes = std.bytes.Bytes.with_capacity(e.vector.len() * 4)
+    for x in e.vector { bytes.push_u32_le(std.f32.to_bits(x)) }
+    let data = std.bytes.Bytes.into_vec(move bytes)
+    let tags = std.json.encode(e.tags)
+    let _ = sql"""
+INSERT INTO track_similarity_features(track_id, provider_id, provider_version, source_size, source_modified_at, vector_dimensions, vector_data, dominant_tags)
+VALUES($id, ${model.provider}, ${model.version}, $size, $modified_ms, ${e.vector.len()}, $data, $tags)
+ON CONFLICT(track_id, provider_id, provider_version) DO UPDATE SET source_size = excluded.source_size,
+  source_modified_at = excluded.source_modified_at, vector_dimensions = excluded.vector_dimensions,
+  vector_data = excluded.vector_data, dominant_tags = excluded.dominant_tags
+""".exec()?
+}
+
+/// Forgets songs that are no longer in the library.
+pub fn tidy() needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM track_similarity_features WHERE track_id NOT IN (SELECT id FROM tracks)".exec()?
+}

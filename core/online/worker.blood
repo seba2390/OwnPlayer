@@ -1,0 +1,259 @@
+/// Looking things up in the background. One worker answers what the listener just asked for; the other
+/// goes through the library step by step and can be told to skip a step or stop.
+namespace ownplayer.online.worker
+
+/// What the listener is waiting for.
+pub enum Quick {
+    /// The words of one song, from its file, from beside it, and then from the web when `online`.
+    Lyrics { id: str, path: str, song: ownplayer.online.lyrics.Song, online: bool }
+    /// A short biography and a photo, for an artist's page.
+    Artist { artist: ownplayer.online.artists.Artist, bio: bool, photo: bool, keys: ownplayer.online.gather.Keys }
+    Profile { artist: ownplayer.online.artists.Artist, short: str, keys: ownplayer.online.gather.Keys }
+    /// What a file says that the library doesn't keep.
+    Extras { id: str, path: str }
+    /// Recordings that could be this song.
+    Match { id: str, title: str, artist: str, album: str, duration_ms: u64 }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Step { Facts, Photos, Bios, Covers, Lyrics, Profiles, DeepBios }
+
+pub fn Step.name(s: Step) -> str {
+    match s {
+        .Facts => "Genres and years", .Photos => "Artist photos", .Bios => "Artist biographies", .Covers => "Album covers", .Lyrics => "Lyrics"
+        .Profiles => "Artist details", .DeepBios => "Deeper biographies"
+    }
+}
+
+pub struct AlbumJob {
+    pub key: str
+    pub album: ownplayer.online.albums.Album
+    /// The songs that lack a genre or a year, for the facts step.
+    pub ids: Vec<str> = []
+    /// One of its files, where its own cover would be.
+    pub path: str = ""
+}
+
+pub struct SongJob { pub id: str, pub path: str, pub song: ownplayer.online.lyrics.Song }
+
+/// One trip through the library. A step with nothing to do is left out.
+pub struct Pass {
+    pub facts: Vec<AlbumJob> = []
+    pub photos: Vec<ownplayer.online.artists.Artist> = []
+    pub bios: Vec<ownplayer.online.artists.Artist> = []
+    pub covers: Vec<AlbumJob> = []
+    pub songs: Vec<SongJob> = []
+    pub profiles: Vec<(ownplayer.online.artists.Artist, str)> = []
+    pub deep: Vec<ownplayer.online.artists.Artist> = []
+    pub keys: ownplayer.online.gather.Keys = ownplayer.online.gather.Keys {}
+}
+
+pub fn Pass.steps(p: Pass) -> Vec<(Step, u64)> {
+    let all = [
+        (Step.Facts, p.facts.len()), (Step.Photos, p.photos.len()), (Step.Bios, p.bios.len()), (Step.Covers, p.covers.len())
+        (Step.Lyrics, p.songs.len()), (Step.Profiles, p.profiles.len()), (Step.DeepBios, p.deep.len())
+    ]
+    [s for s in all if s.1 > 0]
+}
+
+@derive(Copy, Eq, Show)
+pub enum Order { Skip, Stop }
+
+/// How a look-up ended. `Unasked` means the source was out of reach, so nothing is known.
+pub enum Got<T> { Found { it: T }, Nothing, Unasked }
+
+pub enum Found {
+    /// `own` words came with the file.
+    Lyrics { id: str, words: Got<ownplayer.online.lyrics.Words>, own: bool }
+    Facts { key: str, ids: Vec<str>, facts: Got<ownplayer.online.albums.Facts> }
+    /// `Nothing` is also the answer for an album whose files have a cover.
+    Cover { key: str, cover: Got<ownplayer.online.gather.Photo> }
+    Photo { artist: str, photo: Got<ownplayer.online.gather.Photo> }
+    Bio { artist: str, bio: Got<ownplayer.online.gather.Bio>, deep: bool }
+    Profile { artist: str, profile: Got<ownplayer.online.gather.Gathered> }
+    Stage { artist: str, stage: ownplayer.online.gather.Stage }
+    Extras { id: str, extras: ownplayer.extras.Extras, lyrics: str }
+    Match { id: str, list: Got<Vec<ownplayer.online.musicbrainz.Recording>> }
+    Progress { step: Step, done: u64, now: str }
+    /// `lost` means the step was given up because nothing could be reached.
+    StepEnded { step: Step, skipped: bool, lost: bool }
+    Ended
+}
+
+priv fn tell(news: std.sync.Channel<ownplayer.worker.News>, move f: Found) { let _ = news.send(.Online { item: f }) }
+
+priv fn got<T>(move r: Result<Option<T>, ownplayer.online.web.Unreachable>) -> Got<T> {
+    match move r { .Ok(.Some(it)) => .Found { it }, .Ok(.None) => .Nothing, .Err(_) => .Unasked }
+}
+
+priv fn is_unasked<T>(g: Got<T>) -> bool { g is .Unasked }
+
+// The listener's own questions
+
+/// Runs until `jobs` closes.
+pub fn answer(jobs: std.sync.Channel<Quick>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Fs, std.sys.Clock, ownplayer.online.web.Web } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        match move job {
+            .Lyrics { id, path, song, online } => {
+                let own = own_words(path)
+                if own is .Some(w) { tell(news, .Lyrics { id, words: .Found { it: w.clone() }, own: true }); continue }
+                let words = if online { got(try ownplayer.online.lyrics.find(song)) } else { Got<ownplayer.online.lyrics.Words>.Unasked }
+                tell(news, .Lyrics { id, words, own: false })
+            }
+            .Artist { artist, bio, photo, keys } => {
+                let page: Option<ownplayer.online.wikipedia.Page> = .None
+                match try ownplayer.online.wikipedia.pages([artist.clone()], false) { .Ok(p) => page = p[0].clone(), .Err(_) => {} }
+                if bio { tell(news, .Bio { artist: artist.id.clone(), bio: bio_of(artist, page, keys), deep: false }) }
+                if photo { tell(news, .Photo { artist: artist.id.clone(), photo: photo_of(artist, page) }) }
+            }
+            .Profile { artist, short, keys } => tell_profile(artist, short, keys, news)
+            .Extras { id, path } => {
+                let extras = ownplayer.extras.read(path)
+                let beside = ownplayer.extras.beside(path)
+                // The cover is large and nobody here needs it.
+                extras.picture = []
+                let lyrics = if beside.is_empty() { extras.lyrics.clone() } else { beside }
+                tell(news, .Extras { id, extras, lyrics })
+            }
+            .Match { id, title, artist, album, duration_ms } => tell(news, .Match { id, list: match try ownplayer.online.musicbrainz.recordings(title, artist, album, duration_ms) {
+                .Ok(list) => if list.is_empty() { .Nothing } else { .Found { it: list } }, .Err(_) => .Unasked
+            } })
+        }
+    }
+}
+
+/// The words that came with a song: a file beside it first, then its tags.
+priv fn own_words(path: str) -> Option<ownplayer.online.lyrics.Words> needs { std.sys.Fs } {
+    let text = ownplayer.extras.beside(path)
+    if text.is_empty() { text = ownplayer.extras.read(path).lyrics }
+    if text.is_empty() { .None } else { .Some(ownplayer.online.lyrics.of(text)) }
+}
+
+priv fn bio_of(a: ownplayer.online.artists.Artist, page: Option<ownplayer.online.wikipedia.Page>, keys: ownplayer.online.gather.Keys) -> Got<ownplayer.online.gather.Bio> needs { std.sys.Clock, ownplayer.online.web.Web } {
+    if page is .Some(p) && !p.bio.is_empty() { return .Found { it: ownplayer.online.gather.Bio { text: p.bio.clone(), page: p.url.clone() } } }
+    got(try ownplayer.online.gather.bio(a, keys))
+}
+
+priv fn photo_of(a: ownplayer.online.artists.Artist, page: Option<ownplayer.online.wikipedia.Page>) -> Got<ownplayer.online.gather.Photo> needs { std.sys.Clock, ownplayer.online.web.Web } {
+    got(try ownplayer.online.gather.photo(a, if page is .Some(p) { p.picture.clone() } else { "" }))
+}
+
+priv fn tell_profile(a: ownplayer.online.artists.Artist, short: str, keys: ownplayer.online.gather.Keys, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Clock, ownplayer.online.web.Web } {
+    let id: str = a.id.clone()
+    let r = try ownplayer.online.gather.profile(a, short, keys, |stage: ownplayer.online.gather.Stage| { tell(news, .Stage { artist: id.clone(), stage }) })
+    tell(news, .Profile { artist: id.clone(), profile: match move r { .Ok(it) => .Found { it }, .Err(_) => .Unasked } })
+}
+
+// The library pass
+
+/// Things looked up at once. Each source is still asked at its own pace.
+const TOGETHER: u64 = 6
+/// Look-ups that may fail in a row before a step is given up.
+const PATIENCE: u64 = 18
+
+/// Runs until `jobs` closes.
+pub fn library(jobs: std.sync.Channel<Pass>, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ownplayer.online.web.Web } {
+    loop {
+        let .Ok(p) = try jobs.recv() else { return }
+        // Orders given to a pass that had already ended mean nothing to this one.
+        while orders.try_recv() is .Ok(_) {}
+        run(p, orders, news)
+        tell(news, .Ended)
+    }
+}
+
+priv fn run(p: Pass, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ownplayer.online.web.Web } {
+    let stopped = false
+    let pages: Map<str, ownplayer.online.wikipedia.Page> = Map.new()
+    step(.Facts, p.facts, orders, news, mut stopped, |j: AlbumJob| -> str { j.album.name.clone() }) { j =>
+        let r: Got<ownplayer.online.albums.Facts> = match try ownplayer.online.albums.facts(j.album) {
+            .Ok(f) => if f.genre.is_empty() && f.year == 0 { .Nothing } else { .Found { it: f } }
+            .Err(_) => .Unasked
+        }
+        let bad = is_unasked(r)
+        tell(news, .Facts { key: j.key.clone(), ids: j.ids.clone(), facts: r })
+        !bad
+    }
+    if !stopped { read_pages(.Photos, p.photos, orders, news, mut pages) }
+    step(.Photos, p.photos, orders, news, mut stopped, |a: ownplayer.online.artists.Artist| -> str { a.name.clone() }) { a =>
+        let r = photo_of(a, (try pages.get(a.id)).ok())
+        let bad = is_unasked(r)
+        tell(news, .Photo { artist: a.id.clone(), photo: r })
+        !bad
+    }
+    if !stopped { read_pages(.Bios, p.bios, orders, news, mut pages) }
+    step(.Bios, p.bios, orders, news, mut stopped, |a: ownplayer.online.artists.Artist| -> str { a.name.clone() }) { a =>
+        let r = bio_of(a, (try pages.get(a.id)).ok(), p.keys)
+        let bad = is_unasked(r)
+        tell(news, .Bio { artist: a.id.clone(), bio: r, deep: false })
+        !bad
+    }
+    step(.Covers, p.covers, orders, news, mut stopped, |j: AlbumJob| -> str { j.album.name.clone() }) { j =>
+        let own = !ownplayer.extras.read(j.path).picture.is_empty() || ownplayer.extras.folder_picture(j.path) is .Some(_)
+        let r: Got<ownplayer.online.gather.Photo> = if own { .Nothing } else {
+            match try ownplayer.online.albums.cover(j.album) {
+                .Ok(.Some(c)) => .Found { it: ownplayer.online.gather.Photo { data: c.data.clone(), url: c.url.clone() } }, .Ok(.None) => .Nothing, .Err(_) => .Unasked
+            }
+        }
+        let bad = is_unasked(r)
+        tell(news, .Cover { key: j.key.clone(), cover: r })
+        !bad
+    }
+    step(.Lyrics, p.songs, orders, news, mut stopped, |s: SongJob| -> str { s.song.title.clone() }) { s =>
+        if own_words(s.path) is .Some(w) { tell(news, .Lyrics { id: s.id.clone(), words: .Found { it: w.clone() }, own: true }); return true }
+        let r = got(try ownplayer.online.lyrics.find(s.song))
+        let bad = is_unasked(r)
+        tell(news, .Lyrics { id: s.id.clone(), words: r, own: false })
+        !bad
+    }
+    step(.Profiles, p.profiles, orders, news, mut stopped, |a: (ownplayer.online.artists.Artist, str)| -> str { a.0.name.clone() }) { a =>
+        match try ownplayer.online.gather.profile(a.0, a.1, p.keys, |_s: ownplayer.online.gather.Stage| {}) {
+            .Ok(it) => { tell(news, .Profile { artist: a.0.id.clone(), profile: .Found { it } }); true }
+            .Err(_) => false
+        }
+    }
+    step(.DeepBios, p.deep, orders, news, mut stopped, |a: ownplayer.online.artists.Artist| -> str { a.name.clone() }) { a =>
+        let r = got(try ownplayer.online.gather.deep_bio(a, p.keys))
+        let bad = is_unasked(r)
+        tell(news, .Bio { artist: a.id.clone(), bio: r, deep: true })
+        !bad
+    }
+}
+
+/// Goes through `items` a few at a time. `each` answers false when it couldn't ask anyone.
+priv fn step<T>(
+    which: Step, items: [T], orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>, mut stopped: bool, name: T -> str, each: T -> bool from {}
+) needs { std.tasks.Tasks } {
+    if items.is_empty() || stopped { return }
+    let failures: u64 = 0
+    let done: u64 = 0
+    while done < items.len() {
+        match orders.try_recv() {
+            .Ok(o) => { stopped = o is .Stop; tell(news, .StepEnded { step: which, skipped: true, lost: false }); return }
+            .Err(_) => {}
+        }
+        if news.is_closed() { stopped = true; return }
+        tell(news, .Progress { step: which, done, now: name(items[done]) })
+        let end = std.num.min(done + TOGETHER, items.len())
+        for ok in std.tasks.par_map(items[done..end], each) { failures = if ok { 0 } else { failures + 1 } }
+        done = end
+        if failures >= PATIENCE { tell(news, .StepEnded { step: which, skipped: false, lost: true }); return }
+    }
+    tell(news, .StepEnded { step: which, skipped: false, lost: failures == items.len() })
+}
+
+/// Wikipedia answers for many artists at once, with a photo and a biography in one page.
+priv fn read_pages(which: Step, artists: [ownplayer.online.artists.Artist], orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>, mut pages: Map<str, ownplayer.online.wikipedia.Page>) needs { std.sys.Clock, ownplayer.online.web.Web } {
+    let left: Vec<ownplayer.online.artists.Artist> = [a.clone() for a in artists if !pages.contains(a.id)]
+    let at: u64 = 0
+    while at < left.len() {
+        // An order waits for the step itself, which starts right after.
+        if news.is_closed() || orders.len() > 0 { return }
+        tell(news, .Progress { step: which, done: 0, now: left[at].name.clone() })
+        let end = std.num.min(at + 20, left.len())
+        let .Ok(found) = try ownplayer.online.wikipedia.pages(left.view_of()[at..end], false) else { return }
+        for i in 0..found.len() { if found[i] is .Some(p) { let _ = pages.insert(left[at + i].id.clone(), p.clone()) } }
+        at = end
+    }
+}

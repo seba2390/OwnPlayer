@@ -1,0 +1,17 @@
+/// Web addresses that came from strangers.
+namespace ownplayer.online.links
+
+/// A page that may be opened in the browser, as an https address. Nothing else is ever opened.
+pub fn tidy(raw: str) -> Option<str> {
+    let s = raw.trim()
+    if s.is_empty() { return .None }
+    let full = if s.starts_with("https://") { s } else if s.starts_with("http://") { "https://${s[7..s.len()]}" } else if s.contains("://") || s.contains(" ") { return .None } else { "https://$s" }
+    let .Ok(u) = try std.url.parse(full) else { return .None }
+    if u.scheme == "https" && u.host.contains(".") && u.userinfo.is_empty() { .Some(full) } else { .None }
+}
+
+/// "www.radiohead.com" is shown as "radiohead.com".
+pub fn host(url: str) -> str {
+    let h = ownplayer.online.web.host_of(url)
+    if h.starts_with("www.") { h[4..h.len()].clone() } else { h }
+}

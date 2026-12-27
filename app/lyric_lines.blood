@@ -1,0 +1,36 @@
+/// The lyrics beside the cover in the full-screen player.
+namespace ownplayer.app
+
+const LYRIC_LINES: u64 = 4
+
+/// Draws four lines around the one being sung, `w` wide. Returns false when the song has no lyrics to show.
+fn lyric_lines(a: App, t: ownplayer.themes.Theme, w: f32, mut v: ui.View<Msg>) -> bool {
+    let s: view Singing = a.online.singing
+    let .Found { it } = s.words else { return false }
+    let text: Vec<str> = []
+    let now: Option<u64> = .None
+    let from: u64 = 0
+    if s.lines.is_empty() {
+        // Words without times move along with the song.
+        text = ownplayer.online.lyrics.untimed(it)
+        let last = text.len().saturating_sub(LYRIC_LINES)
+        from = std.num.min(a.shown_ms() * (last + 1) / std.num.max(a.player.duration_ms(), 1), last)
+    } else {
+        text = [if l.text.is_empty() { "\u{266a}" } else { l.text.clone() } for l in s.lines]
+        now = ownplayer.online.lyrics.active(s.lines, a.shown_ms())
+        from = (now ?? 0).saturating_sub(1)
+    }
+    if text.is_empty() { return false }
+    let big: f32 = if a.w < 1100.0 { 34.0 } else { 44.0 }
+    v.col("words", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 18.0 }) { mut v =>
+        for i in from..std.num.min(from + LYRIC_LINES, text.len()) {
+            let current = now == .Some(i)
+            let ink = ownplayer.themes.ink(if current { t.accent_text } else { t.soft })
+            let far = now is .Some(n) && (i + 1 < n || i > n + 1)
+            let st = v.style(ui.Style { font: face(if current { big } else { 28.0 }, ui.FACE_BOLD), color: .Some(if far { ui.Color.with_alpha(ink, 0.75) } else { ink }) })
+            v.text_box("line$i", text[i], .Fixed { pt: w }, .Hug, st)
+            if !s.lines.is_empty() && a.player.duration_ms() > 0 { v.on_click(.Seek { ratio: s.lines[i].at_ms.to_f32() / a.player.duration_ms().to_f32(), done: true }) }
+        }
+    }
+    true
+}

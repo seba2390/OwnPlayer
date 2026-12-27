@@ -1,0 +1,45 @@
+/// Real files through the real decoders. The tone is made by this test, so nothing is downloaded or stored.
+namespace ownplayer.media
+
+const RATE: u32 = 8000
+
+/// Half a second of a rising ramp: left goes up, right goes down.
+fn ramp_wav() -> Vec<u8> {
+    let pcm: Vec<u8> = []
+    for i: i64 in 0..4000 {
+        for v in [i * 4, -i * 4] {
+            let bits = (v & 0xffff).to_u64()
+            pcm.push((bits & 0xff).to_u8())
+            pcm.push((bits >> 8).to_u8())
+        }
+    }
+    let out: Vec<u8> = []
+    chunk_text(mut out, "RIFF"); le32(mut out, 36 + pcm.len())
+    chunk_text(mut out, "WAVEfmt "); le32(mut out, 16)
+    le16(mut out, 1); le16(mut out, 2); le32(mut out, RATE.to_u64()); le32(mut out, RATE.to_u64() * 4); le16(mut out, 4); le16(mut out, 16)
+    chunk_text(mut out, "data"); le32(mut out, pcm.len())
+    for b in pcm { out.push(b) }
+    out
+}
+
+fn chunk_text(mut out: Vec<u8>, s: str) { for b in std.bytes.of_str(s) { out.push(b) } }
+fn le16(mut out: Vec<u8>, v: u64) { out.push((v & 0xff).to_u8()); out.push((v >> 8 & 0xff).to_u8()) }
+fn le32(mut out: Vec<u8>, v: u64) { le16(mut out, v & 0xffff); le16(mut out, v >> 16) }
+
+test "a WAV file decodes natively to the samples it was made from" {
+    provide { std.sys.MemFs, Foreign.Missing } {
+        std.sys.Fs.write("/t.wav", ramp_wav())?
+        let b = decode("/t.wav")?
+        assert b.sample_rate == RATE && b.samples.len() == 8000
+        assert std.f32.abs(b.samples[2 * 1000] - 4000.0 / 32768.0) < 0.0001
+        assert std.f32.abs(b.samples[2 * 1000 + 1] + 4000.0 / 32768.0) < 0.0001
+        assert probe("/t.wav")?.duration_ms == 500
+    }
+}
+
+test "without a decoder, an MP3 says so instead of playing silence" {
+    provide { std.sys.MemFs, Foreign.Missing } {
+        std.sys.Fs.write("/t.mp3", [1, 2, 3])?
+        assert (try decode("/t.mp3")) is .Err(.Unsupported { .. })
+    }
+}

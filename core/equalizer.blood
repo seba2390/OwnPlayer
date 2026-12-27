@@ -1,0 +1,123 @@
+/// The ten-band equalizer: its settings, and the filters that apply them to stereo samples.
+namespace ownplayer.equalizer
+
+pub const BANDS: u64 = 10
+pub const CENTRES_HZ: [f32; 10] = [32.0, 64.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0]
+pub const MAX_DB: f32 = 12.0
+/// How wide each band is, as in the original.
+const Q: f64 = 1.0
+
+@derive(Copy, Eq, Show)
+pub struct Settings {
+    pub on: bool = true
+    pub preamp_db: f32 = 0.0
+    pub gains_db: [f32; 10] = [0.0; 10]
+}
+
+/// Whether the settings leave the sound as it is.
+pub fn Settings.is_flat(s: Settings) -> bool {
+    if !s.on { return true }
+    if s.preamp_db != 0.0 { return false }
+    for g in s.gains_db { if g != 0.0 { return false } }
+    true
+}
+
+/// One peaking filter (the Audio EQ Cookbook's), with its memory for both channels.
+@derive(Copy)
+priv struct Band {
+    b0: f64 = 1.0
+    b1: f64 = 0.0
+    b2: f64 = 0.0
+    a1: f64 = 0.0
+    a2: f64 = 0.0
+    left: [f64; 2] = [0.0; 2]
+    right: [f64; 2] = [0.0; 2]
+}
+
+pub struct Filter {
+    priv bands: [Band; 10] = [Band {}; 10]
+    priv scale: f64 = 1.0
+}
+
+pub fn Filter.new() -> Filter { Filter {} }
+
+/// Takes on new settings. The filters keep their memory, so a change while playing doesn't click.
+pub fn Filter.set(mut f: Filter, s: Settings, rate: u32) {
+    f.scale = if s.on { db(s.preamp_db) } else { 1.0 }
+    for i in 0..BANDS {
+        let b = band(CENTRES_HZ[i].to_f64(), if s.on { s.gains_db[i] } else { 0.0 }, rate)
+        b.left = f.bands[i].left
+        b.right = f.bands[i].right
+        f.bands[i] = b
+    }
+}
+
+/// The filter that raises `centre` by `gain` decibels. It passes everything when there is nothing to do.
+priv fn band(centre: f64, gain: f32, rate: u32) -> Band {
+    // Above half the sample rate there is nothing to filter.
+    if gain == 0.0 || rate == 0 || centre * 2.0 >= rate.to_f64() { return Band {} }
+    let a = db(std.num.clamp(gain, -MAX_DB, MAX_DB) / 2.0)
+    let w = 2.0 * std.f64.PI * centre / rate.to_f64()
+    let alpha = std.f64.sin(w) / (2.0 * Q)
+    let a0 = 1.0 + alpha / a
+    Band {
+        b0: (1.0 + alpha * a) / a0, b1: -2.0 * std.f64.cos(w) / a0, b2: (1.0 - alpha * a) / a0
+        a1: -2.0 * std.f64.cos(w) / a0, a2: (1.0 - alpha / a) / a0
+    }
+}
+
+/// How many decibels `hz` really comes out louder, all bands and the preamp together.
+pub fn response_db(s: Settings, hz: f32) -> f32 {
+    let rate: u32 = 48_000
+    if !s.on { return 0.0 }
+    let w = 2.0 * std.f64.PI * hz.to_f64() / rate.to_f64()
+    let total = s.preamp_db.to_f64()
+    for i in 0..BANDS {
+        let b = band(CENTRES_HZ[i].to_f64(), s.gains_db[i], rate)
+        total += 10.0 * std.f64.log10(power(b.b0, b.b1, b.b2, w) / power(1.0, b.a1, b.a2, w))
+    }
+    total.to_f32()
+}
+
+/// The squared size of `c0 + c1 z^-1 + c2 z^-2` at angle `w`.
+priv fn power(c0: f64, c1: f64, c2: f64, w: f64) -> f64 {
+    let re = c0 + c1 * std.f64.cos(w) + c2 * std.f64.cos(2.0 * w)
+    let im = c1 * std.f64.sin(w) + c2 * std.f64.sin(2.0 * w)
+    re * re + im * im
+}
+
+/// Forgets the sound so far, for a new song or a seek.
+pub fn Filter.reset(mut f: Filter) {
+    for i in 0..BANDS { f.bands[i].left = [0.0; 2]; f.bands[i].right = [0.0; 2] }
+}
+
+/// The filter's memory, to go back to when a device takes fewer frames than were filtered.
+pub struct Mark { priv bands: [Band; 10] }
+
+pub fn Filter.mark(f: Filter) -> Mark { Mark { bands: f.bands } }
+pub fn Filter.back_to(mut f: Filter, m: Mark) { f.bands = m.bands }
+
+/// Filters interleaved stereo `input`.
+pub fn Filter.run(mut f: Filter, input: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(input.len())
+    let i: u64 = 0
+    while i + 1 < input.len() {
+        let l = input[i].to_f64() * f.scale
+        let r = input[i + 1].to_f64() * f.scale
+        for k in 0..BANDS {
+            let b = f.bands[k]
+            let yl = b.b0 * l + b.left[0]
+            f.bands[k].left = [b.b1 * l - b.a1 * yl + b.left[1], b.b2 * l - b.a2 * yl]
+            let yr = b.b0 * r + b.right[0]
+            f.bands[k].right = [b.b1 * r - b.a1 * yr + b.right[1], b.b2 * r - b.a2 * yr]
+            l = yl
+            r = yr
+        }
+        out.push(l.to_f32())
+        out.push(r.to_f32())
+        i += 2
+    }
+    out
+}
+
+priv fn db(v: f32) -> f64 { std.f64.pow(10.0, v.to_f64() / 20.0) }

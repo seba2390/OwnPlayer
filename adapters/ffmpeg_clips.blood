@@ -1,0 +1,51 @@
+/// NOT NATIVE: runs `ffmpeg` to cut stretches out of MP3, M4A/AAC, Ogg and WMA files. It jumps to each
+/// stretch, so a song is never decoded whole and nothing is written to disk.
+namespace ownplayer.clips
+
+const SECOND_NS: u64 = 1_000_000_000
+const READ_SECONDS: u64 = 30
+
+pub layer ForeignClips.Ffmpeg(move ffmpeg: str): ForeignClips needs { std.sys.Process } {
+    fn read(path: str, plan: Plan) -> Vec<f32> fails { ownplayer.media.Error } {
+        let bytes = pipe(ffmpeg, arguments(path, plan), plan.samples * plan.starts.len() * 4)?
+        if bytes.is_empty() { fail .Unsupported { detail: "ffmpeg found no sound in it" } }
+        let out = ownplayer.onnx.floats(bytes)
+        while out.len() < plan.samples * plan.starts.len() { out.push(0.0) }
+        out
+    }
+}
+
+/// The original's command: each stretch is its own input, so ffmpeg can seek in it.
+priv fn arguments(path: str, p: Plan) -> Vec<str> {
+    let seconds = p.samples.to_f64() / p.rate.to_f64()
+    let args: Vec<str> = ["-nostdin", "-v", "error"]
+    let filter = ""
+    let joined = ""
+    for i in 0..p.starts.len() {
+        for a in ["-ss", "${p.starts[i]}", "-t", "$seconds", "-i", "file:$path"] { args.push(a.clone()) }
+        filter.push("[$i:a]aformat=sample_fmts=flt:sample_rates=${p.rate}:channel_layouts=mono,apad=whole_len=${p.samples},atrim=end_sample=${p.samples},asetpts=N/SR/TB[s$i];")
+        joined.push("[s$i]")
+    }
+    filter.push("${joined}concat=n=${p.starts.len()}:v=0:a=1[out]")
+    for a in ["-filter_complex", filter, "-map", "[out]", "-acodec", "pcm_f32le", "-f", "f32le", "pipe:1"] { args.push(a.clone()) }
+    args
+}
+
+/// Runs a program and returns up to `limit` bytes of what it writes.
+priv fn pipe(program: str, args: Vec<str>, limit: u64) -> Vec<u8> needs { std.sys.Process } fails { ownplayer.media.Error } {
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let child = try { std.sys.spawn_io(cmd, options)? } catch { e => fail .Unsupported { detail: "$program did not run: ${e.kind}" } }
+    let out = std.bytes.Bytes.with_capacity(limit)
+    let read = try {
+        child.close_stdin()
+        while out.len() < limit && child.read_stdout_within(mut out, READ_SECONDS * SECOND_NS)? > 0 {}
+        true
+    } catch { std.sys.IoError { .. } => false }
+    // Its sound is already here, or never will be.
+    std.sys.IoChild.abort(move child)
+    if !read { fail .Unsupported { detail: "$program took too long" } }
+    std.bytes.Bytes.into_vec(move out)
+}

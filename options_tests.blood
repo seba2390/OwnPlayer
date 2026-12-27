@@ -1,0 +1,18 @@
+namespace ownplayer
+
+test "options are read in any order, and the window's own are let through" {
+    let o = parse(["--silent", "--folder", "/m", "--frames", "60", "--theme", "plum"])?
+    assert o == Options { folder: .Some("/m"), theme: .Some("plum"), silent: true }
+    assert parse([])? == Options {} && parse(["-h"])?.help
+}
+
+test "an unknown option or a missing value is refused" {
+    assert (try parse(["--loud"])) is .Err(_)
+    assert (try parse(["--play"])) is .Err(_)
+}
+
+test "a folder is stored under its full path, however it was given" {
+    assert absolute("/home/me", "Music") == "/home/me/Music"
+    assert absolute("/home/me", "../you/Music/") == "/home/you/Music"
+    assert absolute("/home/me", "/m/") == "/m"
+}

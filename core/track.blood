@@ -1,0 +1,194 @@
+/// The library's track model and the label rules OwnPlayer applies to file names and tags.
+/// Ported from `packages/core-domain` and `audio-metadata-extractor.ts`.
+namespace ownplayer.track
+
+pub const UNKNOWN_TITLE: str = "Unknown Title"
+pub const UNKNOWN_ARTIST: str = "Unknown Artist"
+pub const UNKNOWN_ALBUM: str = "Unknown Album"
+
+/// The extensions the original scanner accepts, in its order.
+const EXTENSIONS: [str; 8] = ["mp3", "m4a", "aac", "flac", "wav", "aiff", "ogg", "wma"]
+
+/// What a file says about itself. An empty text or a zero number means the file didn't say.
+@derive(Eq, Show)
+pub struct Tags {
+    pub title: str = ""
+    pub artist: str = ""
+    pub album: str = ""
+    pub genre: str = ""
+    pub year: u64 = 0
+    pub number: u64 = 0
+    pub duration_ms: u64 = 0
+}
+
+@derive(Eq, Show)
+pub struct Track {
+    pub id: str
+    pub path: str
+    pub format: str
+    pub size: u64
+    pub title: str
+    pub artist: str
+    pub album: str
+    pub genre: str = ""
+    pub year: u64 = 0
+    pub number: u64 = 0
+    pub duration_ms: u64 = 0
+    pub play_count: u64 = 0
+    pub favorite: bool = false
+    /// When the song joined the library and when it was last played, in seconds since 1970. Zero is never.
+    pub added: u64 = 0
+    pub played: u64 = 0
+}
+
+/// The lowercase extension of `path` without its dot, or "" when it has none.
+pub fn extension(path: str) -> str {
+    let name = file_name(path)
+    let start = name.len()
+    for i in 0..name.len() {
+        if name.byte(i) == '.' { start = i + 1 }
+    }
+    let ext: str = name[start..name.len()].clone()
+    std.text.lower(ext)
+}
+
+/// The last component of `path`. Both separators count, since a library can move between systems.
+pub fn file_name(path: str) -> str {
+    let start: u64 = 0
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if b == '/' || b == '\\' { start = i + 1 }
+    }
+    path[start..path.len()]
+}
+
+pub fn is_supported(path: str) -> bool {
+    let ext = extension(path)
+    for e in EXTENSIONS { if e == ext { return true } }
+    false
+}
+
+/// The original's id: the SHA-1 of the path, laid out like a UUID.
+pub fn stable_id(path: str) -> str {
+    let digest = std.crypto.sha1(std.bytes.of_str(path))
+    let h = std.enc.hex_str(digest)
+    "${h[0..8]}-${h[8..12]}-${h[12..16]}-${h[16..20]}-${h[20..32]}"
+}
+
+/// `m:ss`, or `h:mm:ss` from an hour up.
+pub fn format_duration(ms: u64) -> str {
+    let total = ms / 1000
+    let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60)
+    if h > 0 { "${h}:${two(m)}:${two(s)}" } else { "${m}:${two(s)}" }
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// Underscores read as spaces, then the ends are trimmed.
+pub fn clean_label(s: str) -> str { s.replace("_", " ").trim() }
+
+/// Splits "03 - Song_name" into its track number and title. A name with no leading number of one to
+/// three digits followed by a separator is all title.
+pub fn title_from_stem(stem: str) -> (str, u64) {
+    let digits: u64 = 0
+    while digits < stem.len() && digits < 3 && is_digit(stem.byte(digits)) { digits += 1 }
+    let rest = digits
+    while rest < stem.len() && is_separator(stem.byte(rest)) { rest += 1 }
+    let numbered = digits > 0 && rest > digits && rest < stem.len()
+    let title = clean_label(if numbered { stem[rest..stem.len()].clone() } else { stem.clone() })
+    let number = if numbered { std.num.parse_u64(stem[0..digits]) ?? 0 } else { 0 }
+    (if title.is_empty() { UNKNOWN_TITLE.clone() } else { title }, number)
+}
+
+priv fn is_separator(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '.' || b == '_' || b == '-'
+}
+
+/// The first number of up to three digits, so "3/12" is track 3.
+pub fn parse_position(s: str) -> u64 {
+    let start: u64 = 0
+    while start < s.len() && !is_digit(s.byte(start)) { start += 1 }
+    let end = start
+    while end < s.len() && end < start + 3 && is_digit(s.byte(end)) { end += 1 }
+    if end == start { 0 } else { std.num.parse_u64(s[start..end]) ?? 0 }
+}
+
+/// The first standalone year from 1900 to 2099, so "2004-05-01" is 2004. Zero when there is none.
+pub fn parse_year(s: str) -> u64 {
+    let i: u64 = 0
+    while i < s.len() {
+        if !is_word(s.byte(i)) { i += 1; continue }
+        let end = i
+        let digits = true
+        while end < s.len() && is_word(s.byte(end)) {
+            if !is_digit(s.byte(end)) { digits = false }
+            end += 1
+        }
+        if digits && end - i == 4 {
+            let y = std.num.parse_u64(s[i..end]) ?? 0
+            if y >= 1900 && y < 2100 { return y }
+        }
+        i = end
+    }
+    0
+}
+
+priv fn is_word(b: u8) -> bool {
+    is_digit(b) || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+/// A track built from its path, with `tags` laid over the file-name guesses.
+pub fn from_file(path: str, size: u64, tags: Tags) -> Track {
+    let name = file_name(path)
+    let ext = extension(path)
+    let stem = if ext.is_empty() { name.clone() } else { name[0..(name.len() - ext.len() - 1)].clone() }
+    let (guess, guess_number) = title_from_stem(stem)
+    Track {
+        id: stable_id(path)
+        path: path.clone()
+        format: ext
+        size
+        title: or_else(clean_label(tags.title), guess)
+        artist: or_else(clean_label(tags.artist), UNKNOWN_ARTIST)
+        album: or_else(clean_label(tags.album), UNKNOWN_ALBUM)
+        genre: clean_label(tags.genre)
+        year: tags.year
+        number: if tags.number > 0 { tags.number } else { guess_number }
+        duration_ms: tags.duration_ms
+    }
+}
+
+priv fn or_else(s: str, fallback: str) -> str { if s.is_empty() { fallback.clone() } else { s.clone() } }
+
+/// The original's default order: title, ignoring case.
+pub fn compare_title(a: Track, b: Track) -> Ordering {
+    std.text.cmp(std.text.lower(a.title), std.text.lower(b.title))
+}
+
+/// Whether every word of `query` appears in the title, artist or album.
+pub fn matches(t: Track, query: str) -> bool {
+    has_words("${t.title} ${t.artist} ${t.album}", query)
+}
+
+/// Whether every word of `query` is somewhere in `text`, ignoring case and accents.
+pub fn has_words(text: str, query: str) -> bool {
+    let hay = ownplayer.search.plain(text)
+    for word in ownplayer.search.plain(query).split(" ") {
+        if !word.is_empty() && !hay.contains(word) { return false }
+    }
+    true
+}
+
+/// The first `most` characters of `s`.
+pub fn shorten(s: str, most: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        if n == most { break }
+        std.text.push_scalar(mut out, c)
+        n += 1
+    }
+    out
+}

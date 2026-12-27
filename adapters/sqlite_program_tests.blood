@@ -1,0 +1,11 @@
+namespace ownplayer.earlier
+
+test "a photo comes back byte for byte" {
+    assert from_hex("00FF7f10") == [0u8, 255u8, 127u8, 16u8]
+    assert from_hex("") == []
+}
+
+test "a path with odd characters is still one address" {
+    assert address("/m/a b?#%.sqlite", true) == "file:/m/a b%3f%23%25.sqlite?immutable=1"
+    assert address("C:\\m\\a.sqlite", false) == "file:/C:/m/a.sqlite?mode=ro"
+}

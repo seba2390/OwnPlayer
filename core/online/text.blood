@@ -1,0 +1,184 @@
+/// Comparing names from tags with names from online catalogues. Ported from the original's
+/// `enrichment-provider-utils.ts`.
+namespace ownplayer.online.text
+
+/// A letter or a digit in any script.
+pub fn is_wordy(c: std.text.Char) -> bool { std.text.is_alphanumeric(c) }
+
+/// The form two names are compared in: lowercase, no accents, and single spaces for anything that
+/// isn't a letter or digit.
+pub fn key(s: str) -> str {
+    let out = ""
+    let gap = false
+    for raw in std.text.lower(s).chars() {
+        if ownplayer.online.letters.is_mark(raw) { continue }
+        // Full-width letters and digits are the ASCII ones, moved.
+        let wide = raw >= 0xff10 && raw <= 0xff5a && is_wordy(raw)
+        let c = if wide { std.text.Char(raw - 0xfee0) } else { ownplayer.online.letters.base(raw) }
+        if !is_wordy(c) { gap = true; continue }
+        if gap && !out.is_empty() { out.push(" ") }
+        gap = false
+        out.push_char(c)
+    }
+    out
+}
+
+/// Joins runs of single letters, so "run d m c" and "run dmc" are the same.
+pub fn join_initials(key: str) -> str {
+    let out = ""
+    let last_single = false
+    for word in key.split(" ") {
+        let single = word.char_count() == 1 && !(word.byte(0) >= '0' && word.byte(0) <= '9')
+        if !out.is_empty() && !(single && last_single) { out.push(" ") }
+        out.push(word)
+        last_single = single
+    }
+    out
+}
+
+/// How alike two keys are, from 0 to 1. When one holds the other, it is how much of the longer one that is.
+pub fn similarity(a: str, b: str) -> f64 {
+    if a == b { return 1.0 }
+    if a.is_empty() || b.is_empty() { return 0.0 }
+    let (n, m) = (a.char_count(), b.char_count())
+    if a.contains(b) || b.contains(a) { return std.num.min(n, m).to_f64() / std.num.max(n, m).to_f64() }
+    1.0 - distance(a, b).to_f64() / std.num.max(n, m).to_f64()
+}
+
+/// Letters to add, drop or change to turn `a` into `b`.
+priv fn distance(a: str, b: str) -> u64 {
+    let right: Vec<std.text.Char> = []
+    for c in b.chars() { right.push(c) }
+    let row: Vec<u64> = []
+    for i in 0..right.len() + 1 { row.push(i) }
+    let line: u64 = 0
+    for c in a.chars() {
+        line += 1
+        let corner = row[0]
+        row[0] = line
+        for j in 0..right.len() {
+            let up = row[j + 1]
+            let swap = corner + if right[j] == c { 0u64 } else { 1 }
+            row[j + 1] = std.num.min(swap, std.num.min(up, row[j]) + 1)
+            corner = up
+        }
+    }
+    row[right.len()]
+}
+
+/// Whether a catalogue's `found` name can be trusted to be `wanted`. Both are keys. A partial match must
+/// have every word of `wanted`, which keeps "Chance the Rapper" from matching just any "Chance".
+pub fn is_same_artist(wanted: str, found: str) -> bool {
+    let alike = similarity(wanted, found)
+    if alike >= 0.9 { return true }
+    if alike < 0.5 || !(found.contains(wanted) || wanted.contains(found)) { return false }
+    let words = wanted.split(" ")
+    if words.len() == 1 && words[0].char_count() < 4 { return false }
+    let have = found.split(" ")
+    for w in words { if !have.contains(w) { return false } }
+    true
+}
+
+/// `s` with runs of spaces, tabs and line breaks made one space, and none at the ends.
+pub fn squeeze(s: str) -> str { std.text.join(s.split_whitespace(), " ") }
+
+pub fn is_blank(b: u8) -> bool { b == ' ' || (b >= 9 && b <= 13) }
+
+/// Whether one of `words` stands in `s` by itself, ignoring case. `words` is lowercase, separated by "|".
+pub fn has_word(s: str, words: str) -> bool {
+    let hay = std.text.lower(s)
+    for w in words.split("|") {
+        let at: u64 = 0
+        while (try hay.find_from(w, at)) is .Ok(i) {
+            let end = i + w.len()
+            let starts = i == 0 || !is_wordy(hay.decode_char(hay.char_start_before(i)).c)
+            let ends = end == hay.len() || !is_wordy(hay.decode_char(end).c)
+            if starts && ends { return true }
+            at = end
+        }
+    }
+    false
+}
+
+/// The first `n` characters of `s`.
+pub fn first(s: str, n: u64) -> str {
+    let seen: u64 = 0
+    for part in s.char_indices() {
+        if seen == n { return s[0..part.0].clone() }
+        seen += 1
+    }
+    s.clone()
+}
+
+/// Drops a bracketed ending: "Queen (band)" is "Queen".
+pub fn without_qualifier(s: str) -> str {
+    let t = s.trim()
+    if !t.ends_with(")") { return t }
+    match try t.rfind("(") { .Ok(i) => t[0..i].trim(), .Err(_) => t }
+}
+
+/// The bracketed ending of `s` without its brackets, or "".
+pub fn qualifier(s: str) -> str {
+    let t = s.trim()
+    if !t.ends_with(")") { return "" }
+    match try t.rfind("(") { .Ok(i) => t[i + 1..t.len() - 1].trim(), .Err(_) => "" }
+}
+
+/// Appends `s` unless it is blank or already there in another case.
+pub fn add_unique(mut list: Vec<str>, s: str) {
+    let t = s.trim()
+    if t.is_empty() { return }
+    let low = std.text.lower(t)
+    for have in list { if std.text.lower(have) == low { return } }
+    list.push(t)
+}
+
+/// `base?a=b&c=d` with the values escaped.
+pub fn url(base: str, params: [(str, str)]) -> str {
+    let out = base.clone()
+    let mark = "?"
+    for p in params {
+        out.push(mark)
+        out.push(p.0)
+        out.push("=")
+        std.url.encode_component(mut out, p.1)
+        mark = "&"
+    }
+    out
+}
+
+/// One path segment of a URL, escaped.
+pub fn segment(s: str) -> str { let out = ""; std.url.encode_component(mut out, s); out }
+
+/// Text with its HTML entities read. An entity that names no character stays as it is.
+pub fn unescape(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '&' && (try s.find_from(";", i)) is .Ok(end) && end - i <= 10 {
+            let name = s[i + 1..end].clone()
+            let c: Option<u32> = match name {
+                "amp" => .Some(0x26), "lt" => .Some(0x3c), "gt" => .Some(0x3e), "quot" => .Some(0x22), "apos" => .Some(0x27), "nbsp" => .Some(0x20)
+                _ => numbered(name)
+            }
+            if c is .Some(n) { out.push_scalar(n); i = end + 1; continue }
+        }
+        let n = s.decode_char(i).len
+        out.push(s[i..i + n])
+        i += n
+    }
+    out
+}
+
+/// "#39" or "#x27", when it is a character.
+priv fn numbered(name: str) -> Option<u32> {
+    if !name.starts_with("#") || name.len() < 2 { return .None }
+    let hex = name.byte(1) == 'x' || name.byte(1) == 'X'
+    let n: u64 = 0
+    for i in (if hex { 2u64 } else { 1 })..name.len() {
+        let .Some(d) = std.enc.hex_nibble(name.byte(i)) else { return .None }
+        if !hex && d > 9 { return .None }
+        n = n * (if hex { 16u64 } else { 10 }) + d.to_u64()
+    }
+    if n == 0 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) { .None } else { .Some(n.to_u32()) }
+}

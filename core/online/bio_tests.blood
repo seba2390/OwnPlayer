@@ -1,0 +1,15 @@
+namespace ownplayer.online.bio
+
+test "markup, footnotes and the link at the end go" {
+    assert short("<b>Low</b> were an American band.[1][23] Formed in Duluth &amp; loved. <a href=\"x\">Read more on Last.fm</a>. Text is available")
+        == "Low were an American band. Formed in Duluth & loved."
+}
+
+test "a long text ends at a sentence, else at a word" {
+    let sentence = "This sentence has exactly as many words as it needs to be one that is long enough. "
+    let long = short("$sentence$sentence$sentence$sentence$sentence")
+    assert long.ends_with("enough.")
+    assert long.char_count() <= 280
+    let endless = "word ".repeat(100)
+    assert short(endless).ends_with("word…")
+}

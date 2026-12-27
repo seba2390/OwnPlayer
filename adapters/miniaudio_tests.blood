@@ -1,0 +1,33 @@
+namespace ownplayer.output
+
+test "the null device is found, and a device that is gone falls back to the default" {
+    provide { Native, AudioOut.Miniaudio(true) } {
+        let all = AudioOut.outputs()
+        assert all.len() == 1
+        for name in ["Headphones that were unplugged", all[0].clone()] {
+            AudioOut.choose(name)
+            AudioOut.open(44_100)?
+            assert !AudioOut.lost()
+        }
+        AudioOut.choose("")
+        AudioOut.close()
+    }
+}
+
+test "miniaudio keeps time and drops queued sound on a flush" {
+    provide { Native, AudioOut.Miniaudio(true), std.sys.Clock.Live } {
+        AudioOut.open(48_000)?
+        defer AudioOut.close()
+        let tone: Vec<f32> = Vec.filled(48_000 * 2, 0.25)
+        assert AudioOut.write(tone) == 48_000
+        assert AudioOut.played() == 0
+        AudioOut.set_running(true)?
+        // The device keeps its own time, so watch it get going instead of sleeping for a guess.
+        let give_up = std.sys.Clock.now() + 3_000_000_000
+        while AudioOut.played() < 2_000 && std.sys.Clock.now() < give_up {}
+        assert AudioOut.played() >= 2_000 && AudioOut.played() < 48_000
+        AudioOut.set_running(false)?
+        AudioOut.flush()?
+        assert AudioOut.played() == 0
+    }
+}

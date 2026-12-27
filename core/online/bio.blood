@@ -1,0 +1,41 @@
+/// Short biographies out of what the sources send. Ported from the original's `artist-bio-text.ts`.
+namespace ownplayer.online.bio
+
+const LONGEST: u64 = 280
+const SHORTEST: u64 = 90
+
+/// A few whole sentences of at most 280 characters, without markup, footnote numbers or "read more" links.
+pub fn short(raw: str) -> str {
+    let s = tidy(raw)
+    let low = std.text.lower(s)
+    for end in ["read more on last.fm", "(read more"] {
+        if low.len() == s.len() && (try low.find_from(end, 0)) is .Ok(i) { s = s[0..i].trim() }
+    }
+    if s.char_count() <= LONGEST { return s }
+    let cut = ownplayer.online.text.first(s, LONGEST)
+    if (try cut.rfind(". ")) is .Ok(i) && cut[0..i].char_count() >= SHORTEST { return cut[0..i + 1].clone() }
+    let word = (try cut.rfind(" ")).ok() ?? cut.len()
+    "${cut[0..word].trim_end()}…"
+}
+
+/// The text without HTML tags and footnote numbers, on one line.
+pub fn tidy(raw: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < raw.len() {
+        let b = raw.byte(i)
+        if b == '<' && (try raw.find_from(">", i)) is .Ok(end) { out.push(" "); i = end + 1; continue }
+        if b == '[' && footnote(raw, i) is .Some(end) { i = end; continue }
+        let n = raw.decode_char(i).len
+        out.push(raw[i..i + n])
+        i += n
+    }
+    ownplayer.online.text.squeeze(ownplayer.online.text.unescape(out))
+}
+
+/// Where "[12]" ends when one starts at `i`.
+priv fn footnote(s: str, i: u64) -> Option<u64> {
+    let j = i + 1
+    while j < s.len() && s.byte(j) >= '0' && s.byte(j) <= '9' { j += 1 }
+    if j > i + 1 && j < s.len() && s.byte(j) == ']' { .Some(j + 1) } else { .None }
+}

@@ -1,0 +1,57 @@
+/// What the side panel and the home page say about the whole library. Worked out when the library changes,
+/// because a large one takes too long to go through for every frame.
+namespace ownplayer.app
+
+/// How many of each the home page has room for.
+const GLANCE_ALBUMS: u64 = 5
+const GLANCE_SONGS: u64 = 6
+
+pub struct Glance {
+    /// Something changed since.
+    pub stale: bool = true
+    pub favorites: u64 = 0
+    pub length_ms: u64 = 0
+    /// Songs with each of `ownplayer.health.GAPS`.
+    pub gaps: [u64; 4] = [0; 4]
+    /// Places in the library: the albums whose songs joined last, and the songs played last and most often.
+    pub newest: Vec<u64> = []
+    pub last: Vec<u64> = []
+    pub most: Vec<u64> = []
+}
+
+/// Whether the song at `i` has this gap.
+fn App.lacks(a: App, i: u64, g: ownplayer.health.Gap) -> bool {
+    let s: view ownplayer.track.Track = a.tracks[i]
+    match g {
+        .Genre => s.genre.is_empty()
+        .Year => s.year == 0
+        .Lyrics => !a.online.with_lyrics.contains(s.id)
+        .Bio => if a.lead(s.artist) is .Some(x) { !a.online.with_bio.contains(x.id) } else { true }
+    }
+}
+
+/// Works it out anew if anything changed.
+fn App.look(mut a: App) {
+    if !a.glance.stale { return }
+    let g = Glance { stale: false }
+    for s in a.tracks {
+        g.length_ms += s.duration_ms
+        if s.favorite { g.favorites += 1 }
+    }
+    for n in 0..ownplayer.health.GAPS.len() {
+        let gap = ownplayer.health.GAPS[n]
+        // Taking a credit apart is slow, so it is done once for each artist.
+        if gap is .Bio { for x in a.artists { if a.lacks(x.songs[0], gap) { g.gaps[n] += x.songs.len() } } }
+        else { for i in 0..a.tracks.len() { if a.lacks(i, gap) { g.gaps[n] += 1 } } }
+    }
+    g.newest = highest([(i, a.albums[i].added) for i in 0..a.albums.len()], GLANCE_ALBUMS)
+    g.last = highest([(i, a.tracks[i].played) for i in 0..a.tracks.len() if a.tracks[i].played > 0], GLANCE_SONGS)
+    g.most = highest([(i, a.tracks[i].play_count) for i in 0..a.tracks.len() if a.tracks[i].play_count > 0], GLANCE_SONGS)
+    a.glance = g
+}
+
+/// The `most` places with the highest numbers, the highest first.
+priv fn highest(move all: Vec<(u64, u64)>, most: u64) -> Vec<u64> {
+    all.sort_by(|x: (u64, u64), y: (u64, u64)| -> Ordering { y.1.cmp(x.1) })
+    [all[k].0 for k in 0..std.num.min(all.len(), most)]
+}

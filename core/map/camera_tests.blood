@@ -1,0 +1,26 @@
+namespace ownplayer.camera
+
+fn nodes() -> Vec<ownplayer.graph.Node> {
+    [ownplayer.graph.Node { id: "$i", x: i.to_f32() * 100.0, y: 0.0, group: 0, degree: 0 } for i in 0..5]
+}
+
+test "fitting puts every song inside the margin" {
+    let c = fit(nodes(), 300.0, 200.0)
+    for n in nodes() {
+        let (x, y) = c.show(n.x, n.y)
+        assert x >= 47.9 && x <= 252.1 && y == 100.0
+    }
+    assert fit([], 300.0, 200.0).show(0.0, 0.0) == (150.0, 100.0)
+}
+
+test "zooming holds still what is under the pointer, and stops at its limits" {
+    let c = Camera { x: 10.0, y: 20.0, scale: 1.0 }
+    let z = c.zoom(110.0, 70.0, 2.0)
+    assert z.show(100.0, 50.0) == (110.0, 70.0) && z.scale == 2.0
+    assert c.zoom(0.0, 0.0, 1000.0).scale == MAX_SCALE && c.zoom(0.0, 0.0, 0.0001).scale == MIN_SCALE
+}
+
+test "the nearest song within reach is picked" {
+    let c = Camera {}
+    assert c.pick(nodes(), 104.0, 5.0) == .Some(1) && c.pick(nodes(), 150.0, 0.0) is .None
+}

@@ -1,0 +1,31 @@
+namespace ownplayer.online.lyrics
+
+test "time tags are read in all their forms" {
+    assert parse("[00:26.74]Karma police\n[1:02]b\n[01:00:03,5]c\n[00:05]\n") == [
+        Line { at_ms: 26_740, text: "Karma police" }, Line { at_ms: 62_000, text: "b" }, Line { at_ms: 3_603_500, text: "c" }
+    ]
+    assert parse("[00:10.00][00:20.00] twice") == [Line { at_ms: 10_000, text: "twice" }, Line { at_ms: 20_000, text: "twice" }]
+    assert parse("[00:01.00]<00:01.00>word <00:01.50>by word") == [Line { at_ms: 1_000, text: "word by word" }]
+    assert parse("[00:75.00]no\n[Chorus]\nplain") == []
+    assert parse("[00：01.00]wide") == [Line { at_ms: 1_000, text: "wide" }]
+}
+
+test "credits above the words are dropped, and only there" {
+    let w = Words { synced: "[ti:x]\n[00:00.00]作词 : 某人\n[00:01.00]Lyrics by: Someone\n[00:02.00]First\n[00:03.00]Composer: not here" }
+    assert [l.text.clone() for l in timed(w)] == ["First", "Composer: not here"]
+    assert untimed(Words { plain: "\nWritten by A\n\nOne\n\nTwo\n\n" }) == ["One", "", "Two"]
+    assert untimed(Words { plain: "Music is my life\nTwo" }) == ["Music is my life", "Two"]
+}
+
+test "timed words hidden in the plain field are found" {
+    assert timed(Words { plain: "[00:01]a\n[00:02]b" }).len() == 2
+    assert timed(Words { plain: "[00:01]a" }).is_empty()
+    assert is_synced("x [00:01.2] y") && !is_synced("[verse 1:]")
+    assert strip_times("[00:01]a\n[00:02]\n[00:03]b") == "a\nb"
+}
+
+test "the line being sung follows the clock" {
+    let lines = parse("[00:10]a\n[00:20]b\n[00:30]c")
+    assert active(lines, 0) == .Some(0u64) && active(lines, 20_000) == .Some(1u64) && active(lines, 29_999) == .Some(1u64)
+    assert active(lines, 999_000) == .Some(2u64) && active([], 5) is .None
+}

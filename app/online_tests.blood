@@ -1,0 +1,126 @@
+namespace ownplayer.app
+
+priv fn at(name: str) -> str { ownplayer.track.stable_id("/m/$name.flac") }
+
+/// The song as the window shows it.
+priv fn shown(a: App, id: str) -> ownplayer.track.Track { a.track(id) ?? song("gone", "") }
+
+priv fn hear(mut r: Rig, move item: ownplayer.online.worker.Found) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker } {
+    let _ = r.news.send(.Online { item: move item })
+    r.send(.Tick)
+}
+
+test "details changed by hand show everywhere, outlive a scan and a restart, and can be undone" {
+    provide { std.sys.Clock.Fixed, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let id = at("Aspen")
+        r.send(form_msg(.Edit { id: id.clone() }))
+        assert r.app.at.page is .Settings && r.app.tab is .Info && r.app.online.form.open.get(.Title) == "Aspen"
+        r.send(form_msg(.Type { field: .Title, text: " " }))
+        r.send(form_msg(.Save))
+        assert r.app.online.form.open.note == "Title is required." && shown(r.app, id).title == "Aspen"
+        r.send(form_msg(.Type { field: .Title, text: "Zelkova" }))
+        r.send(form_msg(.Type { field: .Year, text: "1999" }))
+        r.send(form_msg(.Save))
+        assert shown(r.app, id).title == "Zelkova" && r.app.online.form.open.changed
+        r.send(.Show { page: .Songs })
+        assert r.titles() == ["Birch", "Cedar", "Zelkova"]
+        let _ = r.news.send(.Tracks { tracks: [song("Aspen", "Bo")], done: 1, total: 1 })
+        r.send(.Tick)
+        assert shown(r.app, id).title == "Zelkova" && ownplayer.store.tracks()?[0].title == "Aspen"
+        let again = App.open()?
+        assert shown(again, id).title == "Zelkova" && shown(again, id).year == 1999
+        r.send(form_msg(.Edit { id: id.clone() }))
+        r.send(form_msg(.Revert))
+        assert shown(r.app, id).title == "Aspen" && shown(r.app, id).year == 0 && shown(App.open()?, id).title == "Aspen"
+    } }
+}
+
+test "what the file adds fills the form without undoing what was typed" {
+    provide { std.sys.Clock.Fixed, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let id = at("Birch")
+        r.send(form_msg(.Edit { id: id.clone() }))
+        r.send(form_msg(.Type { field: .Composer, text: "Me" }))
+        hear(mut r, .Extras { id: id.clone(), extras: ownplayer.extras.Extras { composer: "Them", bpm: 92 }, lyrics: "One\nTwo" })
+        let f: view Form = r.app.online.form.open
+        assert f.get(.Composer) == "Me" && f.get(.Bpm) == "92" && f.get(.Lyrics) == "One\nTwo"
+        r.send(form_msg(.Save))
+        // Only what differs from the file is kept.
+        assert ((try ownplayer.online.store.edits()?.get(id)).ok() ?? ownplayer.edits.Edits {}).values == [(ownplayer.edits.Field.Composer, "Me")]
+        r.send(form_msg(.Match))
+        assert r.app.online.form.open.matches is .Looking
+        let found = ownplayer.online.musicbrainz.Recording { title: "Birch", artist: "Ann", album: "Trees", album_artist: "", genre: "Folk", year: 2001, number: 3, disc: 1 }
+        hear(mut r, .Match { id: id.clone(), list: .Found { it: [found] } })
+        r.send(form_msg(.Use { nth: 0 }))
+        r.send(form_msg(.Save))
+        assert shown(r.app, id).album == "Trees" && shown(r.app, id).genre == "Folk" && shown(r.app, id).number == 3
+    } }
+}
+
+test "finds fill only what is missing, and count as filled in" {
+    provide { std.sys.Clock.Fixed, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.ShowTab { tab: .Info })
+        assert r.app.online.form.missing == [0u64, 3, 3, 3, 3, 3] && r.app.online.form.rows.len() == 3
+        hear(mut r, .Facts { key: "k", ids: [at("Aspen")], facts: .Found { it: ownplayer.online.albums.Facts { genre: "Jazz", year: 1961 } } })
+        hear(mut r, .StepEnded { step: .Facts, skipped: false, lost: false })
+        hear(mut r, .Lyrics { id: at("Aspen"), words: .Found { it: ownplayer.online.lyrics.Words { plain: "La" } }, own: false })
+        assert shown(r.app, at("Aspen")).genre == "Jazz" && ownplayer.store.tracks()?[0].genre == ""
+        r.send(.ShowTab { tab: .Info })
+        assert r.app.online.form.missing == [0u64, 3, 2, 2, 3, 2]
+        r.send(form_msg(.Only { lack: .Some(.Genre) }))
+        assert r.app.online.form.rows.len() == 2
+    } }
+}
+
+test "a pass asks only for what is switched on and still missing" {
+    provide { std.sys.Clock.Fixed, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        for s in [Source.Photos, .Covers, .Lyrics] { r.send(.Online { step: .Switch { source: s, on: false } }) }
+        ownplayer.online.store.miss("bio", "bo", 0)?
+        r.app.fill(.Missing)?
+        assert r.app.online.running && r.app.online.start.len() == 1
+        assert [b.id.clone() for b in r.app.online.start[0].bios] == ["ann"] && r.app.online.steps.len() == 1
+        hear(mut r, .Bio { artist: "ann", bio: .Nothing, deep: false })
+        hear(mut r, .StepEnded { step: .Bios, skipped: false, lost: false })
+        hear(mut r, .Ended)
+        assert !r.app.online.running && r.app.online.without_bio == 2 && r.app.online.steps[0].note == "Done"
+        r.app.online.start = []
+        r.app.fill(.Missing)?
+        assert r.app.online.start.is_empty()
+        r.send(.Online { step: .Deeper })
+        assert r.app.online.start[0].deep.len() == 2
+        assert !App.open()?.online.is_on(.Lyrics) && App.open()?.online.is_on(.Bios)
+    } }
+}
+
+test "the playing song gets its words, and an open artist a biography" {
+    provide { std.sys.Clock.Fixed, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.PlayRow { row: 0 })
+        assert r.app.online.singing.words is .Looking && r.app.online.ask.len() == 1
+        hear(mut r, .Lyrics { id: at("Aspen"), words: .Found { it: ownplayer.online.lyrics.Words { plain: "", synced: "[00:01.00]La\n[00:02.00]Li" } }, own: false })
+        assert r.app.online.singing.lines.len() == 2
+        r.send(.Open { page: .Artists, key: "ann" })
+        assert r.app.online.person.artist.name == "Ann" && r.app.online.person.bio is .None
+        hear(mut r, .Bio { artist: "ann", bio: .Found { it: ownplayer.online.gather.Bio { text: "She sings.", page: "" } }, deep: false })
+        assert (if r.app.online.person.bio is .Some(b) { b.text == "She sings." } else { false })
+        r.send(.Open { page: .Story, key: "ann" })
+        assert r.app.online.person.profile is .Looking
+        let p = ownplayer.online.profile.assemble("ann", "Ann", [ownplayer.online.profile.Part { from: .Library, summary: "She sings." }])
+        hear(mut r, .Profile { artist: "ann", profile: .Found { it: ownplayer.online.gather.Gathered { profile: p, picture: "", cut_short: false } } })
+        assert r.app.online.person.profile is .Found { .. }
+        // Coming back later finds everything where it was.
+        r.send(.Open { page: .Artists, key: "bo" })
+        r.app.online.ask = []
+        r.send(.Open { page: .Story, key: "ann" })
+        assert r.app.online.person.profile is .Found { .. }
+        for q in r.app.online.ask { assert !(q is .Profile { .. }) }
+    } }
+}

@@ -1,0 +1,136 @@
+/// The sound map's page: its heading, the map, and the chosen song with the ones closest to it.
+namespace ownplayer.app
+
+fn map_page(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: TOP, right: PAD, bottom: 0.0 } }) { mut v =>
+        title_row(mut v, "Sound map", a.map_status(), t) { mut v =>
+            pill(mut v, "fit", "Fit map", .None, false, 42.0, t, .Map { msg: .Fit })
+            if a.playing_node() is .Some(_) { pill(mut v, "playing", "Now playing", .None, false, 42.0, t, .Map { msg: .GoToPlaying }) }
+        }
+        heard_so_far(a, t, mut v)
+        v.row("body", ui.Box { w: .Fill, h: .Fill, gap: MAP_GAP }) { mut v =>
+            map_canvas(a, t, mut v)
+            song_card(a, t, mut v)
+        }
+    }
+}
+
+fn map_keys(mut v: ui.View<Msg>) {
+    v.key(.Right, ui.Mods {}, .Map { msg: .Step { farthest: false } })
+    v.key(.Down, ui.Mods {}, .Map { msg: .Step { farthest: false } })
+    v.key(.Left, ui.Mods {}, .Map { msg: .Step { farthest: true } })
+    v.key(.Up, ui.Mods {}, .Map { msg: .Step { farthest: true } })
+    v.key(.Enter, ui.Mods {}, .Map { msg: .PlayChosen })
+    v.key(.Escape, ui.Mods {}, .Map { msg: .Clear })
+}
+
+/// How much of the library has been heard. It takes no room, so the map stays put when it goes.
+priv fn heard_so_far(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if a.map.hearing is .None || a.tracks.is_empty() { return }
+    let (w, _) = a.map_size()
+    let part = a.map.heard.len().to_f32() / a.tracks.len().to_f32()
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("progress", ui.Box { w: .Fill, h: .Fixed { pt: 0.0 }, style: over }) { mut v =>
+        meter(mut v, "heard", part, w, 3.0, t)
+    }
+}
+
+/// A bar showing `part` from 0 to 1.
+fn meter(mut v: ui.View<Msg>, key: str, part: f32, w: f32, h: f32, t: ownplayer.themes.Theme) {
+    let back = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.line)), clip_children: true })
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: back }) { mut v =>
+        v.decorative()
+        let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.accent)) })
+        v.rect("fill", ui.Box { w: .Fixed { pt: w * ui.clamp01(part) }, h: .Fill, style: fill })
+    }
+}
+
+priv fn song_card(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let (_, h) = a.map_size()
+    let w = a.card_w()
+    let st = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.bar)), radius: 18.0, clip_children: true })
+    v.col("card", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: st }) { mut v =>
+        v.scroll("inside", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(18.0), gap: 4.0 }) { mut v =>
+            let .Some(i) = a.chosen_track() else { card_help(a, w - 36.0, t, mut v); return }
+            let song: view ownplayer.track.Track = a.tracks[i]
+            // The cover gives way on a low window, so the closest songs stay in sight.
+            cover(mut v, "cover", a, i, std.num.clamp(h - 410.0, 96.0, w - 36.0), 12.0)
+            v.spacer("under_cover", .Fill, .Fixed { pt: 8.0 })
+            words(mut v, "title", song.title, .Fill, 20.0, ui.FACE_BOLD, t.text)
+            words(mut v, "artist", "${song.artist} · ${song.album}", .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+            v.row("actions", ui.Box { h: .Fixed { pt: 58.0 }, gap: 4.0, align: .Center }) { mut v =>
+                pill(mut v, "play", "Play", .Some(.Play), true, 42.0, t, .Map { msg: .PlayChosen })
+                words(mut v, "time", ownplayer.track.format_duration(song.duration_ms), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+                icon_button(mut v, "heart", if song.favorite { "Remove from favorites" } else { "Add to favorites" }
+                    if song.favorite { .HeartFull } else { .Heart }, 17.0, if song.favorite { t.accent_text } else { t.soft }, t.line, .Favorite { id: song.id.clone() })
+                icon_button(mut v, "queue", "Add to queue", .Queue, 17.0, t.soft, t.line, .Enqueue { id: song.id.clone() })
+            }
+            tags(a, song, w - 36.0, t, mut v)
+            words(mut v, "closest", "Closest in the map", .Fill, 14.0, ui.FACE_BOLD, t.text)
+            neighbor_list(a, song.id, w - 36.0, false, t, mut v)
+        }
+    }
+}
+
+priv fn card_help(a: App, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    words(mut v, "title", "Pick a song", .Fill, 20.0, ui.FACE_BOLD, t.text)
+    paragraph(mut v, "how", "Click a dot to see the songs closest to it, and double click to play it. Drag to move the map and scroll to zoom. The arrow keys walk from song to song.", w, 13.5, ui.FACE_REGULAR, t.soft)
+    if a.map.arranged && a.map.graph.edges.is_empty() && !a.tracks.is_empty() {
+        paragraph(mut v, "alone", "No two songs are alike enough to link yet.", w, 13.5, ui.FACE_REGULAR, t.soft)
+    }
+}
+
+/// Up to four words for the song: its genre, then what was heard in it.
+priv fn tags(a: App, song: ownplayer.track.Track, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let all: Vec<str> = []
+    for g in ownplayer.graph.split_genre(song.genre) { if all.len() < 4 && !all.contains(g) { all.push(g.clone()) } }
+    if (try a.map.heard.get(song.id)) is .Ok(e) { for g in e.tags { if all.len() < 4 && !all.contains(g) { all.push(g.clone()) } } }
+    if all.is_empty() { return }
+    paragraph(mut v, "tags", std.text.join(all, " · "), w, 12.5, ui.FACE_MEDIUM, t.accent_text)
+    v.spacer("under_tags", .Fill, .Fixed { pt: 8.0 })
+}
+
+/// The songs closest to `id`. A click chooses one on the map, or plays it where `plays` is set.
+priv fn neighbor_list(a: App, id: str, w: f32, plays: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let near = a.neighbors(id)
+    if near.is_empty() {
+        let waiting = !a.map.arranged || a.map.graph.find(id) is .None
+        words(mut v, "none", if waiting { "Finding the closest matches" } else { "No similar songs yet" }, .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+        return
+    }
+    let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(8.0, 6.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ownplayer.themes.ink(t.selected)) })
+    for k in 0..near.len() {
+        let n: view Neighbor = near[k]
+        let song: view ownplayer.track.Track = a.tracks[n.track]
+        let why = if n.reasons.is_empty() { song.artist.clone() } else { "${song.artist} · ${n.reasons}" }
+        v.col_ix(k, ui.Box { w: .Fill, h: .Hug, gap: 1.0, style: st }) { mut v =>
+            v.on_click(.Map { msg: if plays { .PlaySong { id: song.id.clone() } } else { .Choose { id: song.id.clone() } } })
+            v.row("top", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+                words(mut v, "title", song.title, .Fill, 13.5, ui.FACE_MEDIUM, t.text)
+                words(mut v, "percent", "${n.percent}%", .Hug, 12.5, ui.FACE_SEMIBOLD, t.soft)
+            }
+            if plays {
+                words(mut v, "artist", song.artist, .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+                meter(mut v, "meter", n.percent.to_f32() / 100.0, w - 16.0, 3.0, t)
+                if !n.reasons.is_empty() { words(mut v, "why", n.reasons, .Fill, 12.0, ui.FACE_REGULAR, t.soft) }
+            } else { words(mut v, "why", why, .Fill, 12.0, ui.FACE_REGULAR, t.soft) }
+        }
+    }
+}
+
+/// Similar songs for one song of a list, over the window.
+fn similar_songs(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let .Some(id) = a.map.similar_to else { return }
+    let .Some(i) = a.place_of(id) else { return }
+    in_front(mut v, "similar", 420.0, t, .Map { msg: .CloseSimilar }, .Map { msg: .CloseSimilar }) { mut v =>
+        v.row("top", ui.Box { h: .Hug, align: .Center }) { mut v =>
+            section(mut v, "title", "Similar songs", t)
+            icon_button(mut v, "close", "Close", .Close, 15.0, t.soft, t.hover, .Map { msg: .CloseSimilar })
+        }
+        words(mut v, "to", "Similar to ${a.tracks[i].title}", .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+        neighbor_list(a, id, 376.0, true, t, mut v)
+        v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, justify: .End }) { mut v =>
+            pill(mut v, "map", "Show on the map", .Some(.Map), false, 42.0, t, .Map { msg: .Visit { id: id.clone() } })
+        }
+    }
+}

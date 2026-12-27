@@ -1,0 +1,10 @@
+namespace ownplayer.waveform
+
+test "peaks follow the loud parts, silence stays flat, and fewer bars keep the peaks" {
+    let quiet: Vec<f32> = Vec.filled(PARTS * 4, 0.1)
+    quiet[2] = -0.5
+    let p = peaks(audio.Buffer { sample_rate: 1000, samples: quiet })
+    assert p.len() == PARTS && p[0] == 1.0 && std.f32.abs(p[1] - 0.2) < 0.001
+    assert bars(p, 3)[0] == 1.0 && bars(p, 3)[2] < 0.3 && bars(p, 500).len() == 500
+    assert peaks(audio.Buffer { sample_rate: 1000, samples: [] })[0] == 0.0 && bars([], 2) == [0.0f32, 0.0]
+}

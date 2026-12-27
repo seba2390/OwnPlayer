@@ -1,0 +1,38 @@
+namespace ownplayer.scan
+
+test "discovery walks folders and keeps only music" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/m/album/deep")?
+        std.sys.write_text("/m/a.mp3", "x")?
+        std.sys.write_text("/m/album/cover.jpg", "x")?
+        std.sys.write_text("/m/album/deep/b.FLAC", "x")?
+        let found = discover(["/m", "/not-there", "/m/album"])
+        assert found.files == ["/m/a.mp3", "/m/album/deep/b.FLAC"] && found.unread == ["/not-there"]
+    }
+}
+
+test "an unreadable tag keeps the file under its own name" {
+    provide { std.sys.MemFs, ownplayer.media.Foreign.Missing } {
+        std.sys.Fs.make_dir_all("/m")?
+        std.sys.write_text("/m/04 Song.mp3", "not music")?
+        let .Some(t) = read_track("/m/04 Song.mp3") else { assert false; return }
+        assert t.title == "Song" && t.number == 4 && t.size == 9
+        assert read_track("/m/gone.mp3") is .None
+    }
+}
+
+test "missing tracks go only when they sit inside a scanned folder" {
+    let stored = [("1", "/m/a.mp3"), ("2", "/m/b.mp3"), ("3", "/music2/c.mp3")]
+    assert reconcile(stored, Found { files: ["/m/a.mp3"] }, ["/m/"]) == .Remove { ids: ["2"] }
+}
+
+test "songs in a folder that can't be read stay, even deep inside one that can" {
+    let stored = [("1", "/m/a.mp3"), ("2", "/m/locked/b.mp3")]
+    assert reconcile(stored, Found { unread: ["/m/locked"] }, ["/m"]) == .Remove { ids: ["1"] }
+}
+
+test "losing most of the library removes nothing" {
+    let stored: Vec<(str, str)> = []
+    for i in 0..40u64 { stored.push(("$i", "/m/$i.mp3")) }
+    assert reconcile(stored, Found {}, ["/m"]) == .Suspicious { missing: 40 }
+}

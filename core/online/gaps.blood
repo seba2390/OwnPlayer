@@ -1,0 +1,50 @@
+/// Filling in a song's missing genre and year from the songs around it, before anyone is asked. Ported from
+/// the original's metadata inference.
+namespace ownplayer.online.gaps
+
+/// How many songs of an album have to agree, and what share of those that say anything.
+const ALBUM: (u64, f64) = (2, 0.55)
+/// The same for an artist's genre, which also needs this many songs to go by.
+const ARTIST: (u64, f64) = (2, 0.8)
+const ARTIST_SAMPLES: u64 = 6
+
+/// A guess for each song that lacks a genre or a year: its id, genre and year. "" and 0 mean no guess.
+/// `albums` and `artists` are places in `tracks` that belong together.
+pub fn guess(tracks: [ownplayer.track.Track], albums: [Vec<u64>], artists: [Vec<u64>]) -> Vec<(str, str, u64)> {
+    let genres: Vec<str> = Vec.filled(tracks.len(), "")
+    let years: Vec<u64> = Vec.filled(tracks.len(), 0u64)
+    for songs in albums {
+        let genre = agreed([ownplayer.online.genre.tidy(tracks[i].genre) for i in songs if !tracks[i].genre.is_empty()], ALBUM)
+        let year = agreed(["${tracks[i].year}" for i in songs if tracks[i].year > 0], ALBUM)
+        for i in songs {
+            genres[i] = genre.clone()
+            years[i] = std.num.parse_u64(year) ?? 0
+        }
+    }
+    for songs in artists {
+        let said: Vec<str> = [ownplayer.online.genre.tidy(tracks[i].genre) for i in songs if !tracks[i].genre.is_empty()]
+        if said.len() < ARTIST_SAMPLES { continue }
+        let genre = agreed(said, ARTIST)
+        for i in songs { if genres[i].is_empty() { genres[i] = genre.clone() } }
+    }
+    let out: Vec<(str, str, u64)> = []
+    for i in 0..tracks.len() {
+        let genre = if tracks[i].genre.is_empty() { genres[i].clone() } else { "" }
+        let year = if tracks[i].year == 0 { years[i] } else { 0 }
+        if !genre.is_empty() || year > 0 { out.push((tracks[i].id.clone(), genre, year)) }
+    }
+    out
+}
+
+/// The value most of `said` agree on, or "" when too few do.
+priv fn agreed(said: [str], rule: (u64, f64)) -> str {
+    let best = ""
+    let most: u64 = 0
+    let counts: Map<str, u64> = Map.new()
+    for s in said {
+        let n = ((try counts.get(s)).ok() ?? 0) + 1
+        let _ = counts.insert(s.clone(), n)
+        if n > most { most = n; best = s.clone() }
+    }
+    if most >= rule.0 && most.to_f64() >= rule.1 * said.len().to_f64() { best } else { "" }
+}

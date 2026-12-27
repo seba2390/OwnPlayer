@@ -1,0 +1,46 @@
+/// Where sound goes. `AudioOut` is all the player knows about the sound card, so a native Blood audio
+/// library can replace adapters/miniaudio.blood by implementing this one service.
+namespace ownplayer.output
+
+@derive(Copy, Eq, Show)
+pub enum Error { NoDevice, Failed { code: i32 } }
+
+/// How the two source channels reach the two speakers.
+@derive(Copy, Eq, Show)
+pub struct Mix { pub ll: f32 = 1.0, pub rl: f32 = 0.0, pub lr: f32 = 0.0, pub rr: f32 = 1.0 }
+
+/// Interleaved stereo `f32` out to one device. No operation waits for sound to play.
+pub service AudioOut {
+    /// Opens the device at `rate`, paused, closing any earlier one.
+    fn open(rate: u32) fails { Error }
+    /// Queues whole frames and returns how many were taken. The rest must be offered again.
+    fn write(samples: [f32]) -> u64
+    /// Frames played since the last `open` or `flush`.
+    fn played() -> u64
+    fn set_mix(mix: Mix)
+    fn set_running(running: bool) fails { Error }
+    /// Drops queued frames and restarts the `played` count.
+    fn flush() fails { Error }
+    /// The names of the devices that can be chosen now.
+    fn outputs() -> Vec<str>
+    /// Picks the device for the next `open`. "" and a device that is gone mean the system's default.
+    fn choose(name: str)
+    /// Whether the device stopped by itself, for example because it was unplugged.
+    fn lost() -> bool
+    fn close()
+}
+
+/// The original's output stage: volume and mute, then the balance curve of the Web Audio
+/// `StereoPannerNode` for stereo input. `balance` runs from -1 (left) to 1 (right).
+pub fn mix_for(volume: f32, balance: f32, muted: bool) -> Mix {
+    let v: f32 = if muted { 0.0 } else { std.num.clamp(volume, 0.0, 1.0) }
+    let b = std.num.clamp(balance, -1.0, 1.0)
+    let half_pi: f32 = 1.5707964
+    if b <= 0.0 {
+        let x = (b + 1.0) * half_pi
+        Mix { ll: v, rl: v * std.f32.cos(x), lr: 0.0, rr: v * std.f32.sin(x) }
+    } else {
+        let x = b * half_pi
+        Mix { ll: v * std.f32.cos(x), rl: 0.0, lr: v * std.f32.sin(x), rr: v }
+    }
+}

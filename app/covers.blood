@@ -1,0 +1,171 @@
+/// The pictures the window holds. Drawing says which ones it wants, and between frames `hang` fetches
+/// those and lets go of the ones not seen for longest.
+namespace ownplayer.app
+
+/// Pixels across, for covers in lists and shelves and for the full-screen player.
+const SMALL_PX: u32 = 360
+const LARGE_PX: u32 = 1120
+
+/// Pictures kept, seen or not. The window can hold 256 at most.
+const KEEP: u64 = 180
+const MOST: u64 = 250
+
+/// Which sizes of a picture the last frame drew.
+const DREW_SMALL: u32 = 1
+const DREW_LARGE: u32 = 2
+
+@derive(Copy)
+priv struct Hung { image: ui.ImageId, seen: u64 }
+
+pub struct Covers {
+    /// By name; no image means that there is no picture to be had.
+    hung: Map<str, Hung> = Map.new()
+    asked: Set<str> = Set.new()
+    /// What was drawn: a slot for each album, then for each artist, then for each song. Atomic because
+    /// drawing only borrows the app.
+    drawn: Vec<std.sync.Atomic<u32>> = []
+    turn: u64 = 0
+}
+
+/// What the pictures are of.
+@derive(Copy)
+priv enum Subject { Album { at: u64 }, Artist { at: u64 }, Song { at: u64 } }
+
+/// Makes room to note what is drawn. Runs whenever the library's groups change.
+fn App.frame_covers(mut a: App) {
+    a.covers.drawn = Vec.zeroed_atomic_u32(a.albums.len() + a.artists.len() + a.tracks.len())
+}
+
+/// The picture of a song's album. Songs that name no album each have their own.
+fn App.cover_of(a: App, song: u64, large: bool) -> ui.ImageId {
+    let own = a.tracks[song].album == ownplayer.track.UNKNOWN_ALBUM || song >= a.on_album.len()
+    a.hung_as(if own { .Song { at: song } } else { .Album { at: a.on_album[song] } }, large)
+}
+
+/// An artist's own picture, or the cover of their first song.
+fn App.portrait_of(a: App, artist: ownplayer.browse.Group) -> ui.ImageId {
+    for i in 0..a.artists.len() {
+        if a.artists[i].key != artist.key { continue }
+        let own = a.hung_as(.Artist { at: i }, false)
+        if !own.is_none() { return own }
+    }
+    a.cover_of(artist.songs[0], false)
+}
+
+/// The picture if it is there, noting that it was wanted either way.
+priv fn App.hung_as(a: App, of: Subject, large: bool) -> ui.ImageId {
+    let slot = a.slot(of)
+    if slot < a.covers.drawn.len() {
+        let _ = a.covers.drawn[slot].fetch_or(if large { DREW_LARGE } else { DREW_SMALL }, .Relaxed)
+    }
+    let key = a.cover_key(of)
+    if large { if (try a.covers.hung.get(large_name(key))) is .Ok(h) { if !h.image.is_none() { return h.image } } }
+    match try a.covers.hung.get(key) { .Ok(h) => h.image, .Err(_) => ui.ImageId.none() }
+}
+
+priv fn large_name(key: str) -> str { "$key large" }
+
+priv fn App.slot(a: App, of: Subject) -> u64 {
+    match of {
+        .Album { at } => at
+        .Artist { at } => a.albums.len() + at
+        .Song { at } => a.albums.len() + a.artists.len() + at
+    }
+}
+
+priv fn App.subject(a: App, slot: u64) -> Subject {
+    let (albums, artists) = (a.albums.len(), a.artists.len())
+    if slot < albums { .Album { at: slot } } else if slot < albums + artists { .Artist { at: slot - albums } } else { .Song { at: slot - albums - artists } }
+}
+
+priv fn App.cover_key(a: App, of: Subject) -> str {
+    match of {
+        .Album { at } => "album:${a.albums[at].key}"
+        .Artist { at } => "artist:${a.artists[at].key}"
+        .Song { at } => "song:${a.tracks[at].id}"
+    }
+}
+
+/// Songs that may carry the picture. An artist's is never in a music file.
+priv fn App.carriers(a: App, of: Subject) -> Vec<str> {
+    match of {
+        .Album { at } => [a.tracks[i].path.clone() for i in a.albums[at].songs]
+        .Artist { .. } => []
+        .Song { at } => [a.tracks[at].path.clone()]
+    }
+}
+
+/// The name a picture from the web is stored under, or "" for a song without an album.
+priv fn App.stored_name(a: App, of: Subject) -> str {
+    match of {
+        .Album { at } => ownplayer.online.store.album_key(a.album_named(a.albums[at]))
+        .Artist { at } => if a.lead(a.artists[at].title) is .Some(x) { ownplayer.online.store.artist_key(x.id) } else { "" }
+        .Song { .. } => ""
+    }
+}
+
+/// The picture found online, or nothing. A picture that can't be read is as good as none.
+priv fn App.found_online(a: App, of: Subject) -> Vec<u8> needs { sql.Db } {
+    let name = a.stored_name(of)
+    if !a.online.pictures.contains(name) { return [] }
+    match try ownplayer.online.store.picture(name) { .Ok(.Some(data)) => data, _ => [] }
+}
+
+/// A picture stored under `name` came from the web.
+fn App.picture_came(mut a: App, name: str) {
+    let of: Vec<Subject> = [Subject.Album { at: i } for i in 0..a.albums.len()]
+    for i in 0..a.artists.len() { of.push(.Artist { at: i }) }
+    for s in of { if a.stored_name(s) == name { a.forget_cover(a.cover_key(s)) } }
+}
+
+/// Looks again for a picture that wasn't there, because now it may be.
+pub fn App.forget_cover(mut a: App, key: str) {
+    for name in [key.clone(), large_name(key)] {
+        if (try a.covers.hung.get(name)) is .Ok(h) { if h.image.is_none() { let _ = a.covers.hung.remove(name) } }
+    }
+}
+
+/// Runs between frames: asks for what was drawn without a picture, and hangs the pictures that came.
+pub fn App.hang(mut a: App, mut w: ui.Window, jobs: std.sync.Channel<ownplayer.artwork.Job>, made: std.sync.Channel<ownplayer.artwork.Made>) needs { ui.WindowHost, sql.Db } {
+    a.covers.turn += 1
+    let turn = a.covers.turn
+    for slot in 0..a.covers.drawn.len() {
+        if a.covers.drawn[slot].load(.Relaxed) == 0 { continue }
+        let sizes = a.covers.drawn[slot].swap(0, .Relaxed)
+        let of = a.subject(slot)
+        let key = a.cover_key(of)
+        for (bit, edge, name) in [(DREW_SMALL, SMALL_PX, key.clone()), (DREW_LARGE, LARGE_PX, large_name(key))] {
+            if sizes & bit == 0 { continue }
+            if (try a.covers.hung.get(name)) is .Ok(h) { let _ = a.covers.hung.insert(name.clone(), Hung { image: h.image, seen: turn }); continue }
+            if a.covers.asked.insert(name.clone()) { let _ = jobs.send(ownplayer.artwork.Job { key: name.clone(), paths: a.carriers(of), bytes: a.found_online(of), edge }) }
+        }
+    }
+    while move made.try_recv() is .Ok(m) {
+        let _ = a.covers.asked.remove(m.key)
+        let image = ui.ImageId.none()
+        if m.picture is .Some(p) {
+            if !a.covers.make_room(mut w) { continue }
+            image = w.upload_image(p.pixels, p.w.to_u64(), p.h.to_u64())
+        }
+        let _ = a.covers.hung.insert(m.key.clone(), Hung { image, seen: turn })
+    }
+}
+
+/// Lets go of the picture not seen for longest once there are many. False when all of them are on screen.
+priv fn Covers.make_room(mut c: Covers, mut w: ui.Window) -> bool needs { ui.WindowHost } {
+    let count: u64 = 0
+    let oldest: Option<(str, Hung)> = .None
+    for (key, h) in c.hung.entries() {
+        if h.image.is_none() { continue }
+        count += 1
+        if (if oldest is .Some(o) { h.seen < o.1.seen } else { true }) { oldest = .Some((key.clone(), h)) }
+    }
+    if count < KEEP { return true }
+    // A picture drawn a moment ago may still be on screen.
+    if oldest is .Some(o) && o.1.seen + 2 < c.turn {
+        w.release_image(o.1.image)
+        let _ = c.hung.remove(o.0)
+        return true
+    }
+    count < MOST
+}

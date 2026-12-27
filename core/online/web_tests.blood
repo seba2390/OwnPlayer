@@ -1,0 +1,56 @@
+namespace ownplayer.online.web
+
+/// Answers from a list of (start of the address, status, body), the first that fits. For tests here and in the
+/// other files. Anything else can't be reached.
+pub layer Web.Canned(move pages: Vec<(str, u64, str)>): Web {
+    fn get(ask: Ask) -> Answer fails { Unreachable } {
+        for p in pages {
+            if ask.url.starts_with(p.0) { return Answer { status: p.1, body: std.bytes.of_str(p.2) } }
+        }
+        fail Unreachable { why: "no page for ${ask.url}", gone: true }
+    }
+}
+
+/// Bytes that pass for a picture.
+pub fn sample_picture() -> str { "GIF89a${"x".repeat(200)}" }
+
+test "json comes with or without a wrapper, and a missing page is null" {
+    provide { std.sys.Clock.Fixed, Web.Canned([("https://a.org/x", 200, "cb({\"n\":1});"), ("https://a.org/y", 404, "gone"), ("https://a.org/z", 200, "<html>")]) } {
+        assert ownplayer.online.json.number(json("https://a.org/x")?.root(), "n") == 1.0
+        assert json("https://a.org/y")?.root().is_null()
+        assert (try json("https://a.org/z")) is .Err(_)
+        assert (try json("https://elsewhere.org/")) is .Err(_)
+    }
+}
+
+test "only real pictures count" {
+    provide { std.sys.Clock.Fixed, Web.Canned([("https://a.org/p", 200, sample_picture()), ("https://a.org/q", 200, "<html>${"x".repeat(200)}"), ("https://a.org/r", 403, "")]) } {
+        assert picture("https://a.org/p")? is .Some(_)
+        assert picture("https://a.org/q")? is .None
+        assert picture("https://a.org/r")? is .None
+        assert picture("http://a.org/p")? is .None
+    }
+}
+
+test "requests to one host are spaced out, and one that keeps failing is left alone" {
+    let lanes: Vec<Lane> = []
+    assert take_turn(mut lanes, "musicbrainz.org", 10) == .Some(10u64)
+    assert take_turn(mut lanes, "musicbrainz.org", 20) == .Some(1_100_000_010u64)
+    assert take_turn(mut lanes, "itunes.apple.com", 20) == .Some(20u64)
+    for _i in 0..GIVE_UP_AFTER { settle(mut lanes, "musicbrainz.org", true, 100) }
+    assert take_turn(mut lanes, "musicbrainz.org", 200) is .None
+    assert take_turn(mut lanes, "itunes.apple.com", 400_000_000) is .Some(_)
+    assert take_turn(mut lanes, "musicbrainz.org", 101 + CLOSED_NS) is .Some(_)
+}
+
+test "the live layer sends the program's name and routes old TLS away" {
+    provide { http.Client.Stub(.empty()), OldTls.Missing, Web.Http } {
+        http.ClientStubCtrl.on_get("/a", 200, "hi")
+        assert Web.get(Ask { url: "https://x.org/a", headers: [("referer", "https://y.org/")] })?.body.len() == 2
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("user-agent") == .Some(AGENT)
+        assert sent[0].headers.get("referer") == .Some("https://y.org/")
+        assert (try Web.get(Ask { url: "https://c.y.qq.com/a" })) is .Err(_)
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}

@@ -1,0 +1,24 @@
+namespace ownplayer.playlists
+
+test "playlists keep their order and songs, and names are tidied" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        let a = create("Road")?
+        let b = create("Rain")?
+        set_songs(Playlist { id: b, name: "", songs: ["z", "a", "m"] })?
+        rename(b, "It's raining")?
+        assert load()? == [Playlist { id: a, name: "Road" }, Playlist { id: b, name: "It's raining", songs: ["z", "a", "m"] }]
+        delete(b)?
+        assert load()?.len() == 1 && create("New")? == 2 && load()?[1].songs.is_empty()
+    }
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        let a = create("Calm")?
+        let s = ownplayer.smart.Smart { all: false, order: .Newest, most: 25, rules: [ownplayer.smart.Rule { field: .Year, how: .Between, value: "1990-1999" }] }
+        set_rules(a, s)?
+        assert load()?[0].smart == .Some(s)
+        delete(a)?
+        assert create("Next")? == a && load()?[0].smart is .None
+    }
+    assert clean_name("  Å b ") == .Some("Å b") && clean_name(" ") is .None
+}

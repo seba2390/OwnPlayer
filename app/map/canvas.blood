@@ -1,0 +1,248 @@
+/// Draws the map itself: links, songs, group names and the name under the pointer.
+namespace ownplayer.app
+
+/// One canvas takes 256 strokes, so a map is spread over as many canvases as it needs.
+const STROKES: u64 = 240
+/// Windows draws at most 4096 strokes in a window. What doesn't fit is left out, weakest links first.
+const MOST_ON_WINDOWS: u64 = 3600
+
+/// A line, or a dot where both ends meet.
+@derive(Copy)
+priv struct Stroke { ax: f32, ay: f32, bx: f32, by: f32, width: f32, ink: ui.Color }
+
+fn map_canvas(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let (w, h) = a.map_size()
+    let clip = v.style(ui.Style { clip_children: true, radius: 14.0 })
+    v.stack("map", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: clip }) { mut v =>
+        let size = ui.Size { w, h }
+        // The song in focus, its links and the songs they lead to go over everything else.
+        let (far, near) = song_dots(a, t, w, h)
+        let (faint, bright) = link_lines(a, t, w, h)
+        if std.os.target() is .Windows { faint.truncate(MOST_ON_WINDOWS.saturating_sub(far.len() + near.len() + bright.len())) }
+        faint.reverse()
+        strokes(mut v, "links", faint, size)
+        strokes(mut v, "songs", far, size)
+        strokes(mut v, "near_links", bright, size)
+        playing_glow(a, t, mut v, size)
+        strokes(mut v, "near_songs", near, size)
+        sleeves(a, mut v, w, h)
+        group_names(a, t, mut v, w, h)
+        name_tag(a, t, mut v, w, h)
+        if !a.map.arranged { arranging(a, t, mut v, w, h) }
+    }
+    let held = a.map.is_held()
+    v.on_input(|move ev: ui.InputEvent| -> ui.Reply<Msg> {
+        let (x, y) = (ev.x - ev.rect.x, ev.y - ev.rect.y)
+        match ev.kind {
+            .Down { button, clicks } => if button is .Left { say_map(.Press { x, y, clicks }) } else { .Pass }
+            .Move => {
+                if held { return say_map(.Drag { x, y }) }
+                let node = a.map.camera.pick(a.map.graph.nodes, x, y)
+                if node == a.map.hovered { .Pass } else { say_map(.Hover { node }) }
+            }
+            .Up { .. } => if held { say_map(.Release) } else { .Pass }
+            .Cancel => if held { say_map(.Release) } else { .Pass }
+            .Leave => if a.map.hovered is .Some(_) { say_map(.Hover { node: .None }) } else { .Pass }
+            .Wheel { dy, .. } => say_map(.Zoom { x, y, by: std.f32.exp(-dy * 0.0012) })
+            _ => .Pass
+        }
+    })
+}
+
+priv fn say_map(move msg: MapMsg) -> ui.Reply<Msg> { .Send(.Map { msg }) }
+
+priv fn strokes(mut v: ui.View<Msg>, name: str, all: [Stroke], size: ui.Size) {
+    let from: u64 = 0
+    while from < all.len() {
+        let to = std.num.min(from + STROKES, all.len())
+        v.canvas_static("$name$from", size) { mut c =>
+            for s in all[from..to] {
+                let st = ui.canvas.StrokeStyle { width: s.width, ink: s.ink, caps: ui.CAP_ROUND }
+                c.line(ui.canvas.Pt.new(s.ax, s.ay), ui.canvas.Pt.new(s.bx, s.by), st)
+            }
+        }
+        v.decorative()
+        from = to
+    }
+}
+
+/// The song whose links stand out: the one under the pointer, or else the chosen one.
+priv fn App.focus(a: App) -> Option<u64> { if a.map.hovered is .Some(n) { .Some(n) } else { a.chosen_node() } }
+
+/// All links but those of the song in focus, strongest first, and then those.
+priv fn link_lines(a: App, t: ownplayer.themes.Theme, w: f32, h: f32) -> (Vec<Stroke>, Vec<Stroke>) {
+    let focus = a.focus()
+    let near: Vec<Stroke> = []
+    let far: Vec<Stroke> = []
+    let nodes: view Vec<ownplayer.graph.Node> = a.map.graph.nodes
+    let bright = ownplayer.themes.ink(t.accent)
+    let faint = ownplayer.themes.ink(t.soft).with_alpha(if focus is .None { 0.42 } else { 0.14 })
+    for e in a.map.graph.edges {
+        let (ax, ay) = a.map.camera.show(nodes[e.a].x, nodes[e.a].y)
+        let (bx, by) = a.map.camera.show(nodes[e.b].x, nodes[e.b].y)
+        if std.num.max(ax, bx) < 0.0 || std.num.min(ax, bx) > w || std.num.max(ay, by) < 0.0 || std.num.min(ay, by) > h { continue }
+        let strength = e.similarity.to_f32()
+        if focus == .Some(e.a) || focus == .Some(e.b) {
+            near.push(Stroke { ax, ay, bx, by, width: 1.2 + 2.2 * strength, ink: bright })
+        } else { far.push(Stroke { ax, ay, bx, by, width: 0.4 + strength, ink: faint }) }
+    }
+    (far, near)
+}
+
+/// Songs with no link to the one in focus, and then the rest. Each is a dot on a slightly larger one in
+/// the page's color, which keeps it clear of the links.
+priv fn song_dots(a: App, t: ownplayer.themes.Theme, w: f32, h: f32) -> (Vec<Stroke>, Vec<Stroke>) {
+    let nodes: view Vec<ownplayer.graph.Node> = a.map.graph.nodes
+    let focus = a.focus()
+    let chosen = a.chosen_node()
+    let playing = a.playing_node()
+    let near: Vec<bool> = Vec.filled(nodes.len(), focus is .None)
+    if focus is .Some(f) {
+        near[f] = true
+        for (other, _) in a.map.graph.neighbors(f) { near[other] = true }
+    }
+    let page = ownplayer.themes.ink(t.page)
+    let far: Vec<Stroke> = []
+    let front: Vec<Stroke> = []
+    // Those that matter most go last, so nothing covers them.
+    let order: Vec<u64> = [i for i in 0..nodes.len()]
+    for i in [playing, chosen, a.map.hovered] { if i is .Some(n) { order.push(n) } }
+    for i in order {
+        let (x, y) = a.map.camera.show(nodes[i].x, nodes[i].y)
+        if x < -12.0 || y < -12.0 || x > w + 12.0 || y > h + 12.0 { continue }
+        let special = chosen == .Some(i) || playing == .Some(i)
+        let r = reach(a, i, nodes[i], special)
+        let ink = if special { ownplayer.themes.ink(t.accent) } else { group_ink(nodes[i].group, t) }
+        let fill = if near[i] || special { ink } else { ui.Color.mix_srgb(page, ink, 0.4) }
+        // A cover lies over the inner dot, so there the color goes around it.
+        let sleeved = a.map.camera.scale >= SLEEVE_SCALE
+        let rim = if sleeved { fill } else if special { ownplayer.themes.ink(t.text) } else { page }
+        let outer = Stroke { ax: x, ay: y, bx: x, by: y, width: r * 2.0 + if sleeved { 5.0 } else { 3.0 }, ink: rim }
+        let inner = Stroke { ax: x, ay: y, bx: x, by: y, width: r * 2.0, ink: fill }
+        if near[i] || special { front.push(outer); front.push(inner) } else { far.push(outer); far.push(inner) }
+    }
+    (far, front)
+}
+
+/// A song with more links is a little larger. Far out, all are smaller so a big library doesn't clot.
+priv fn dot(n: ownplayer.graph.Node, scale: f32) -> f32 {
+    (3.8 + std.num.min(2.2, n.degree.to_f32() * 0.1)) * std.num.clamp(0.45 + scale * 0.6, 0.5, 1.3)
+}
+
+/// Up close, songs show their covers. Far out there would be too many to tell apart.
+const SLEEVE_SCALE: f32 = 0.8
+const MOST_SLEEVES: u64 = 90
+
+priv fn sleeves(a: App, mut v: ui.View<Msg>, w: f32, h: f32) {
+    if a.map.camera.scale < SLEEVE_SCALE { return }
+    let chosen = a.chosen_node()
+    let shown: u64 = 0
+    for i in 0..a.map.graph.nodes.len() {
+        let n: view ownplayer.graph.Node = a.map.graph.nodes[i]
+        let (x, y) = a.map.camera.show(n.x, n.y)
+        let r = reach(a, i, n, chosen == .Some(i))
+        // Nothing can be placed past the map's left or top edge, so a cover there stays a dot.
+        if x < r || y < r || x > w + r || y > h + r || shown == MOST_SLEEVES { continue }
+        let .Some(song) = a.place_of(n.id) else { continue }
+        shown += 1
+        placed(mut v, "sleeve$i", x - r, y - r) { mut v => cover(mut v, "cover", a, song, r * 2.0, r) }
+    }
+}
+
+/// How large a song is drawn: a dot far out, room for its cover up close.
+priv fn reach(a: App, i: u64, n: ownplayer.graph.Node, special: bool) -> f32 {
+    if a.map.camera.scale >= SLEEVE_SCALE {
+        let r = std.num.min(12.0 * a.map.camera.scale, 22.0)
+        return if special { r * 1.5 } else if a.map.hovered == .Some(i) { r * 1.15 } else { r }
+    }
+    if a.map.hovered == .Some(i) { 10.0 } else if special { 8.5 } else { dot(n, a.map.camera.scale) }
+}
+
+priv fn playing_glow(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>, size: ui.Size) {
+    let .Some(n) = a.playing_node() else { return }
+    let (x, y) = a.map.camera.show(a.map.graph.nodes[n].x, a.map.graph.nodes[n].y)
+    v.canvas("glow", size) { mut c, _ =>
+        let drift = if a.player.playing { ui.canvas.Drift.Breathe { period_ns: 1_800_000_000, low: 0.25 } } else { ui.canvas.Drift.Still }
+        let at = ui.canvas.Pt.new(x, y)
+        c.line(at, at, ui.canvas.StrokeStyle { width: 34.0, ink: ownplayer.themes.ink(t.accent).with_alpha(0.32), caps: ui.CAP_ROUND, drift })
+    }
+    v.decorative()
+}
+
+/// Names the groups, largest first, leaving out any that would cover another.
+priv fn group_names(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let font = ui.Font.sized(13.0, ui.FACE_BOLD)
+    let taken: Vec<(f32, f32, f32)> = []
+    for s in a.map.signs {
+        let label: view str = a.map.graph.groups[s.group].label
+        let wide = v.measure_text(label, font) + 18.0
+        let (x, y) = a.map.camera.show(s.x, s.y)
+        if x < wide / 2.0 || x > w - wide / 2.0 || y < 28.0 || y > h { continue }
+        let clear = true
+        for (ox, oy, other) in taken { if std.f32.abs(ox - x) < (wide + other) / 2.0 && std.f32.abs(oy - y) < 24.0 { clear = false } }
+        if !clear { continue }
+        taken.push((x, y, wide))
+        placed(mut v, "group${s.group}", x - wide / 2.0, y - 30.0) { mut v =>
+            let st = v.style(ui.Style {
+                font, color: .Some(group_ink(s.group, t)), bg: .Some(ownplayer.themes.ink(t.page).with_alpha(0.86))
+                radius: 8.0, pad: ui.Insets.xy(8.0, 2.0)
+            })
+            v.text_box("name", label, .Fixed { pt: wide }, .Hug, st)
+        }
+    }
+}
+
+/// The title and artist of the song under the pointer.
+priv fn name_tag(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let .Some(n) = a.map.hovered else { return }
+    if n >= a.map.graph.nodes.len() { return }
+    let .Some(i) = a.place_of(a.map.graph.nodes[n].id) else { return }
+    let (x, y) = a.map.camera.show(a.map.graph.nodes[n].x, a.map.graph.nodes[n].y)
+    let (tag_w, tag_h): (f32, f32) = (220.0, 50.0)
+    let left = if x + 16.0 + tag_w > w { x - 16.0 - tag_w } else { x + 16.0 }
+    placed(mut v, "tag", std.num.max(left, 0.0), std.num.clamp(y - tag_h / 2.0, 0.0, h - tag_h)) { mut v =>
+        let st = v.style(ui.Style {
+            bg: .Some(ownplayer.themes.ink(t.bar)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), radius: 10.0, pad: ui.Insets.xy(12.0, 6.0)
+        })
+        v.col("box", ui.Box { w: .Fixed { pt: tag_w }, h: .Fixed { pt: tag_h }, style: st }) { mut v =>
+            words(mut v, "title", a.tracks[i].title, .Fill, 13.0, ui.FACE_SEMIBOLD, t.text)
+            words(mut v, "artist", a.tracks[i].artist, .Fill, 12.0, ui.FACE_REGULAR, t.soft)
+        }
+    }
+}
+
+/// Lays something over the map with its corner at (`x`, `y`). It never takes a click.
+priv fn placed(mut v: ui.View<Msg>, key: str, x: f32, y: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.decorative()
+        body(mut v)
+    }
+}
+
+/// Six songs finding each other, while the first map is made.
+priv fn arranging(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let empty = a.tracks.is_empty()
+    if !empty {
+        v.canvas("dance", ui.Size { w, h }) { mut c, _ =>
+            for i in 0..6 {
+                let turn = i.to_f32() * 1.0472
+                let at = ui.canvas.Pt.new(w / 2.0 + 34.0 * std.f32.cos(turn), h / 2.0 - 40.0 + 34.0 * std.f32.sin(turn))
+                let drift = ui.canvas.Drift.Breathe { period_ns: 900_000_000 + i * 150_000_000, low: 0.2 }
+                c.line(at, at, ui.canvas.StrokeStyle { width: 12.0, ink: group_ink(i, t), caps: ui.CAP_ROUND, drift })
+            }
+        }
+        v.decorative()
+    }
+    v.col("wait", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: 0.0, top: 60.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let st = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Center), color: .Some(ownplayer.themes.ink(t.soft)) })
+        v.text("text", if empty { "Add a folder of music to see how it fits together" } else { "Arranging your library by sound" }, st)
+    }
+}
+
+/// The groups' colors, from the chosen design. The accent stays free for the chosen song.
+const ON_DARK: [u32; 6] = [0xf2a65a, 0x6cc3f5, 0x8fd694, 0xf28ca8, 0xc3a6ff, 0xe8d25c]
+const ON_LIGHT: [u32; 6] = [0xb4520a, 0x1668b0, 0x2c7a3a, 0xb32455, 0x6b45c6, 0x7d6800]
+
+fn group_ink(group: u64, t: ownplayer.themes.Theme) -> ui.Color {
+    ownplayer.themes.ink(if t.dark { ON_DARK[group % 6] } else { ON_LIGHT[group % 6] })
+}

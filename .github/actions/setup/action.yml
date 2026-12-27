@@ -1,0 +1,36 @@
+name: Set up Blood
+description: Installs the Blood version package.blood pins and what a build needs on macOS and Linux
+runs:
+  using: composite
+  steps:
+    - name: Linux libraries
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        WGPU_VERSION: v29.0.0.0
+        WGPU_SHA256: cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends \
+          clang-19 lld-19 libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev \
+          libharfbuzz-dev libfontconfig-dev libfreetype-dev libdbus-1-dev
+        cd "$RUNNER_TEMP"
+        curl -fsSL -o wgpu.zip "https://github.com/gfx-rs/wgpu-native/releases/download/$WGPU_VERSION/wgpu-linux-x86_64-release.zip"
+        echo "$WGPU_SHA256  wgpu.zip" | sha256sum -c -
+        unzip -q wgpu.zip -d wgpu
+        sudo mkdir -p /usr/local/include/webgpu
+        sudo cp wgpu/include/webgpu/*.h /usr/local/include/webgpu/
+        sudo cp wgpu/lib/libwgpu_native.so /usr/local/lib/
+        sudo ldconfig
+        echo "BLOOD_CC=/usr/bin/clang-19" >> "$GITHUB_ENV"
+    - name: Blood
+      shell: bash
+      # The installer checks the download against the release's SHA-256 sums.
+      run: |
+        version=$(sed -n 's/^ *toolchain: "\(.*\)"/\1/p' package.blood)
+        curl -fsSL -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
+        sh "$RUNNER_TEMP/install.sh" --version "$version"
+        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+    - name: Packages
+      shell: bash
+      run: blood pkg fetch

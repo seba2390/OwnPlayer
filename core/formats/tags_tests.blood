@@ -1,0 +1,36 @@
+namespace ownplayer.tags
+
+fn put(mut out: Vec<u8>, s: str) { for b in std.bytes.of_str(s) { out.push(b) } }
+fn le32(mut out: Vec<u8>, n: u64) { for k in 0..4u64 { out.push((n >> (8 * k) & 0xff).to_u8()) } }
+
+fn comments(entries: [str]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    le32(mut out, 3); put(mut out, "enc"); le32(mut out, entries.len())
+    for e in entries { le32(mut out, e.len()); put(mut out, e) }
+    out
+}
+
+test "Vorbis comments fill the tags, and the first of a repeated one wins" {
+    let t = ownplayer.track.Tags {}
+    vorbis_comments(comments(["TITLE=Blå = tog", "artist=One", "ARTIST=Two", "DATE=2004-05-01", "TRACKNUMBER=3/12", "junk"]), mut t)
+    assert t.title == "Blå = tog" && t.artist == "One" && t.year == 2004 && t.number == 3
+}
+
+test "a WAV file's INFO list fills the tags, odd lengths included" {
+    let b: Vec<u8> = []
+    put(mut b, "INFOINAM"); le32(mut b, 3); put(mut b, "One"); b.push(0)
+    put(mut b, "IART"); le32(mut b, 4); put(mut b, "Ann"); b.push(0)
+    let t = ownplayer.track.Tags {}
+    riff_info(b, mut t)
+    assert t.title == "One" && t.artist == "Ann"
+}
+
+test "tag blocks cut off anywhere are survived" {
+    let whole = comments(["TITLE=One", "ARTIST=Ann"])
+    for n in 0..whole.len() {
+        let t = ownplayer.track.Tags {}
+        vorbis_comments(whole.view_of()[0..n], mut t)
+        riff_info(whole.view_of()[0..n], mut t)
+        assert t.artist.is_empty()
+    }
+}

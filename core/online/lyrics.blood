@@ -1,0 +1,146 @@
+/// Lyrics as text: finding the time tags, dropping credits, and knowing which line is being sung.
+/// Ported from the original's `lyrics.ts` and `lyrics-utils.ts`.
+namespace ownplayer.online.lyrics
+
+/// The words of a song. Either part may be "". `synced` has a time tag on each line, as in an LRC file.
+@derive(Eq, Show)
+pub struct Words {
+    pub plain: str = ""
+    pub synced: str = ""
+}
+
+/// Words written down in a file, with times or without.
+pub fn of(text: str) -> Words { if is_synced(text) { Words { plain: strip_times(text), synced: text.clone() } } else { Words { plain: text.clone(), synced: "" } } }
+
+pub fn Words.is_empty(w: Words) -> bool { w.plain.is_empty() && w.synced.is_empty() }
+
+@derive(Eq, Show)
+pub struct Line { pub at_ms: u64, pub text: str }
+
+/// The lines with their times, or none when the lyrics have no times.
+pub fn timed(w: Words) -> Vec<Line> {
+    let lines = parse(w.synced)
+    if !lines.is_empty() { return lines }
+    // Some files and sources put timed lyrics in the plain field.
+    let hidden = parse(w.plain)
+    if hidden.len() >= 2 { hidden } else { [] }
+}
+
+/// The lines without times, for lyrics that have none. Empty lines part the verses.
+pub fn untimed(w: Words) -> Vec<str> {
+    let lines: Vec<str> = []
+    for l in w.plain.lines() {
+        let text = l.trim()
+        if lines.is_empty() && (text.is_empty() || is_credit(text)) { continue }
+        lines.push(text)
+    }
+    while !lines.is_empty() && lines[lines.len() - 1].is_empty() { lines.truncate(lines.len() - 1) }
+    lines
+}
+
+/// The line being sung at `now_ms`. Before the first line it is the first.
+pub fn active(lines: [Line], now_ms: u64) -> Option<u64> {
+    if lines.len() == 0 { return .None }
+    let (low, high): (u64, u64) = (0, lines.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if lines[mid].at_ms <= now_ms { low = mid + 1 } else { high = mid }
+    }
+    .Some(low.saturating_sub(1))
+}
+
+/// Every timed line in time order, without the credits that lead them. A line with two times is two lines.
+pub fn parse(text: str) -> Vec<Line> {
+    let all: Vec<Line> = []
+    for row in text.lines() {
+        let times: Vec<u64> = []
+        let words = ""
+        let i: u64 = 0
+        while i < row.len() {
+            if time_tag(row, i) is .Some((ms, end)) {
+                // A tag in pointed brackets times one word, which isn't shown.
+                if row.byte(i) == '[' && ms is .Some(t) { times.push(t) }
+                i = end
+                continue
+            }
+            let n = row.decode_char(i).len
+            words.push(row[i..i + n])
+            i += n
+        }
+        for t in times { all.push(Line { at_ms: t, text: words.trim() }) }
+    }
+    all.sort_by { a, b => a.at_ms.cmp(b.at_ms) }
+    let start: u64 = 0
+    while start < all.len() && (all[start].text.is_empty() || is_credit(all[start].text)) { start += 1 }
+    [Line { at_ms: l.at_ms, text: l.text.clone() } for l in all.view_of()[start..all.len()]]
+}
+
+/// A tag such as `[1:02.5]` or `[1:02:03]` at `i`: its time and where it ends. The time is missing when it
+/// makes no sense, such as 75 seconds.
+priv fn time_tag(s: str, i: u64) -> Option<(Option<u64>, u64)> {
+    let close: u8 = match s.byte(i) { '[' => ']', '<' => '>', _ => return .None }
+    let at = i + 1
+    let parts: Vec<u64> = []
+    let digits: u64 = 0
+    let value: u64 = 0
+    let millis: u64 = 0
+    let fraction = false
+    while at < s.len() {
+        let b = s.byte(at)
+        if b >= '0' && b <= '9' {
+            digits += 1
+            if digits > 3 { return .None }
+            value = value * 10 + (b - '0').to_u64()
+        } else if b == ' ' && (digits == 0 || at + 1 < s.len() && (s.byte(at + 1) == ' ' || s.byte(at + 1) == close)) {
+        } else {
+            if digits == 0 { return .None }
+            if fraction { millis = if digits == 1 { value * 100 } else if digits == 2 { value * 10 } else { value } } else { parts.push(value) }
+            digits = 0
+            value = 0
+            if b == close {
+                if parts.len() < 2 || parts.len() > 3 { return .None }
+                let (seconds, minutes) = (parts[parts.len() - 1], parts[parts.len() - 2])
+                let hours = if parts.len() == 3 { parts[0] } else { 0 }
+                let sane = seconds < 60 && (hours == 0 || minutes < 60)
+                return .Some((if sane { .Some((hours * 3600 + minutes * 60 + seconds) * 1000 + millis) } else { .None }, at + 1))
+            }
+            if fraction { return .None }
+            if b == '.' || b == ',' { fraction = true } else if b == 0xef && s.matches_at(at, "：") { at += 2 } else if b != ':' { return .None }
+        }
+        at += 1
+    }
+    .None
+}
+
+pub fn is_synced(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) == '[' && time_tag(text, i) is .Some(_) { return true } }
+    false
+}
+
+/// Timed lyrics without their times, one line each.
+pub fn strip_times(synced: str) -> str { std.text.join([l.text.clone() for l in parse(synced) if !l.text.is_empty()], "\n") }
+
+const FILE_TAGS: str = "ti|ar|al|by|offset|re|ve|la|length|language|kana|id"
+const ENGLISH_CREDITS: str = "lyric|lyrics|lyricist|composer|songwriter|written by|words by|music by|arranger|arranged by|producer|produced by|executive producer|mixed by|mixing by|mastered by|recorded by|vocal|backing vocal|backing vocals"
+const CHINESE_CREDITS: str = "作词|作詞|作曲|编曲|編曲|词曲|詞曲|词|詞|曲|制作人|製作人|监制|監製|出品人|混音|母带|母帶|录音|錄音|和声|和聲|和音|歌词|歌詞|演唱|翻唱|原唱"
+
+/// Whether a line names who made the song, as catalogues put above the words.
+priv fn is_credit(line: str) -> bool {
+    let low = std.text.lower(line)
+    if low.starts_with("[") && low.ends_with("]") {
+        for t in FILE_TAGS.split("|") { if low[1..low.len()].trim_start().starts_with("$t:") { return true } }
+    }
+    for w in CHINESE_CREDITS.split("|") {
+        if !low.starts_with(w) { continue }
+        let rest = low[w.len()..low.len()].clone()
+        if rest.starts_with(":") || rest.starts_with("：") || rest.starts_with(" ") { return true }
+    }
+    // A sung line can start with one of these words too, so an English credit needs its colon or its "by".
+    for w in ENGLISH_CREDITS.split("|") {
+        if !low.starts_with(w) { continue }
+        let rest = low[w.len()..low.len()].trim_start()
+        if rest.starts_with(":") || rest.starts_with("：") || rest.starts_with("by ") || rest.starts_with("by:") || (w.ends_with(" by") && (low.len() == w.len() || low.byte(w.len()) == ' ')) { return true }
+    }
+    false
+}
+

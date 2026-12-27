@@ -1,0 +1,95 @@
+/// Facts and photos from Wikidata, where every statement points at another entry by number. Ported from
+/// the original's `musicbrainz-artist-profile-provider.ts` and `artist-photo-provider.ts`.
+namespace ownplayer.online.wikidata
+
+const API: str = "https://www.wikidata.org/w/api.php"
+
+pub struct Found {
+    pub part: ownplayer.online.profile.Part
+    pub mbid: str
+    /// The address of a photo, or "".
+    pub picture: str
+}
+
+/// "Q42", or "" when `s` isn't an entry's number.
+pub fn id_of(s: str) -> str {
+    let t = std.text.upper(s.trim())
+    if t.len() < 2 || t.len() > 12 || t.byte(0) != 'Q' || (std.num.parse_u64(t[1..t.len()]) ?? 0) == 0 { "" } else { t }
+}
+
+pub fn artist(id: str) -> Found needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let doc = ownplayer.online.web.json(ownplayer.online.text.url(API, [("action", "wbgetentities"), ("format", "json"), ("ids", id.clone()), ("props", "claims|descriptions"), ("languages", "en")]))?
+    let n = doc.root()
+    let at = "entities.$id"
+    let claims = "$at.claims"
+    let names = labels(n, claims)?
+    let part = ownplayer.online.profile.Part { from: .Wikidata, page: "https://www.wikidata.org/wiki/$id" }
+    part.facts = ownplayer.online.profile.Facts {
+        about: ownplayer.online.json.text(n, "$at.descriptions.en.value")
+        origin: first(named(n, claims, ["P740", "P19", "P495"], names))
+        country: first(named(n, claims, ["P27", "P495"], names))
+        began: time(n, claims, ["P569", "P571", "P2031"])
+        ended: time(n, claims, ["P570", "P576", "P2032"])
+        genres: named(n, claims, ["P136"], names)
+        occupations: named(n, claims, ["P106"], names)
+        labels: named(n, claims, ["P264"], names)
+    }
+    if ownplayer.online.links.tidy(value(n, claims, "P856")) is .Some(url) { part.links.push(ownplayer.online.profile.Link { label: "Official website", url }) }
+    Found { part, mbid: ownplayer.online.musicbrainz.id_of(value(n, claims, "P434")), picture: photo(value(n, claims, "P18")) }
+}
+
+priv fn first(list: [str]) -> str { if list.is_empty() { "" } else { list[0].clone() } }
+
+/// The statement's own text.
+priv fn value(n: std.json.DocNode, claims: str, property: str) -> str { ownplayer.online.json.text(n, "$claims.$property.0.mainsnak.datavalue.value") }
+
+const NAMED: [str; 7] = ["P740", "P19", "P495", "P27", "P136", "P106", "P264"]
+
+/// The names of the entries the artist's statements point at.
+priv fn labels(n: std.json.DocNode, claims: str) -> Map<str, str> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let ids: Vec<str> = []
+    for p in NAMED { for id in ownplayer.online.json.texts(n, "$claims.$p", "mainsnak.datavalue.value.id") { if ids.len() < 50 { ownplayer.online.text.add_unique(mut ids, id) } } }
+    let out: Map<str, str> = Map.new()
+    if ids.is_empty() { return out }
+    let doc = ownplayer.online.web.json(ownplayer.online.text.url(API, [("action", "wbgetentities"), ("format", "json"), ("ids", std.text.join(ids, "|")), ("props", "labels"), ("languages", "en|mul")]))?
+    for id in ids {
+        // Names that are the same everywhere are filed under "mul".
+        let name = ownplayer.online.json.first(doc.root(), ["entities.$id.labels.en.value", "entities.$id.labels.mul.value"])
+        if !name.is_empty() { let _ = out.insert(id.clone(), name) }
+    }
+    out
+}
+
+priv fn named(n: std.json.DocNode, claims: str, properties: [str], names: Map<str, str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in properties { for id in ownplayer.online.json.texts(n, "$claims.$p", "mainsnak.datavalue.value.id") {
+        if (try names.get(id)) is .Ok(name) { ownplayer.online.text.add_unique(mut out, name) }
+    } }
+    out
+}
+
+/// "+1985-07-00T00:00:00Z" is "1985-07": parts that aren't known are zero, and `precision` says how many are.
+priv fn time(n: std.json.DocNode, claims: str, properties: [str]) -> str {
+    for p in properties {
+        let at = "$claims.$p.0.mainsnak.datavalue.value"
+        let raw = ownplayer.online.json.text(n, "$at.time")
+        if raw.len() < 11 || raw.byte(0) != '+' { continue }
+        let precision = ownplayer.online.json.number(n, "$at.precision")
+        if precision < 9.0 { continue }
+        let end: u64 = if precision >= 11.0 { 11 } else if precision >= 10.0 { 8 } else { 5 }
+        return raw[1..end].clone()
+    }
+    ""
+}
+
+/// The address of a file on Wikimedia Commons, 500 points wide. Commons files are sorted into folders by
+/// the MD5 of their name.
+pub fn photo(file: str) -> str {
+    if file.is_empty() { return "" }
+    let name = file.replace(" ", "_")
+    let h = std.enc.hex_str(std.crypto.md5(std.bytes.of_str(name)))
+    let safe = ownplayer.online.text.segment(name)
+    // Drawings are only sent as PNG.
+    let more = if std.text.lower(name).ends_with(".svg") { ".png" } else { "" }
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/${h[0..1]}/${h[0..2]}/$safe/500px-$safe$more"
+}

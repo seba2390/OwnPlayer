@@ -1,0 +1,89 @@
+/// Looks through artists, albums and songs at once and puts the best first.
+namespace ownplayer.search
+
+/// Places in the lists that were searched, best first.
+pub struct Found {
+    pub artists: Vec<u64> = []
+    pub albums: Vec<u64> = []
+    pub songs: Vec<u64> = []
+}
+
+pub fn Found.is_empty(f: Found) -> bool { f.artists.is_empty() && f.albums.is_empty() && f.songs.is_empty() }
+
+/// The most of each kind.
+const MOST_GROUPS: u64 = 60
+const MOST_SONGS: u64 = 200
+
+pub fn find(tracks: [ownplayer.track.Track], artists: [ownplayer.browse.Group], albums: [ownplayer.browse.Group], query: str) -> Found {
+    let q = plain(query).trim().clone()
+    if q.is_empty() { return Found {} }
+    let m = fuzzy.Matcher.new(.Insensitive)
+    let people: Vec<(u64, i64)> = []
+    for i in 0..artists.len() { if rate(mut m, artists[i].title, "", q) is .Some(n) { people.push((i, n)) } }
+    let records: Vec<(u64, i64)> = []
+    for i in 0..albums.len() { if rate(mut m, albums[i].title, albums[i].note, q) is .Some(n) { records.push((i, n)) } }
+    let songs: Vec<(u64, i64)> = []
+    for i in 0..tracks.len() {
+        let t: view ownplayer.track.Track = tracks[i]
+        // Between equal matches, the song that is played more comes first.
+        if rate(mut m, t.title, "${t.artist} ${t.album}", q) is .Some(n) { songs.push((i, n + std.num.min(t.play_count, 50).to_i64())) }
+    }
+    Found { artists: best(move people, MOST_GROUPS), albums: best(move records, MOST_GROUPS), songs: best(move songs, MOST_SONGS) }
+}
+
+priv fn best(move all: Vec<(u64, i64)>, most: u64) -> Vec<u64> {
+    all.sort_by(|x: (u64, i64), y: (u64, i64)| -> Ordering { y.1.cmp(x.1) })
+    all.truncate(most)
+    [it.0 for it in all]
+}
+
+/// How well `name` answers the query: whole, from its start, from the start of a word, anywhere, with help
+/// from `rest`, or with letters left out. `.None` when it doesn't.
+priv fn rate(mut m: fuzzy.Matcher, name: str, rest: str, q: str) -> Option<i64> {
+    let n = plain(name)
+    if n == q { return .Some(6000) }
+    if n.starts_with(q) { return .Some(5000) }
+    if n.contains(" $q") { return .Some(4000) }
+    if n.contains(q) { return .Some(3000) }
+    if ownplayer.track.has_words("$name $rest", q) { return .Some(2000) }
+    // Three letters with gaps fit almost any name.
+    if q.len() < 4 { return .None }
+    let score = m.score_only(std.bytes.of_str(q), std.bytes.of_str(n)) ?? 0
+    if score >= 16 * q.len().to_i64() { .Some(score) } else { .None }
+}
+
+/// Lower case without accents, so "bjork" finds "Björk" and "rod grod" finds "Rød grød".
+pub fn plain(s: str) -> str {
+    let low = std.text.lower(s)
+    let plain_already = true
+    for b in std.bytes.of_str(low) { if b >= 0x80 { plain_already = false; break } }
+    if plain_already { return low }
+    let out = ""
+    for c in low.chars() {
+        // An accent that stands by itself after its letter, as macOS writes file names.
+        if c >= 0x300 && c <= 0x36F { continue }
+        match bare(c) { "" => out.push_scalar(c), letters => out = "$out$letters" }
+    }
+    out
+}
+
+/// Accented Latin letters by code point, from the first to the last of each run, and the plain letters they
+/// stand for. The end has the typographic quotes and dashes that tags use and keyboards don't.
+const PLAIN: [(u32, u32, str); 49] = [
+    (0xdf, 0xdf, "ss"), (0xe0, 0xe5, "a"), (0xe6, 0xe6, "ae"), (0xe7, 0xe7, "c"), (0xe8, 0xeb, "e"), (0xec, 0xef, "i")
+    (0xf0, 0xf0, "d"), (0xf1, 0xf1, "n"), (0xf2, 0xf6, "o"), (0xf8, 0xf8, "o"), (0xf9, 0xfc, "u"), (0xfd, 0xfd, "y")
+    (0xfe, 0xfe, "th"), (0xff, 0xff, "y"), (0x100, 0x105, "a"), (0x106, 0x10d, "c"), (0x10e, 0x10f, "d"), (0x111, 0x111, "d")
+    (0x112, 0x11b, "e"), (0x11c, 0x123, "g"), (0x124, 0x125, "h"), (0x127, 0x127, "h"), (0x128, 0x131, "i"), (0x132, 0x133, "ij")
+    (0x134, 0x135, "j"), (0x136, 0x137, "k"), (0x139, 0x13e, "l"), (0x140, 0x140, "l"), (0x142, 0x142, "l"), (0x143, 0x148, "n")
+    (0x14c, 0x151, "o"), (0x153, 0x153, "oe"), (0x154, 0x159, "r"), (0x15a, 0x161, "s"), (0x162, 0x165, "t"), (0x167, 0x167, "t")
+    (0x168, 0x173, "u"), (0x174, 0x175, "w"), (0x176, 0x178, "y"), (0x179, 0x17e, "z"), (0x1ce, 0x1ce, "a"), (0x1cf, 0x1d0, "i")
+    (0x1d1, 0x1d2, "o"), (0x1d3, 0x1dc, "u"), (0x219, 0x219, "s"), (0x21b, 0x21b, "t"), (0x2010, 0x2014, "-"), (0x2018, 0x2019, "'")
+    (0x201c, 0x201d, "\"")
+]
+
+/// The letters an accented one stands for, "" when it is none.
+priv fn bare(c: u32) -> str {
+    if c < 0x80 { return "" }
+    for it in PLAIN { if c >= it.0 && c <= it.1 { return it.2.clone() } }
+    ""
+}

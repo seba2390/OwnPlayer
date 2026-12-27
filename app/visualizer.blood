@@ -1,0 +1,106 @@
+/// The three moving pictures of the sound in the full-screen player.
+namespace ownplayer.app
+
+@derive(Copy, Eq, Show)
+pub enum Dance { Off, Halo, Spectrum, Aurora }
+
+/// Pitches told apart. The halo shows each on both of its sides.
+const BANDS: u64 = 48
+
+pub fn Dance.key(d: Dance) -> str { match d { .Off => "off", .Halo => "halo", .Spectrum => "spectrum", .Aurora => "aurora" } }
+
+fn dance_from(key: str) -> Dance { match key { "halo" => .Halo, "spectrum" => .Spectrum, "aurora" => .Aurora, _ => .Off } }
+
+/// Whether the window has to be redrawn quickly.
+pub fn App.is_dancing(a: App) -> bool { a.at.page is .Player && !(a.dance is .Off) && a.player.playing }
+
+/// Follows the sound that is being heard now.
+fn App.listen(mut a: App) needs { ownplayer.output.AudioOut } {
+    if !(a.at.page is .Player) || a.dance is .Off { return }
+    let now = if a.player.playing { ownplayer.spectrum.bands(a.player.heard(ownplayer.spectrum.WINDOW), a.player.sample_rate(), BANDS) } else { Vec.filled(BANDS, 0.0) }
+    ownplayer.spectrum.settle(mut a.levels, now)
+}
+
+fn visualizer(a: App, song: Option<u64>, size: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let levels: Vec<f32> = if a.levels.len() == BANDS { a.levels.clone() } else { Vec.filled(BANDS, 0.0) }
+    match a.dance {
+        .Spectrum => spectrum(levels, size, t, mut v)
+        .Aurora => aurora(levels, a.position_ms, size, t, mut v)
+        _ => halo(a, song, levels, size, t, mut v)
+    }
+}
+
+/// Rays around a circle, laid out on a 400 by 400 grid: low pitches at the top, the highest at the bottom.
+priv fn halo(a: App, song: Option<u64>, levels: [f32], size: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let k = size / 400.0
+    v.stack("halo", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
+        v.canvas_static("rays", ui.Size { w: size, h: size }) { mut c =>
+            let strong = ui.canvas.StrokeStyle { width: 4.4 * k, ink: ownplayer.themes.ink(t.accent) }
+            let weak = ui.canvas.StrokeStyle { width: 4.4 * k, ink: ui.Color.mix_srgb(ownplayer.themes.ink(t.accent), ownplayer.themes.ink(t.side_bottom), 0.45) }
+            for i in 0..(BANDS * 2) {
+                let band = if i < BANDS { i } else { BANDS * 2 - 1 - i }
+                let turn = (i.to_f32() + 0.5) / (BANDS * 2).to_f32() * 6.2831853
+                let (x, y) = (std.f32.sin(turn), -std.f32.cos(turn))
+                let reach = 118.0 + levels[band] * 68.0
+                c.line(ui.canvas.Pt.new(size / 2.0 + x * 112.0 * k, size / 2.0 + y * 112.0 * k), ui.canvas.Pt.new(size / 2.0 + x * reach * k, size / 2.0 + y * reach * k), if i % 2 == 0 { strong } else { weak })
+            }
+        }
+        v.row("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let disc = v.style(ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.selected)) })
+            v.row("disc", ui.Box { w: .Fixed { pt: 200.0 * k }, h: .Fixed { pt: 200.0 * k }, align: .Center, justify: .Center, style: disc }) { mut v =>
+                if song is .Some(i) { cover(mut v, "cover", a, i, 168.0 * k, 84.0 * k) }
+            }
+        }
+    }
+}
+
+/// Upright bars, low pitches on the left.
+priv fn spectrum(levels: [f32], size: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.canvas_static("bars", ui.Size { w: size, h: size }) { mut c =>
+        let step = size / BANDS.to_f32()
+        let (low, high) = (ownplayer.themes.ink(t.accent), ownplayer.themes.ink(t.accent_text))
+        for i in 0..BANDS {
+            let pen = ui.canvas.StrokeStyle { width: step * 0.62, ink: ui.Color.mix_srgb(low, high, i.to_f32() / BANDS.to_f32()) }
+            let x = (i.to_f32() + 0.5) * step
+            let half = 2.0 + levels[i] * size * 0.36
+            c.line(ui.canvas.Pt.new(x, size / 2.0 - half), ui.canvas.Pt.new(x, size / 2.0 + half), pen)
+        }
+    }
+}
+
+/// Upright strips each curtain of light is made of.
+const STRIPS: u64 = 56
+
+/// Three curtains of light that drift with the song and grow with its low, middle and high pitches.
+priv fn aurora(levels: [f32], ms: u64, size: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let clip = v.style(ui.Style { radius: 14.0, clip_children: true, bg: .Some(ownplayer.themes.ink(t.selected)) })
+    // Whole points, or thin lines would show between the strips.
+    let w = std.f32.ceil(size / STRIPS.to_f32())
+    let time = (ms % 600_000).to_f32() / 1000.0
+    v.stack("aurora", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: clip }) { mut v =>
+        for n in 0..3u64 {
+            let third = BANDS / 3
+            let loud: f32 = 0.0
+            for k in (n * third)..((n + 1) * third) { loud += levels[k] / third.to_f32() }
+            let shift = n.to_f32()
+            let light = ui.Color.mix_srgb(ownplayer.themes.ink(t.accent), ownplayer.themes.ink(t.accent_text), shift / 2.0)
+            v.row_ix(n, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                for i in 0..STRIPS {
+                    let foot = curtain(i, shift, time, loud) * size
+                    let high = size * (0.16 + loud * 0.42) * (0.75 + 0.25 * std.f32.sin(i.to_f32() * 0.7 + time * 1.3 + shift))
+                    v.col_ix(i, ui.Box { w: .Fixed { pt: w }, h: .Fill, pad: ui.Insets { left: 0.0, top: std.num.max(foot - high, 0.0), right: 0.0, bottom: 0.0 } }) { mut v =>
+                        let st = v.style(ui.Style { gradient: .Some(ui.Gradient { from: light.with_alpha(0.0), to: light.with_alpha(0.62), vertical: true }) })
+                        v.rect("light", ui.Box { w: .Fill, h: .Fixed { pt: high }, style: st })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// How far down a strip of a curtain reaches, from 0 to 1.
+priv fn curtain(i: u64, shift: f32, time: f32, loud: f32) -> f32 {
+    let x = i.to_f32() / STRIPS.to_f32()
+    let wave = std.f32.sin(x * 5.0 + time * (0.5 + shift * 0.17) + shift * 2.1) * 0.6 + std.f32.sin(x * 9.0 - time * 0.4 + shift) * 0.4
+    0.45 + shift * 0.2 + wave * (0.06 + loud * 0.08)
+}

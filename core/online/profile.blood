@@ -1,0 +1,195 @@
+/// Everything known about one artist, and putting it together from what each source has.
+/// Ported from the original's `artist-profile-assembler.ts`.
+namespace ownplayer.online.profile
+
+@derive(Eq, Show, std.Json)
+pub struct Section { pub heading: str, pub paragraphs: Vec<str> }
+
+@derive(Eq, Show, std.Json)
+pub struct Member { pub name: str, pub role: str = "", pub now: bool = true, pub from: str = "", pub to: str = "" }
+
+@derive(Eq, Show, std.Json)
+pub struct Release {
+    pub key: str
+    pub title: str
+    /// "Album", "EP", "Single" or "Other".
+    pub kind: str = "Album"
+    pub date: str = ""
+    /// Its page, and the address of its cover.
+    pub page: str = ""
+    pub cover: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Link { pub label: str, pub url: str }
+
+@derive(Eq, Show, std.Json)
+pub struct Event { pub date: str, pub title: str, pub detail: str = "" }
+
+@derive(Eq, Show, std.Json)
+pub struct Facts {
+    /// "Person", "Group" and so on.
+    pub kind: str = ""
+    pub about: str = ""
+    pub origin: str = ""
+    pub country: str = ""
+    /// Dates as the sources give them: "1985", "1985-07" or "1985-07-21".
+    pub began: str = ""
+    pub ended: str = ""
+    pub genres: Vec<str> = []
+    pub occupations: Vec<str> = []
+    pub labels: Vec<str> = []
+    pub aliases: Vec<str> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum Origin { Wikipedia, Wikidata, MusicBrainz, AudioDb, Deezer, LastFm, Library }
+
+/// What one source knows.
+pub struct Part {
+    pub from: Origin
+    pub mbid: str = ""
+    pub summary: str = ""
+    pub sections: Vec<Section> = []
+    pub facts: Facts = Facts {}
+    pub members: Vec<Member> = []
+    pub related: Vec<str> = []
+    pub releases: Vec<Release> = []
+    pub links: Vec<Link> = []
+    /// The page to credit, or "".
+    pub page: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Profile {
+    pub id: str
+    pub name: str
+    pub mbid: str = ""
+    pub summary: str = ""
+    pub sections: Vec<Section> = []
+    pub facts: Facts = Facts {}
+    pub members: Vec<Member> = []
+    pub career: Vec<Event> = []
+    pub related: Vec<str> = []
+    pub releases: Vec<Release> = []
+    pub links: Vec<Link> = []
+    /// The sources used, each with its page.
+    pub sources: Vec<Link> = []
+}
+
+/// Whose word counts first, for the story, the facts and the releases.
+const STORY: [Origin; 3] = [.Wikipedia, .AudioDb, .Library]
+const FACTS: [Origin; 4] = [.Wikidata, .MusicBrainz, .AudioDb, .Wikipedia]
+const RELEASES: [Origin; 4] = [.MusicBrainz, .AudioDb, .Deezer, .LastFm]
+
+pub fn assemble(id: str, name: str, parts: [Part]) -> Profile {
+    let p = Profile { id: id.clone(), name: name.clone() }
+    for part in parts {
+        if p.mbid.is_empty() { p.mbid = part.mbid.clone() }
+        for l in part.links { add_link(mut p.links, l) }
+        for r in part.related { ownplayer.online.text.add_unique(mut p.related, r) }
+        if !part.page.is_empty() { add_link(mut p.sources, Link { label: source_name(part.from), url: part.page.clone() }) }
+    }
+    for o in STORY { for part in parts {
+        if part.from != o { continue }
+        if p.summary.is_empty() { p.summary = part.summary.clone() }
+        if p.sections.is_empty() { p.sections = part.sections.clone() }
+    } }
+    for o in FACTS { for part in parts {
+        if part.from != o { continue }
+        merge(mut p.facts, part.facts)
+        for m in part.members {
+            if p.members.find_index({ x => x.name == m.name && x.role == m.role }) is .None { p.members.push(m.clone()) }
+        }
+    } }
+    for o in RELEASES { for part in parts {
+        if part.from == o && p.releases.is_empty() { p.releases = part.releases.clone() }
+    } }
+    p.career = career(p.facts, p.releases)
+    p
+}
+
+priv fn source_name(o: Origin) -> str {
+    match o {
+        .Wikipedia => "Wikipedia", .Wikidata => "Wikidata", .MusicBrainz => "MusicBrainz", .AudioDb => "TheAudioDB"
+        .Deezer => "Deezer", .LastFm => "Last.fm", .Library => "Library"
+    }
+}
+
+/// The same page with and without its last slash is one page.
+priv fn add_link(mut list: Vec<Link>, l: Link) {
+    for have in list { if page_key(have.url) == page_key(l.url) { return } }
+    list.push(l.clone())
+}
+
+priv fn page_key(url: str) -> str {
+    let s = std.text.lower(url)
+    if s.ends_with("/") { s[0..s.len() - 1].clone() } else { s }
+}
+
+priv fn merge(mut into: Facts, more: Facts) {
+    if into.kind.is_empty() { into.kind = more.kind.clone() }
+    if into.about.is_empty() { into.about = more.about.clone() }
+    if into.origin.is_empty() { into.origin = more.origin.clone() }
+    if into.country.is_empty() { into.country = more.country.clone() }
+    if into.began.is_empty() { into.began = more.began.clone() }
+    if into.ended.is_empty() { into.ended = more.ended.clone() }
+    for s in more.genres { ownplayer.online.text.add_unique(mut into.genres, s) }
+    for s in more.occupations { ownplayer.online.text.add_unique(mut into.occupations, s) }
+    for s in more.labels { ownplayer.online.text.add_unique(mut into.labels, s) }
+    for s in more.aliases { ownplayer.online.text.add_unique(mut into.aliases, s) }
+}
+
+pub fn Facts.is_person(f: Facts) -> bool { std.text.lower(f.kind) == "person" }
+
+priv fn career(f: Facts, releases: [Release]) -> Vec<Event> {
+    let out: Vec<Event> = []
+    if !f.began.is_empty() { out.push(Event { date: f.began.clone(), title: if f.is_person() { "Born" } else { "Formed" }, detail: f.origin.clone() }) }
+    if !f.ended.is_empty() { out.push(Event { date: f.ended.clone(), title: if f.is_person() { "Died" } else { "Disbanded" } }) }
+    let n: u64 = 0
+    for r in releases {
+        if r.date.is_empty() || n == 80 { continue }
+        n += 1
+        out.push(Event { date: r.date.clone(), title: r.title.clone(), detail: r.kind.clone() })
+    }
+    // A stable sort keeps "Formed" ahead of a release of the same year.
+    out.sort_by(|a: Event, b: Event| -> Ordering { a.date.cmp(b.date) })
+    out
+}
+
+/// Whether nothing worth asking for again soon is missing.
+pub fn Profile.is_complete(p: Profile) -> bool { p.has_story() && !p.releases.is_empty() && p.fact_count() >= 2 }
+
+pub fn Profile.has_story(p: Profile) -> bool { !p.summary.is_empty() || !p.sections.is_empty() }
+
+priv fn Profile.fact_count(p: Profile) -> u64 {
+    let f: view Facts = p.facts
+    let n: u64 = 0
+    for s in [f.kind.is_empty(), f.about.is_empty(), f.origin.is_empty(), f.country.is_empty(), f.began.is_empty(), f.genres.is_empty(), f.labels.is_empty()] { if !s { n += 1 } }
+    n
+}
+
+/// How long the whole story takes to read, at 220 words a minute.
+pub fn Profile.minutes(p: Profile) -> u64 {
+    let words: u64 = 0
+    for s in p.sections { for q in s.paragraphs { words += q.split_whitespace().len() } }
+    std.num.max(words / 220 + (if words % 220 > 0 { 1u64 } else { 0 }), 1)
+}
+
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+/// "1985-07-21" as "21 July 1985", and shorter dates as far as they go.
+pub fn show_date(date: str) -> str {
+    let part = date.split("-")
+    let month = if part.len() > 1 { std.num.parse_u64(part[1]) ?? 0 } else { 0 }
+    if month < 1 || month > 12 { return part[0].clone() }
+    let day = if part.len() > 2 { std.num.parse_u64(part[2]) ?? 0 } else { 0 }
+    if day == 0 { "${MONTHS[month - 1]} ${part[0]}" } else { "$day ${MONTHS[month - 1]} ${part[0]}" }
+}
+
+/// "1985 to 1999", "1985 to now", or "" when the start isn't known.
+pub fn Facts.years(f: Facts) -> str {
+    if f.began.is_empty() { return "" }
+    let from = f.began.split("-")[0].clone()
+    if f.ended.is_empty() { "$from to now" } else { "$from to ${f.ended.split("-")[0]}" }
+}

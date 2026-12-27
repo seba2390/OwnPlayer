@@ -1,0 +1,180 @@
+/// Fetching pages politely. Everything online goes through the `Web` service, so tests never leave the
+/// machine and another HTTP library needs one new layer.
+namespace ownplayer.online.web
+
+pub struct Ask {
+    pub url: str
+    pub headers: Vec<(str, str)> = []
+    pub timeout_ms: u64 = 8_000
+}
+
+pub struct Answer {
+    pub status: u64
+    pub body: Vec<u8>
+}
+
+/// The source could not be asked, which says nothing about what it knows. `gone` means that asking again
+/// right away is no use.
+@derive(Eq, Show)
+pub struct Unreachable { pub why: str, pub gone: bool = false }
+
+pub shareable service Web { fn get(ask: Ask) -> Answer fails { Unreachable } }
+
+/// Hosts that only speak TLS 1.2, which Blood's own TLS leaves out.
+pub shareable service OldTls { fn get(ask: Ask, agent: str) -> Answer fails { Unreachable } }
+
+pub layer OldTls.Missing: OldTls {
+    fn get(ask: Ask, agent: str) -> Answer fails { Unreachable } {
+        fail Unreachable { why: "${host_of(ask.url)} needs an older TLS than $agent speaks", gone: true }
+    }
+}
+
+const OLD_TLS_HOSTS: [str; 1] = ["c.y.qq.com"]
+
+/// How this program introduces itself.
+pub const AGENT: str = "OwnPlayer/0.1"
+
+/// The largest answer to accept. Pictures are the biggest thing fetched.
+pub const MAX_BYTES: u64 = 8_388_608
+
+/// The live layer, over Blood's `http` package.
+pub layer Web.Http: Web needs { http.Client, OldTls } {
+    fn get(ask: Ask) -> Answer fails { Unreachable } {
+        for h in OLD_TLS_HOSTS { if host_of(ask.url) == h { return OldTls.get(ask, AGENT)? } }
+        try { send(ask)? } catch {
+            http.ClientError.Request { kind, .. } => fail Unreachable { why: "$kind" }
+            http.ClientError.Response { kind, .. } => fail Unreachable { why: "$kind", gone: true }
+            _ => fail Unreachable { why: "the request for ${ask.url} was malformed", gone: true }
+        }
+    }
+}
+
+priv fn send(ask: Ask) -> Answer needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let r = http.ClientRequest.get(ask.url)
+        .with_timeout(http.ClientTimeout { connect_ms: std.num.min(ask.timeout_ms, 5_000), headers_ms: ask.timeout_ms, total_ms: ask.timeout_ms })
+        .with_max_response_bytes(MAX_BYTES)
+        .with_header("user-agent", AGENT)?
+    for h in ask.headers { r = r.with_header(h.0, h.1)? }
+    let got = http.Client.execute(r)?
+    Answer { status: got.status.to_u64(), body: got.bytes().to_vec() }
+}
+
+/// What is known about one host.
+priv struct Lane { host: str, next: u64 = 0, failures: u64 = 0, closed_until: u64 = 0 }
+
+/// Failures in a row after which a host is left alone, and for how long.
+const GIVE_UP_AFTER: u64 = 6
+const CLOSED_NS: u64 = 60_000_000_000
+
+/// The least time between two requests to a host, in milliseconds. MusicBrainz and Discogs state their
+/// limits; Deezer allows 50 requests in 5 seconds; the rest is good manners.
+priv fn gap_ms(host: str) -> u64 {
+    match host { "musicbrainz.org" => 1_100, "api.discogs.com" => 2_500, "api.deezer.com" => 120, "itunes.apple.com" => 300, _ => 25 }
+}
+
+/// Spaces out the requests to each host, and stops asking one that keeps failing.
+pub layer Web.Paced: Web needs { Web, std.sys.Clock } {
+    let lanes: std.sync.Mutex<Vec<Lane>> = std.sync.Mutex.new<Vec<Lane>>([])
+    defer drop_lanes(move lanes)
+
+    fn get(ask: Ask) -> Answer fails { Unreachable } {
+        let host = host_of(ask.url)
+        let now = std.sys.Clock.now()
+        let turn = std.sync.Mutex.with(lanes) { mut all: Vec<Lane> => take_turn(mut all, host, now) }
+        let .Some(start) = turn else { fail Unreachable { why: "$host is not answering", gone: true } }
+        if start > now { std.sys.Clock.sleep(std.time.nanos(start - now)) }
+        let got = try Web.get(ask)
+        let failed = match got { .Ok(a) => is_busy(a.status), .Err(_) => true }
+        let then = std.sys.Clock.now()
+        std.sync.Mutex.with(lanes) { mut all: Vec<Lane> => settle(mut all, host, failed, then) }
+        match move got { .Ok(a) => a, .Err(e) => fail e }
+    }
+}
+
+priv fn drop_lanes(move lanes: std.sync.Mutex<Vec<Lane>>) { let _ = std.sync.Mutex.into_inner(move lanes) }
+
+priv fn is_busy(status: u64) -> bool { status == 429 || status >= 500 }
+
+/// When the next request to `host` may go, or nothing while the host is left alone.
+priv fn take_turn(mut all: Vec<Lane>, host: str, now: u64) -> Option<u64> {
+    let i = all.find_index({ l => l.host == host }) ?? all.len()
+    if i == all.len() { all.push(Lane { host: host.clone() }) }
+    if all[i].closed_until > now { return .None }
+    let start = std.num.max(now, all[i].next)
+    all[i].next = start + gap_ms(host) * 1_000_000
+    .Some(start)
+}
+
+priv fn settle(mut all: Vec<Lane>, host: str, failed: bool, now: u64) {
+    for l in mut all {
+        if l.host != host { continue }
+        l.failures = if failed { l.failures + 1 } else { 0 }
+        if l.failures >= GIVE_UP_AFTER { l.failures = 0; l.closed_until = now + CLOSED_NS }
+    }
+}
+
+pub fn host_of(url: str) -> str {
+    match try std.url.parse(url) { .Ok(u) => u.host.clone(), .Err(_) => "" }
+}
+
+/// Waits before the second and third try.
+const RETRY_MS: [i64; 2] = [750, 1_500]
+
+/// Asks up to three times while the source is busy or can't be reached.
+priv fn ask_well(ask: Ask) -> Answer needs { Web, std.sys.Clock } fails { Unreachable } {
+    for wait in RETRY_MS {
+        match try Web.get(ask) {
+            .Ok(a) => if !is_busy(a.status) { return a }
+            .Err(e) => if e.gone { fail e }
+        }
+        std.sys.Clock.sleep(std.time.millis(wait))
+    }
+    let a = Web.get(ask)?
+    if is_busy(a.status) { fail Unreachable { why: "${host_of(ask.url)} is busy (${a.status})" } }
+    a
+}
+
+/// The JSON at `ask`. A page that doesn't exist is `null`.
+pub fn json_of(move ask: Ask) -> std.json.Doc needs { Web, std.sys.Clock } fails { Unreachable } {
+    let a = ask_well(ask)?
+    if a.status == 404 { return nothing() }
+    if a.status != 200 { fail Unreachable { why: "${host_of(ask.url)} answered ${a.status}", gone: true } }
+    let (from, to) = json_part(a.body)
+    let doc = std.json.Doc.new()
+    if (try std.json.Doc.parse_bytes_into(mut doc, a.body.view_of()[from..to])) is .Err(_) {
+        fail Unreachable { why: "${host_of(ask.url)} sent something other than JSON", gone: true }
+    }
+    doc
+}
+
+pub fn json(url: str) -> std.json.Doc needs { Web, std.sys.Clock } fails { Unreachable } { json_of(Ask { url: url.clone() })? }
+
+pub fn nothing() -> std.json.Doc { std.json.Doc.parse("null") ?? std.json.Doc.new() }
+
+/// Where the JSON is. Some sources wrap theirs in a function call: `callback({...})`.
+priv fn json_part(body: [u8]) -> (u64, u64) {
+    let from: u64 = 0
+    while from < body.len() && body[from] != '{' && body[from] != '[' { from += 1 }
+    let to = body.len()
+    while to > from && body[to - 1] != '}' && body[to - 1] != ']' { to -= 1 }
+    (from, to)
+}
+
+/// The picture at `url`, or nothing when there is none there. An error page sent as a picture is none.
+pub fn picture(url: str) -> Option<Vec<u8>> needs { Web, std.sys.Clock } fails { Unreachable } {
+    if !url.starts_with("https://") { return .None }
+    let a = ask_well(Ask { url: url.clone(), timeout_ms: 10_000 })?
+    if a.status == 200 && a.body.len() >= 100 && is_picture(a.body) { .Some(a.body) } else { .None }
+}
+
+/// Whether `b` starts like a JPEG, PNG, WebP or GIF.
+pub fn is_picture(b: [u8]) -> bool {
+    has_at(b, 0, [0xff, 0xd8, 0xff]) || has_at(b, 0, [0x89, 0x50, 0x4e, 0x47]) || has_at(b, 0, [0x47, 0x49, 0x46, 0x38])
+        || (has_at(b, 0, [0x52, 0x49, 0x46, 0x46]) && has_at(b, 8, [0x57, 0x45, 0x42, 0x50]))
+}
+
+priv fn has_at(b: [u8], from: u64, want: [u8]) -> bool {
+    if b.len() < from + want.len() { return false }
+    for i in 0..want.len() { if b[from + i] != want[i] { return false } }
+    true
+}

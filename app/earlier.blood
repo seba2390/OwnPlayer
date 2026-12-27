@@ -1,0 +1,60 @@
+/// Takes in what was found of the listener's earlier library.
+namespace ownplayer.app
+
+pub fn App.bring_in(mut a: App, move found: Result<ownplayer.earlier.Haul, ownplayer.earlier.Error>, scan: std.sync.Channel<ownplayer.worker.ScanJob>) needs { sql.Db, std.sys.Clock } {
+    match move found {
+        .Ok(haul) => try { a.take_in(haul, scan)? } catch { e => a.say("The library could not be saved: $e") }
+        .Err(e) => a.say("The earlier library can't be brought in: ${e.detail}.")
+    }
+}
+
+/// Songs that are here already keep their tags and gain their history. The rest join as they were, and the
+/// scan that follows reads only files that changed since.
+priv fn App.take_in(mut a: App, haul: ownplayer.earlier.Haul, scan: std.sync.Channel<ownplayer.worker.ScanJob>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let fresh: Vec<ownplayer.track.Track> = []
+    let known: Vec<ownplayer.track.Track> = []
+    for t in haul.songs {
+        if a.place_of(t.id) is .Some(i) { ownplayer.earlier.merge(mut a.tracks[i], t); known.push(a.tracks[i].clone()) } else { fresh.push(t.clone()) }
+    }
+    ownplayer.store.save(fresh)?
+    ownplayer.store.save_listening(fresh)?
+    ownplayer.store.save_listening(known)?
+    let paths: Vec<str> = [t.path.clone() for t in fresh if !ownplayer.scan.holds(t.path, a.folders)]
+    for dir in move ownplayer.earlier.roots(paths) { ownplayer.store.add_folder(dir)? }
+    a.folders = ownplayer.store.folders()?
+    let lists: u64 = 0
+    for (name, songs) in haul.playlists {
+        let .Some(clean) = ownplayer.playlists.clean_name(name) else { continue }
+        // Bringing it in again would only make a second one.
+        let there = false
+        for p in a.lists.all { if p.name == clean { there = true } }
+        if there { continue }
+        let id = ownplayer.playlists.create(clean)?
+        let p = ownplayer.playlists.Playlist { id, name: clean, songs: songs.clone() }
+        ownplayer.playlists.set_songs(p)?
+        a.lists.all.push(p)
+        lists += 1
+    }
+    if !haul.presets.is_empty() { a.presets.adopt(haul.presets); a.presets.store()? }
+    a.keep_finds(haul)?
+    let liked: u64 = 0
+    for t in haul.songs { if t.favorite { liked += 1 } }
+    a.brought = "Brought in ${counted(fresh.len(), "new song")}, ${counted(liked, "favorite")} and ${counted(lists, "playlist")}, with their play counts${if haul.lyrics.is_empty() { "" } else { ", and lyrics for ${counted(haul.lyrics.len(), "song")}" }}."
+    if !haul.trouble.is_empty() { a.say("Some lyrics, biographies and photos stayed behind: ${haul.trouble}.") }
+    for t in move fresh { a.tracks.push(t) }
+    a.selected = .None
+    a.arrange()
+    a.start_scan(scan)
+}
+
+/// Keeps the lyrics, biographies and photos, and leaves alone what this library already has.
+priv fn App.keep_finds(mut a: App, haul: ownplayer.earlier.Haul) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = seconds()
+    for (id, words) in haul.lyrics { if !a.online.with_lyrics.contains(id) { ownplayer.online.store.save_lyrics(id, words)? } }
+    for (id, bio) in haul.bios { if !a.online.with_bio.contains(id) { ownplayer.online.store.save_bio(id, bio)? } }
+    for (id, data) in haul.photos {
+        let key = ownplayer.online.store.artist_key(id)
+        if !a.online.pictures.contains(key) { ownplayer.online.store.save_picture(key, "", data, now)? }
+    }
+    a.open_online()?
+}

@@ -1,0 +1,85 @@
+/// Turns music files into tags and samples. WAV, FLAC and AIFF are read in Blood; everything else is
+/// asked of `Foreign`. When Blood gains a decoder, add it in `decode` and `probe` here, and drop
+/// adapters/ffmpeg.blood once nothing reaches it.
+namespace ownplayer.media
+
+@derive(Eq, Show)
+pub enum Error {
+    /// The file can't be opened or read.
+    Unreadable { detail: str }
+    /// No decoder here understands it.
+    Unsupported { detail: str }
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e { .Unreadable { detail } => detail.clone(), .Unsupported { detail } => detail.clone() }
+}
+
+/// Formats with no Blood decoder yet.
+pub shareable service Foreign {
+    fn probe(path: str) -> ownplayer.track.Tags fails { Error }
+    fn decode(path: str) -> audio.Buffer fails { Error }
+}
+
+/// For machines without ffmpeg, and for tests that must not start programs.
+pub layer Foreign.Missing: Foreign {
+    fn probe(path: str) -> ownplayer.track.Tags fails { Error } {
+        fail .Unsupported { detail: "no decoder for ${ownplayer.track.extension(path)}" }
+    }
+    fn decode(path: str) -> audio.Buffer fails { Error } {
+        fail .Unsupported { detail: "no decoder for ${ownplayer.track.extension(path)}" }
+    }
+}
+
+/// Decoded samples kept in memory per track: about 100 minutes of 44.1 kHz stereo.
+const MAX_PCM_BYTES: u64 = 2_147_483_648
+
+pub fn probe(path: str) -> ownplayer.track.Tags needs { std.sys.Fs, Foreign } fails { Error } {
+    let found = try { ownplayer.tags.read(path, ownplayer.track.extension(path))? } catch {
+        e => fail .Unreadable { detail: "$e" }
+    }
+    match found {
+        // AIFF and WAV files often carry their tags in an ID3 block, which isn't read here.
+        .Some(tags) => if tags.artist.is_empty() { Foreign.probe(path) ?? tags.clone() } else { tags.clone() }
+        .None => Foreign.probe(path)?
+    }
+}
+
+pub fn decode(path: str) -> audio.Buffer needs { std.sys.Fs, Foreign } fails { Error } {
+    let native = try { decode_native(path)? } catch { e => fail .Unreadable { detail: "$e" } }
+    if move native is .Some(b) { return b }
+    Foreign.decode(path)?
+}
+
+/// Decodes what Blood can read itself, whole. `.None` means another decoder has to try.
+pub fn decode_native(path: str) -> Option<audio.Buffer> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let ext = ownplayer.track.extension(path)
+    if ext == "wav" { return (try audio.decode_wav(std.sys.Fs.read(path)?)).ok() }
+    if ext == "aiff" { return ownplayer.aiff.decode(std.sys.Fs.read(path)?) }
+    if ext == "flac" { return decode_flac(std.sys.Fs.read(path)?) }
+    .None
+}
+
+priv fn decode_flac(file: [u8]) -> Option<audio.Buffer> {
+    let .Ok(a) = try flac.decode(file, MAX_PCM_BYTES) else { return .None }
+    let channels = a.format.channels.to_u64()
+    if channels > 2 { return .None }
+    let width = (a.format.bits_per_sample.to_u64() + 7) / 8
+    let frame = width * channels
+    let scale = 1.0 / (1u64 << (a.format.bits_per_sample.to_u64() - 1)).to_f32()
+    let frames = a.pcm_le.len() / frame
+    let out: Vec<f32> = Vec.with_capacity(frames * 2)
+    for i in 0..frames {
+        let l = signed_le(a.pcm_le, i * frame, width).to_f32() * scale
+        out.push(l)
+        out.push(if channels == 2 { signed_le(a.pcm_le, i * frame + width, width).to_f32() * scale } else { l })
+    }
+    .Some(audio.Buffer { sample_rate: a.format.sample_rate, samples: move out })
+}
+
+priv fn signed_le(b: [u8], at: u64, width: u64) -> i64 {
+    let bits: u64 = 0
+    for k in 0..width { bits |= b[at + k].to_u64() << (8 * k) }
+    let sign = 1u64 << (8 * width - 1)
+    if bits >= sign { bits.to_i64() - (sign << 1).to_i64() } else { bits.to_i64() }
+}

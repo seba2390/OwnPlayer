@@ -1,0 +1,32 @@
+/// What a search found in the whole library: artists, albums and songs, the best of each first.
+namespace ownplayer.app
+
+/// Songs listed here. The songs page has the rest.
+const SONGS_FOUND: u64 = 30
+
+fn found(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let f: view ownplayer.search.Found = a.found
+    if f.is_empty() { message(mut v, "Nothing found", "Nothing in your library is like \"${a.query}\".", t); return }
+    v.scroll("page", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets { left: PAD, top: TOP, right: PAD, bottom: PAD } }) { mut v =>
+        let across: u64 = if a.page_w() < 700.0 { 5 } else { 6 }
+        let w = (a.page_w() - 18.0 * (across - 1).to_f32()) / across.to_f32()
+        if !f.artists.is_empty() {
+            heading(mut v, "artists", "Artists", .Artists, t)
+            v.row("artist_row", ui.Box { w: .Fill, h: .Hug, gap: 18.0 }) { mut v =>
+                for n in 0..std.num.min(f.artists.len(), across) { tile(a, a.artists[f.artists[n]], w, .Artists, false, t, mut v) }
+            }
+        }
+        if !f.albums.is_empty() {
+            heading(mut v, "albums", "Albums", .Albums, t)
+            v.row("album_row", ui.Box { w: .Fill, h: .Hug, gap: 18.0 }) { mut v =>
+                for n in 0..std.num.min(f.albums.len(), across) { tile(a, a.albums[f.albums[n]], w, .Albums, false, t, mut v) }
+            }
+        }
+        if !a.shown.is_empty() {
+            heading(mut v, "songs", "Songs", .Songs, t)
+            v.col("song_rows", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                for r in 0..std.num.min(a.shown.len(), SONGS_FOUND) { song_row(a, r, t, mut v) }
+            }
+        }
+    }
+}

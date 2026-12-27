@@ -1,0 +1,286 @@
+/// Places the songs of a map: linked songs pull together, all songs push apart, and each group gathers
+/// around its own spot. The forces, their order and their constants are those of d3-force as the original
+/// uses it, so the maps look alike.
+namespace ownplayer.layout
+
+const TICKS: u64 = 360
+const FRICTION: f64 = 0.6
+const PUSH: f64 = -105.0
+const PUSH_REACH_SQUARED: f64 = 518400.0
+/// How far a group of songs has to be, for its width, to push as one.
+const THETA_SQUARED: f64 = 0.81
+const RADIUS: f64 = 19.0
+const GROUP_SPACING: f64 = 285.0
+const GROUP_PULL: f64 = 0.07
+
+@derive(Copy)
+priv struct Body { x: f64, y: f64, vx: f64, vy: f64 }
+
+/// Tiny pushes for songs in exactly the same place, the same on every run.
+@derive(Copy)
+priv struct Dice { state: u64 }
+
+priv fn Dice.nudge(mut d: Dice) -> f64 {
+    d.state = (d.state * 1_664_525 + 1_013_904_223) % 4_294_967_296
+    (d.state.to_f64() / 4_294_967_296.0 - 0.5) * 1e-6
+}
+
+/// A place for every song, around (0, 0).
+pub fn place(edges: [ownplayer.graph.Edge], groups: [u64], degree: [u64]) -> Vec<(f64, f64)> {
+    let n = groups.len()
+    if n == 0 { return [] }
+    // A sunflower spiral to begin with.
+    let turn = std.f64.PI * (3.0 - std.f64.sqrt(5.0))
+    let b: Vec<Body> = [Body {
+        x: 10.0 * std.f64.sqrt(0.5 + i.to_f64()) * std.f64.cos(i.to_f64() * turn)
+        y: 10.0 * std.f64.sqrt(0.5 + i.to_f64()) * std.f64.sin(i.to_f64() * turn)
+        vx: 0.0, vy: 0.0
+    } for i in 0..n]
+    let radii: Vec<f64> = [RADIUS + std.num.min(6.0, d.to_f64() * 0.5) for d in degree]
+    let homes = spots(groups)
+    let dice = Dice { state: 0x514d52 }
+    let alpha: f64 = 1.0
+    let cooling = 1.0 - std.f64.pow(0.001, 1.0 / 300.0)
+    let tree = Tree.new(n)
+    for _ in 0..TICKS {
+        alpha -= alpha * cooling
+        pull_links(mut b, edges, degree, alpha, mut dice)
+        push_apart(mut b, mut tree, alpha, mut dice)
+        for _ in 0..3u64 { separate(mut b, mut tree, radii, mut dice) }
+        center(mut b)
+        for i in 0..n {
+            let home = homes[groups[i]]
+            b[i].vx += (home.0 - b[i].x) * GROUP_PULL * alpha
+            b[i].vy += (home.1 - b[i].y) * GROUP_PULL * alpha
+            b[i].vx *= FRICTION
+            b[i].vy *= FRICTION
+            b[i].x += b[i].vx
+            b[i].y += b[i].vy
+        }
+    }
+    [(p.x, p.y) for p in b]
+}
+
+/// The groups' spots on a circle, which grows with their number.
+priv fn spots(groups: [u64]) -> Vec<(f64, f64)> {
+    let count: u64 = 0
+    for g in groups { count = std.num.max(count, g + 1) }
+    let radius = if count <= 1 { 0.0 } else { GROUP_SPACING * std.f64.sqrt(count.to_f64()) }
+    [(
+        std.f64.cos(std.f64.PI * 2.0 * g.to_f64() / count.to_f64() - std.f64.PI / 2.0) * radius,
+        std.f64.sin(std.f64.PI * 2.0 * g.to_f64() / count.to_f64() - std.f64.PI / 2.0) * radius
+    ) for g in 0..count]
+}
+
+/// Closer songs have shorter, stiffer links. The song with fewer links moves more.
+priv fn pull_links(mut b: Vec<Body>, edges: [ownplayer.graph.Edge], degree: [u64], alpha: f64, mut dice: Dice) {
+    for e in edges {
+        let x = b[e.b].x + b[e.b].vx - b[e.a].x - b[e.a].vx
+        let y = b[e.b].y + b[e.b].vy - b[e.a].y - b[e.a].vy
+        if x == 0.0 { x = dice.nudge() }
+        if y == 0.0 { y = dice.nudge() }
+        let length = std.f64.sqrt(x * x + y * y)
+        let rest = 38.0 + (1.0 - e.similarity) * 118.0
+        let pull = (length - rest) / length * alpha * (0.12 + e.similarity * 0.42)
+        let share = degree[e.a].to_f64() / (degree[e.a] + degree[e.b]).to_f64()
+        b[e.b].vx -= x * pull * share
+        b[e.b].vy -= y * pull * share
+        b[e.a].vx += x * pull * (1.0 - share)
+        b[e.a].vy += y * pull * (1.0 - share)
+    }
+}
+
+priv fn center(mut b: Vec<Body>) {
+    let (sx, sy): (f64, f64) = (0.0, 0.0)
+    for p in b { sx += p.x; sy += p.y }
+    let n = b.len().to_f64()
+    for i in 0..b.len() { b[i].x -= sx / n; b[i].y -= sy / n }
+}
+
+const NONE: u64 = 0xffff_ffff
+
+/// A square, and either four smaller squares or the songs in it.
+priv struct Cell {
+    x0: f64, y0: f64, size: f64
+    /// The first of its four children, or `NONE`.
+    kids: u64
+    /// The first song in it, when it has no children. Others in the same place follow in `Tree.next`.
+    song: u64
+    /// Songs below, and their middle.
+    mass: f64, x: f64, y: f64
+    /// The largest radius below.
+    reach: f64
+}
+
+/// Squares within squares, so that far-away songs can be treated together.
+priv struct Tree { cells: Vec<Cell>, next: Vec<u64>, at: Vec<(f64, f64)>, stack: Vec<u64> }
+
+priv fn Tree.new(n: u64) -> Tree {
+    Tree { cells: Vec.with_capacity(n * 3), next: Vec.filled(n, NONE), at: Vec.filled(n, (0.0, 0.0)), stack: [] }
+}
+
+priv fn empty_cell(x0: f64, y0: f64, size: f64) -> Cell {
+    Cell { x0, y0, size, kids: NONE, song: NONE, mass: 0.0, x: 0.0, y: 0.0, reach: 0.0 }
+}
+
+/// Builds the tree over `t.at`, then fills in the middle and reach of every square.
+priv fn Tree.build(mut t: Tree, radii: [f64]) {
+    let (x0, y0) = t.at[0]
+    let (x1, y1) = (x0, y0)
+    for p in t.at {
+        x0 = std.num.min(x0, p.0)
+        y0 = std.num.min(y0, p.1)
+        x1 = std.num.max(x1, p.0)
+        y1 = std.num.max(y1, p.1)
+    }
+    t.cells.clear()
+    t.cells.push(empty_cell(x0, y0, std.num.max(std.num.max(x1 - x0, y1 - y0), 1.0) * 1.0001))
+    for i in 0..t.at.len() { t.insert(i) }
+    // Children always come after their parent, so going backwards sums from the leaves up.
+    let c = t.cells.len()
+    while c > 0 {
+        c -= 1
+        let (mass, x, y, reach): (f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0)
+        if t.cells[c].kids != NONE {
+            for k in 0..4u64 {
+                let kid = t.cells[t.cells[c].kids + k]
+                mass += kid.mass
+                x += kid.x * kid.mass
+                y += kid.y * kid.mass
+                reach = std.num.max(reach, kid.reach)
+            }
+        } else {
+            let s = t.cells[c].song
+            while s != NONE {
+                mass += 1.0
+                x += t.at[s].0
+                y += t.at[s].1
+                if !radii.is_empty() { reach = std.num.max(reach, radii[s]) }
+                s = t.next[s]
+            }
+        }
+        t.cells[c].mass = mass
+        t.cells[c].reach = reach
+        if mass > 0.0 { t.cells[c].x = x / mass; t.cells[c].y = y / mass }
+    }
+}
+
+priv fn Tree.insert(mut t: Tree, i: u64) {
+    let p = t.at[i]
+    let c: u64 = 0
+    loop {
+        if t.cells[c].kids == NONE {
+            let there = t.cells[c].song
+            // Same place, or squares too small to split further: share the leaf.
+            if there == NONE || t.at[there] == p || t.cells[c].size < 1e-9 {
+                t.next[i] = there
+                t.cells[c].song = i
+                return
+            }
+            t.split(c)
+        }
+        c = t.kid_for(c, p)
+    }
+}
+
+priv fn Tree.split(mut t: Tree, c: u64) {
+    let cell = t.cells[c]
+    let half = cell.size / 2.0
+    t.cells[c].kids = t.cells.len()
+    t.cells[c].song = NONE
+    for k in 0..4u64 { t.cells.push(empty_cell(cell.x0 + half * (k % 2).to_f64(), cell.y0 + half * (k / 2).to_f64(), half)) }
+    let to = t.kid_for(c, t.at[cell.song])
+    t.cells[to].song = cell.song
+}
+
+priv fn Tree.kid_for(t: Tree, c: u64, p: (f64, f64)) -> u64 {
+    let half = t.cells[c].size / 2.0
+    let right: u64 = if p.0 >= t.cells[c].x0 + half { 1 } else { 0 }
+    let below: u64 = if p.1 >= t.cells[c].y0 + half { 2 } else { 0 }
+    t.cells[c].kids + right + below
+}
+
+priv fn push_apart(mut b: Vec<Body>, mut t: Tree, alpha: f64, mut dice: Dice) {
+    for i in 0..b.len() { t.at[i] = (b[i].x, b[i].y) }
+    t.build([])
+    for i in 0..b.len() {
+        t.stack.clear()
+        t.stack.push(0)
+        while !t.stack.is_empty() {
+            let c = t.stack.pop() ?? 0
+            let cell = t.cells[c]
+            if cell.mass == 0.0 { continue }
+            let (x, y) = (cell.x - b[i].x, cell.y - b[i].y)
+            let far = x * x + y * y
+            if cell.size * cell.size / THETA_SQUARED < far {
+                if far < PUSH_REACH_SQUARED { b[i].pushed(x, y, cell.mass * PUSH * alpha, mut dice) }
+                continue
+            }
+            if cell.kids != NONE {
+                for k in 0..4u64 { t.stack.push(cell.kids + 3 - k) }
+                continue
+            }
+            if far >= PUSH_REACH_SQUARED { continue }
+            let s = cell.song
+            while s != NONE {
+                if s != i { b[i].pushed(x, y, PUSH * alpha, mut dice) }
+                s = t.next[s]
+            }
+        }
+    }
+}
+
+priv fn Body.pushed(mut b: Body, dx: f64, dy: f64, strength: f64, mut dice: Dice) {
+    let (x, y) = (dx, dy)
+    if x == 0.0 { x = dice.nudge() }
+    if y == 0.0 { y = dice.nudge() }
+    let l = x * x + y * y
+    if l < 1.0 { l = std.f64.sqrt(l) }
+    b.vx += x * strength / l
+    b.vy += y * strength / l
+}
+
+/// Moves songs apart whose circles would overlap after this step.
+priv fn separate(mut b: Vec<Body>, mut t: Tree, radii: [f64], mut dice: Dice) {
+    for i in 0..b.len() { t.at[i] = (b[i].x + b[i].vx, b[i].y + b[i].vy) }
+    t.build(radii)
+    for i in 0..b.len() {
+        let (xi, yi) = (b[i].x + b[i].vx, b[i].y + b[i].vy)
+        t.stack.clear()
+        t.stack.push(0)
+        while !t.stack.is_empty() {
+            let c = t.stack.pop() ?? 0
+            let cell = t.cells[c]
+            let near = radii[i] + cell.reach
+            if cell.mass == 0.0 || cell.x0 > xi + near || cell.x0 + cell.size < xi - near
+                || cell.y0 > yi + near || cell.y0 + cell.size < yi - near { continue }
+            if cell.kids != NONE {
+                for k in 0..4u64 { t.stack.push(cell.kids + 3 - k) }
+                continue
+            }
+            let s = cell.song
+            while s != NONE {
+                if s > i { bump(mut b, i, s, xi, yi, radii, mut dice) }
+                s = t.next[s]
+            }
+        }
+    }
+}
+
+priv fn bump(mut b: Vec<Body>, i: u64, j: u64, xi: f64, yi: f64, radii: [f64], mut dice: Dice) {
+    let x = xi - b[j].x - b[j].vx
+    let y = yi - b[j].y - b[j].vy
+    let apart = radii[i] + radii[j]
+    let l = x * x + y * y
+    if l >= apart * apart { return }
+    if x == 0.0 { x = dice.nudge(); l += x * x }
+    if y == 0.0 { y = dice.nudge(); l += y * y }
+    let d = std.f64.sqrt(l)
+    let push = (apart - d) / d * 0.98
+    let (ri, rj) = (radii[i] * radii[i], radii[j] * radii[j])
+    let share = rj / (ri + rj)
+    b[i].vx += x * push * share
+    b[i].vy += y * push * share
+    b[j].vx -= x * push * (1.0 - share)
+    b[j].vy -= y * push * (1.0 - share)
+}

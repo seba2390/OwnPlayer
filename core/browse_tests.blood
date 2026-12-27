@@ -1,0 +1,40 @@
+namespace ownplayer.browse
+
+fn song(path: str, artist: str, album: str, number: u64) -> ownplayer.track.Track {
+    ownplayer.track.from_file(path, 1, ownplayer.track.Tags { title: ownplayer.track.file_name(path).clone(), artist: artist.clone(), album: album.clone(), number, duration_ms: 1000 })
+}
+
+fn titles(gs: [Group]) -> Vec<str> { [g.title.clone() for g in gs] }
+
+test "an album holds together across artists or folders, and namesakes stay apart" {
+    let lib = [
+        song("/m/mix/1.mp3", "Ann", "Party", 2), song("/m/mix/2.mp3", "Bo", "party", 1)
+        song("/m/a/hits.mp3", "Ann", "Greatest Hits", 1), song("/m/b/hits.mp3", "Bo", "Greatest Hits", 1)
+        song("/m/c/cd1/x.mp3", "Cy", "Long", 1), song("/m/c/cd2/y.mp3", "Cy", "Long", 2)
+        song("/m/z.mp3", "Cy", "", 1), song("/n/w.mp3", "Bo", "", 1)
+    ]
+    let gs = groups(lib, .Album)
+    assert titles(gs) == ["Greatest Hits", "Greatest Hits", "Long", "party", "Unknown Album"]
+    assert gs[0].note == "Ann" && gs[1].note == "Bo" && gs[2].songs == [4, 5]
+    assert gs[3].songs == [1, 0] && gs[3].note == "Various artists" && gs[4].songs.len() == 2
+    assert matches(gs[1], "bo hits") && !matches(gs[0], "bo hits")
+}
+
+test "two slots that turn out to be one album are joined" {
+    // The third song shares a folder with the first and an artist with the second.
+    let lib = [song("/m/1/a.mp3", "Ann", "X", 1), song("/m/2/b.mp3", "Bo", "X", 2), song("/m/1/c.mp3", "Bo", "X", 3)]
+    let gs = groups(lib, .Album)
+    assert gs.len() == 1 && gs[0].songs == [0, 1, 2] && gs[0].duration_ms == 3000
+}
+
+test "artists ignore case, years run newest first, and songs that don't say come last" {
+    let lib = [song("/1.mp3", "ann", "B", 1), song("/2.mp3", "Ann", "A", 1), song("/3.mp3", "", "C", 1), song("/4.mp3", "Zed", "C", 1)]
+    lib[0].year = 1999
+    lib[1].year = 2004
+    lib[3].genre = "Jazz"
+    assert titles(groups(lib, .Artist)) == ["ann", "Zed", "Unknown Artist"]
+    assert groups(lib, .Artist)[0].songs == [0, 1]
+    assert titles(groups(lib, .Year)) == ["2004", "1999", "No year"]
+    assert titles(groups(lib, .Genre)) == ["Jazz", "No genre"]
+    assert groups([], .Album).is_empty()
+}

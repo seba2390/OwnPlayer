@@ -1,0 +1,52 @@
+namespace ownplayer.earlier
+
+layer Old: Earlier {
+    fn songs(path: str) -> Vec<ownplayer.track.Track> fails { Error } {
+        let a = ownplayer.track.from_file("/m/a.flac", 5, ownplayer.track.Tags { title: "A" })
+        let gone = ownplayer.track.from_file("/m/gone.flac", 5, ownplayer.track.Tags { title: "Gone" })
+        if path.contains("local-build") { a.play_count = 4; a.added = 100 } else { a.favorite = true; a.added = 200 }
+        [a, gone]
+    }
+    fn lyrics(path: str) -> Vec<(str, ownplayer.online.lyrics.Words)> fails { Error } {
+        let timed = if path.contains("local-build") { "[00:01.00]la" } else { "" }
+        [(ownplayer.track.stable_id("/m/a.flac"), ownplayer.online.lyrics.Words { plain: "la", synced: timed }), (ownplayer.track.stable_id("/m/gone.flac"), ownplayer.online.lyrics.Words { plain: "no", synced: "" })]
+    }
+    fn bios(path: str) -> Vec<(str, ownplayer.online.gather.Bio)> fails { Error } { [("Ann", ownplayer.online.gather.Bio { text: "Sings.", page: "" })] }
+    fn photographed(path: str) -> Vec<str> fails { Error } { ["Ann"] }
+    fn photo(path: str, artist: str) -> Vec<u8> fails { Error } { [1, 2] }
+}
+
+test "every database is found and a song in two of them comes once with both histories" {
+    provide { std.sys.MemFs, Old } {
+        for dir in ["OwnPlayer", "OwnPlayer-local-build-1", "ownplayer-blood", "Other"] {
+            std.sys.Fs.make_dir_all("/c/$dir")?
+            std.sys.write_text("/c/$dir/$DATABASE", "x")?
+        }
+        std.sys.Fs.make_dir_all("/m")?
+        std.sys.write_text("/m/a.flac", "12345")?
+        let all = databases("/c")
+        assert all.len() == 2
+        let haul = read(all)?
+        assert haul.songs.len() == 1
+        let t: view ownplayer.track.Track = haul.songs[0]
+        assert t.favorite && t.play_count == 4 && t.added == 100
+        assert haul.lyrics.len() == 1 && haul.lyrics[0].1.synced == "[00:01.00]la"
+        assert haul.bios.len() == 1 && haul.photos == [("ann", [1u8, 2u8])]
+    }
+}
+
+test "what the page stored is read, and damage counts as nothing" {
+    assert playlists("[{\"id\":\"x\",\"name\":\"Evening\",\"trackIds\":[\"a\",\"b\"]}]") == [("Evening", ["a", "b"])]
+    assert playlists("[{") == []
+    let p = presets("""
+{"enabled":true,"customPresets":[{"id":"user:mine:1","label":"Mine","gains":[3,99],"preamp":-1.5}],"builtInOverrides":{}}
+""")
+    assert p.len() == 1 && p[0].name == "Mine" && p[0].gains_db[1] == 12.0 && p[0].preamp_db == -1.5
+}
+
+test "the music folders are as few as make sense" {
+    assert roots(["/Users/me/Music/A/1.mp3", "/Users/me/Music/B/2.mp3"]) == ["/Users/me/Music"]
+    assert roots(["/Users/me/Music/A/1.mp3", "/Users/me/Downloads/2.mp3"]) == ["/Users/me/Downloads", "/Users/me/Music/A"]
+    assert roots(["/Volumes/Disk/x/1.mp3", "/Volumes/Disk/y/1.mp3"]) == ["/Volumes/Disk"]
+    assert roots([]) == []
+}

@@ -1,0 +1,225 @@
+/// Artists on Wikipedia. One request answers for twenty names, so a library's photos and biographies
+/// arrive together. Ported from `artist-wikipedia-profile-provider.ts` and its neighbours.
+namespace ownplayer.online.wikipedia
+
+@derive(Eq, Show)
+pub struct Page {
+    pub title: str
+    pub about: str
+    pub bio: str
+    pub picture: str
+    pub wikidata: str
+    pub url: str
+}
+
+/// An encyclopedia in one language, with the words that say a page is about a musician.
+priv struct Edition { code: str, roles: str }
+
+const ENGLISH: Edition = Edition {
+    code: "en"
+    roles: "band|singer|songwriter|musician|musicians|rapper|composer|guitarist|drummer|bassist|pianist|violinist|saxophonist|trumpeter|cellist|vocalist|dj|disc jockey|record producer|music producer|recording artist|duo|trio|quartet|quintet|sextet|septet|orchestra|ensemble|choir|collective|supergroup|music group|musical group|girl group|boy band|vocal group|rock group|pop group|jazz group|hip hop group|hip-hop group|r&b group"
+}
+
+/// Asked last, for artists only their own country writes about.
+const OTHERS: [Edition; 5] = [
+    Edition { code: "da", roles: "musiker|sanger|sangerinde|sangskriver|rapper|komponist|band|duo|popduo|jazzduo|musikgruppe" }
+    Edition { code: "sv", roles: "musiker|sångare|sångerska|låtskrivare|rappare|kompositör|band|duo|musikgrupp" }
+    Edition { code: "de", roles: "musiker|musikerin|sänger|sängerin|rapper|rapperin|komponist|band|duo|musikgruppe" }
+    Edition { code: "nl", roles: "muzikant|zanger|zangeres|rapper|componist|band|duo|muziekgroep" }
+    Edition { code: "fr", roles: "musicien|musicienne|chanteur|chanteuse|rappeur|rappeuse|compositeur|groupe|duo" }
+]
+
+/// Words that say a page is about a work or a company.
+const WORKS: str = "album|song|single|ep|mixtape|soundtrack|film|movie|tv series|television series|video game|novel|book|magazine|company|discography"
+const FOREIGN_WORKS: str = "album|song|single|ep|film|movie|sang|låt|lied|chanson|roman|novel|boek|livre"
+
+const COMMON_KINDS: [str; 2] = ["band", "musician"]
+const RARE_KINDS: [str; 10] = ["singer", "rapper", "duo", "group", "music group", "musical group", "DJ", "record producer", "singer-songwriter", "musicians"]
+
+/// Titles MediaWiki takes in one request.
+const BATCH: u64 = 20
+
+priv struct Want { of: u64, title: str }
+
+/// The page of each artist, in their order. `deep` also tries rarer titles, a search, and other languages.
+pub fn pages(artists: [ownplayer.online.artists.Artist], deep: bool) -> Vec<Option<Page>> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let found: Vec<Option<Page>> = Vec.filled(artists.len(), .None)
+    let plain: Vec<Want> = []
+    let kinds: Vec<Want> = []
+    let rare: Vec<Want> = []
+    for i in 0..artists.len() {
+        for name in artists[i].lookups { for title in spellings(name) {
+            plain.push(Want { of: i, title: title.clone() })
+            let bare = ownplayer.online.text.without_qualifier(title)
+            for k in COMMON_KINDS { kinds.push(Want { of: i, title: "$bare ($k)" }) }
+            for k in RARE_KINDS { rare.push(Want { of: i, title: "$bare ($k)" }) }
+        } }
+    }
+    look(ENGLISH, artists, plain, mut found)?
+    look(ENGLISH, artists, kinds, mut found)?
+    if deep {
+        look(ENGLISH, artists, rare, mut found)?
+        for i in 0..artists.len() { if found[i] is .None { found[i] = search(artists[i])? } }
+        for e in OTHERS { look(e, artists, plain, mut found)? }
+    }
+    found
+}
+
+/// The titles to try for a name. MediaWiki only forgives the case of the first letter, so a name in
+/// capitals is also tried as "Aphaca".
+priv fn spellings(name: str) -> Vec<str> {
+    // "|" separates titles in a request, and these can't be in one.
+    if name.contains("|") || name.contains("[") || name.contains("#") { return [] }
+    let out: Vec<str> = [name.trim()]
+    if name.char_count() > 2 && std.text.upper(name) == name && std.text.lower(name) != name {
+        let t = ""
+        let starts = true
+        for c in std.text.lower(name).chars() {
+            let one = ""
+            one.push_char(c)
+            t.push(if starts { std.text.upper(one) } else { one })
+            starts = c == ' ' || c == '/' || c == '-'
+        }
+        if t != name { out.push(t) }
+    }
+    out
+}
+
+/// Asks for the titles of the artists that have no page yet, and keeps what fits.
+priv fn look(e: Edition, artists: [ownplayer.online.artists.Artist], wants: [Want], mut found: Vec<Option<Page>>) needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let left: Vec<Want> = []
+    for w in wants { if found[w.of] is .None { left.push(Want { of: w.of, title: w.title.clone() }) } }
+    let at: u64 = 0
+    while at < left.len() {
+        let end = std.num.min(at + BATCH, left.len())
+        let titles: Vec<str> = []
+        for i in at..end { titles.push(left[i].title.clone()) }
+        let doc = ownplayer.online.web.json(ask(e.code, [("titles", std.text.join(titles, "|")), ("redirects", "1")]))?
+        let n = doc.root()
+        for i in at..end {
+            let w: view Want = left[i]
+            if found[w.of] is .Some(_) { continue }
+            let title = follow(n, w.title)
+            for p in 0..ownplayer.online.json.count(n, "query.pages") {
+                if title_key(ownplayer.online.json.text(n, "query.pages.$p.title")) == title_key(title) {
+                    found[w.of] = read(e, n, "query.pages.$p", artists[w.of], w.title)
+                }
+            }
+        }
+        at = end
+    }
+}
+
+priv fn ask(code: str, more: [(str, str)]) -> str {
+    let params: Vec<(str, str)> = [
+        ("action", "query"), ("format", "json"), ("formatversion", "2"), ("prop", "description|extracts|pageimages|pageprops")
+        ("exintro", "1"), ("explaintext", "1"), ("exlimit", "max"), ("piprop", "thumbnail|original"), ("pithumbsize", "500"), ("pilimit", "max")
+    ]
+    for m in more { params.push((m.0.clone(), m.1.clone())) }
+    ownplayer.online.text.url("https://$code.wikipedia.org/w/api.php", params)
+}
+
+priv fn title_key(t: str) -> str { std.text.lower(t.replace("_", " ").trim()) }
+
+/// Where a title ends up after MediaWiki tidies it and follows its redirects.
+priv fn follow(n: std.json.DocNode, title: str) -> str {
+    let at = title.clone()
+    for step in ["query.normalized", "query.redirects"] {
+        for i in 0..ownplayer.online.json.count(n, step) {
+            if title_key(ownplayer.online.json.text(n, "$step.$i.from")) == title_key(at) { at = ownplayer.online.json.text(n, "$step.$i.to"); break }
+        }
+    }
+    at
+}
+
+priv fn search(a: ownplayer.online.artists.Artist) -> Option<Page> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let bare = ownplayer.online.text.without_qualifier(a.name).replace("\"", "")
+    let doc = ownplayer.online.web.json(ask("en", [("generator", "search"), ("gsrsearch", "intitle:\"$bare\""), ("gsrlimit", "5"), ("gsrnamespace", "0")]))?
+    let n = doc.root()
+    for p in 0..ownplayer.online.json.count(n, "query.pages") {
+        // Found by searching, so only the page's own title speaks for it.
+        let page = read(ENGLISH, n, "query.pages.$p", a, "")
+        if page is .Some(_) { return page }
+    }
+    .None
+}
+
+/// The page at `at`, if it is about this artist. `asked` is the title that led there: "Caribou (musician)"
+/// leads to "Dan Snaith", which is right although the names differ.
+priv fn read(e: Edition, n: std.json.DocNode, at: str, a: ownplayer.online.artists.Artist, asked: str) -> Option<Page> {
+    let title = ownplayer.online.json.text(n, "$at.title")
+    if title.is_empty() || ownplayer.online.json.yes(n, "$at.missing") || ownplayer.online.json.has(n, "$at.pageprops.disambiguation") { return .None }
+    let about = ownplayer.online.json.text(n, "$at.description")
+    let extract = ownplayer.online.json.text(n, "$at.extract")
+    if !is_musician(e, about, extract) || is_work(title) { return .None }
+    let named = false
+    for name in a.lookups { if is_named(asked, name) || is_named(title, name) { named = true } }
+    if !named { return .None }
+    let page = Page {
+        title: title.clone(), about, bio: ownplayer.online.bio.short(extract)
+        picture: ownplayer.online.json.first(n, ["$at.thumbnail.source", "$at.original.source"])
+        wikidata: ownplayer.online.json.text(n, "$at.pageprops.wikibase_item")
+        url: "https://${e.code}.wikipedia.org/wiki/${ownplayer.online.text.segment(title.replace(" ", "_"))}"
+    }
+    if page.bio.is_empty() && page.picture.is_empty() { .None } else { .Some(page) }
+}
+
+priv fn is_musician(e: Edition, about: str, extract: str) -> bool {
+    if e.code == "en" {
+        // "Song by the American rock band Tantric" has a musician's words but is a song.
+        if ownplayer.online.text.has_word(about, WORKS) { return false }
+        return ownplayer.online.text.has_word(about, e.roles) || ownplayer.online.text.has_word(ownplayer.online.text.first(extract, 240), e.roles)
+    }
+    if ownplayer.online.text.has_word(about, FOREIGN_WORKS) || ownplayer.online.text.has_word(ownplayer.online.text.first(extract, 120), FOREIGN_WORKS) { return false }
+    ownplayer.online.text.has_word("$about ${ownplayer.online.text.first(extract, 300)}", e.roles)
+}
+
+/// Whether the title's bracketed ending names a work: "Echo Park (1986 film)".
+priv fn is_work(title: str) -> bool { ownplayer.online.text.has_word(ownplayer.online.text.qualifier(title), "disambiguation|$WORKS") }
+
+priv fn is_named(title: str, name: str) -> bool {
+    if title.is_empty() || is_work(title) { return false }
+    let has = ownplayer.online.text.key(ownplayer.online.text.without_qualifier(title))
+    let want = ownplayer.online.text.key(ownplayer.online.text.without_qualifier(name))
+    if has.is_empty() || want.is_empty() { return false }
+    ownplayer.online.text.similarity(has, want) >= 0.82 || (want.contains(" ") && has.starts_with("$want "))
+}
+
+/// Sections that are lists rather than a story.
+const LISTS: str = "|discography|awards|awards and nominations|references|external links|see also|notes|further reading|sources|bibliography|citations|"
+
+/// The whole article, section by section.
+pub fn story(title: str) -> Vec<ownplayer.online.profile.Section> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let doc = ownplayer.online.web.json(ownplayer.online.text.url("https://en.wikipedia.org/w/api.php", [
+        ("action", "query"), ("format", "json"), ("formatversion", "2"), ("prop", "extracts"), ("titles", title.clone())
+        ("explaintext", "1"), ("exsectionformat", "wiki"), ("redirects", "1")
+    ]))?
+    sections(ownplayer.online.json.text(doc.root(), "query.pages.0.extract"))
+}
+
+/// Splits an article at its "== Heading ==" lines. The parts of a list section are left out with it.
+pub fn sections(extract: str) -> Vec<ownplayer.online.profile.Section> {
+    let out: Vec<ownplayer.online.profile.Section> = []
+    let heading = "Overview"
+    let paragraphs: Vec<str> = []
+    // How many "=" the list section being skipped has.
+    let skipping: u64 = 0
+    for line in extract.lines() {
+        let t = line.trim()
+        if t.is_empty() { continue }
+        let depth: u64 = 0
+        while depth < t.len() && t.byte(depth) == '=' { depth += 1 }
+        if depth >= 2 && t.len() > depth * 2 && t.ends_with("==") {
+            if !paragraphs.is_empty() { out.push(ownplayer.online.profile.Section { heading: heading.clone(), paragraphs }) }
+            paragraphs = []
+            heading = t.trim_matches("=").trim()
+            if skipping > 0 && depth <= skipping { skipping = 0 }
+            if skipping == 0 && LISTS.contains("|${std.text.lower(heading)}|") { skipping = depth }
+            continue
+        }
+        if skipping == 0 && paragraphs.len() < 40 { paragraphs.push(ownplayer.online.text.squeeze(t)) }
+    }
+    if !paragraphs.is_empty() { out.push(ownplayer.online.profile.Section { heading, paragraphs }) }
+    out.truncate(30)
+    out
+}

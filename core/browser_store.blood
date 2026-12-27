@@ -1,0 +1,84 @@
+/// Reads a value that a web page kept in Chromium's local storage, from the log of its LevelDB folder. Small
+/// stores such as OwnPlayer's stay in the log; the compacted `.ldb` files aren't read.
+namespace ownplayer.browser_store
+
+/// The log is cut into blocks of this size, and no piece of a record crosses into the next.
+const BLOCK: u64 = 32_768
+
+/// The last value written under `name`, or `.None` when there is none or it was deleted.
+pub fn last(log: [u8], name: str) -> Option<str> {
+    let found: Option<str> = .None
+    let batch: Vec<u8> = []
+    let at: u64 = 0
+    while at + 7 <= log.len() {
+        if BLOCK - at % BLOCK < 7 { at += BLOCK - at % BLOCK; continue }
+        // A checksum, the length, and whether this is a whole record, its start, its middle or its end.
+        let len = ownplayer.chunks.u16_at(log, at + 4, .Little)
+        let kind = log[at + 6]
+        let end = at + 7 + len
+        if kind == 0 || kind > 4 || end > log.len() { break }
+        if kind == 1 || kind == 2 { batch = [] }
+        for i in (at + 7)..end { batch.push(log[i]) }
+        if kind == 1 || kind == 4 { apply(batch, name, mut found) }
+        at = end
+    }
+    found
+}
+
+/// Goes through the writes of one record: a number, how many there are, then each with its key and value.
+priv fn apply(b: [u8], name: str, mut found: Option<str>) {
+    let at: u64 = 12
+    let wanted = std.bytes.of_str(name)
+    while at < b.len() {
+        let puts = b[at] == 1
+        at += 1
+        let .Some(key) = piece(b, mut at) else { return }
+        // The key is the page's address, a zero, how the name is written, and the name.
+        let hit = key.len() > wanted.len() + 1 && key[key.len() - wanted.len() - 2] == 0 && ends_with(key, wanted)
+        if !puts { if hit { found = .None }; continue }
+        let .Some(value) = piece(b, mut at) else { return }
+        if hit { found = text(value) }
+    }
+}
+
+priv fn ends_with(b: [u8], end: [u8]) -> bool {
+    for i in 0..end.len() { if b[b.len() - end.len() + i] != end[i] { return false } }
+    true
+}
+
+/// A length in groups of seven bits, then as many bytes.
+priv fn piece(b: [u8], mut at: u64) -> Option<Vec<u8>> {
+    let len: u64 = 0
+    for shift in 0..5u64 {
+        if at >= b.len() { return .None }
+        let x = b[at]
+        at += 1
+        len |= (x & 0x7F).to_u64() << (7 * shift)
+        if x < 0x80 { break }
+    }
+    if len > b.len() - at { return .None }
+    let out = b[at..at + len].to_vec()
+    at += len
+    .Some(out)
+}
+
+/// A first byte of 1 means one byte for each letter, 0 means UTF-16.
+priv fn text(b: [u8]) -> Option<str> {
+    if b.is_empty() { return .None }
+    let out = ""
+    if b[0] == 1 {
+        for i in 1..b.len() { out.push_scalar(b[i].to_u32()) }
+        return .Some(out)
+    }
+    let i: u64 = 1
+    while i + 1 < b.len() {
+        let c = ownplayer.chunks.u16_at(b, i, .Little)
+        i += 2
+        if c >= 0xD800 && c < 0xDC00 && i + 1 < b.len() {
+            let low = ownplayer.chunks.u16_at(b, i, .Little)
+            i += 2
+            if low >= 0xDC00 && low < 0xE000 { out.push_scalar((0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00)).to_u32()) }
+        } else if c < 0xD800 || c >= 0xE000 { out.push_scalar(c.to_u32()) }
+    }
+    .Some(out)
+}

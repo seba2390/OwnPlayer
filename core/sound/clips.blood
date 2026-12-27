@@ -1,0 +1,89 @@
+/// Cuts the short mono stretches out of a song that the sound analysis listens to. WAV, FLAC and AIFF are
+/// read and resampled in Blood; other formats are asked of `ForeignClips`.
+namespace ownplayer.clips
+
+/// Where in a song to listen, as parts of its length. From the original.
+const PLACES: [f64; 3] = [0.12, 0.48, 0.82]
+
+@derive(Eq, Show)
+pub struct Plan { pub rate: u32, pub samples: u64, pub starts: Vec<f64> }
+
+/// Formats with no Blood decoder yet. Returns the stretches one after another, padded with silence.
+pub shareable service ForeignClips {
+    fn read(path: str, plan: Plan) -> Vec<f32> fails { ownplayer.media.Error }
+}
+
+pub layer ForeignClips.Missing: ForeignClips {
+    fn read(path: str, _plan: Plan) -> Vec<f32> fails { ownplayer.media.Error } {
+        fail .Unsupported { detail: "no decoder for ${ownplayer.track.extension(path)}" }
+    }
+}
+
+pub fn plan(rate: u32, samples: u64, duration_ms: u64) -> Plan {
+    let room = std.num.max(duration_ms.to_f64() / 1000.0 - samples.to_f64() / rate.to_f64(), 0.0)
+    Plan { rate, samples, starts: [room * p for p in PLACES] }
+}
+
+pub fn read(path: str, rate: u32, samples: u64, duration_ms: u64) -> Vec<f32> needs { std.sys.Fs, ForeignClips } fails { ownplayer.media.Error } {
+    let native = try { ownplayer.media.decode_native(path)? } catch { e => fail .Unreadable { detail: "$e" } }
+    if native is .Some(b) {
+        let frames = b.samples.len() / 2
+        if b.sample_rate == 0 || frames == 0 { fail .Unsupported { detail: "there is no sound in it" } }
+        return cut(b.samples, b.sample_rate, plan(rate, samples, frames * 1000 / b.sample_rate.to_u64()))
+    }
+    ForeignClips.read(path, plan(rate, samples, duration_ms))?
+}
+
+/// Zero crossings of the low-pass filter on each side.
+const LOBES: f64 = 16.0
+
+/// The planned stretches of interleaved stereo `x`, mixed to mono and resampled with a windowed sinc.
+pub fn cut(x: [f32], from: u32, p: Plan) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(p.samples * p.starts.len())
+    let common = gcd(from.to_u64(), p.rate.to_u64())
+    // Output sample n sits at n * down / up input samples, so the filter repeats after `up` of them.
+    let (up, down) = (p.rate.to_u64() / common, from.to_u64() / common)
+    let cutoff = std.num.min(1.0, up.to_f64() / down.to_f64())
+    let reach = std.f64.ceil(LOBES / cutoff).to_i64()
+    let taps = (2 * reach).to_u64()
+    let filter = lowpass(up, cutoff, reach)
+    let frames = (x.len() / 2).to_i64()
+    for start in p.starts {
+        let first = std.f64.round(start * from.to_f64()).to_i64()
+        for n in 0..p.samples {
+            let whole = first + (n * down / up).to_i64()
+            let row = (n * down % up) * taps
+            let sum: f64 = 0.0
+            for k in 0..taps {
+                let at = whole - reach + 1 + k.to_i64()
+                if at < 0 || at >= frames { continue }
+                let i = at.to_u64() * 2
+                sum += (x[i].to_f64() + x[i + 1].to_f64()) * 0.5 * filter[row + k]
+            }
+            out.push(sum.to_f32())
+        }
+    }
+    out
+}
+
+/// One row of filter weights for each of the `up` positions between two input samples.
+priv fn lowpass(up: u64, cutoff: f64, reach: i64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity(up * (2 * reach).to_u64())
+    for phase in 0..up {
+        let from = out.len()
+        let sum: f64 = 0.0
+        for k in (1 - reach)..(reach + 1) {
+            let d = k.to_f64() - phase.to_f64() / up.to_f64()
+            let a = std.f64.PI * d * cutoff
+            let sinc = if std.f64.abs(a) < 1e-9 { 1.0 } else { std.f64.sin(a) / a }
+            let w = 0.5 + 0.5 * std.f64.cos(std.f64.PI * std.num.clamp(d / reach.to_f64(), -1.0, 1.0))
+            out.push(sinc * w)
+            sum += sinc * w
+        }
+        // Every row adds up to one, so a steady level stays as it is.
+        for i in from..out.len() { out[i] = out[i] / sum }
+    }
+    out
+}
+
+priv fn gcd(a: u64, b: u64) -> u64 { if b == 0 { a } else { gcd(b, a % b) } }

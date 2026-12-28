@@ -20,6 +20,7 @@ fn online(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         if fills { pill(mut v, "fill_now", t.tr("Look for what is missing"), .Some(.Search), false, 42.0, t, .Online { step: .Fill }) }
         words(mut v, "note", t.tr("OwnPlayer only goes online for what is on here."), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
     }
+    suggestions_card(a, t, mut v)
     if a.online.is_on(.Fixes) && !a.online.fixed.is_empty() { fixed_card(a, t, mut v) }
     if a.online.is_on(.Lyrics) { sites_card(a, t, mut v) }
     timing_card(a, t, mut v)

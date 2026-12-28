@@ -233,19 +233,23 @@ fn beside_timing(
     let sketch = std.sync.Channel.new<ownplayer.worker.SketchJob>(0)
     let gauge = std.sync.Channel.new<ownplayer.worker.GaugeJob>(0)
     let previews = std.sync.Channel.new<ownplayer.online.preview.Of>(0)
+    let suggest = std.sync.Channel.new<ownplayer.online.suggest.Job>(0)
     let clips = std.path.join(app.home, "preview")
     scope {
         let timing = fork { ownplayer.timing.worker.worker(folder, words, news) }
         let sketching = fork { ownplayer.worker.sketcher(sketch, news) }
         let gauging = fork { ownplayer.worker.gauger(gauge, news) }
         let previewing = fork { ownplayer.online.preview.worker(previews, clips, news) }
-        run(mut app, decode, scan, news, quick, passes, orders, hear, arrange, words, sketch, gauge, previews, wanted, made)
-        if app.timing.is_busy() || app.waves.is_busy() || app.evenness.is_busy() { ownplayer.output.AudioOut.close(); std.sys.Process.exit(0) }
+        let suggesting = fork { ownplayer.online.suggest.worker(suggest, news) }
+        run(mut app, decode, scan, news, quick, passes, orders, hear, arrange, words, sketch, gauge, previews, suggest, wanted, made)
+        if app.timing.is_busy() || app.waves.is_busy() || app.evenness.is_busy() || app.suggested.is_busy() { ownplayer.output.AudioOut.close(); std.sys.Process.exit(0) }
         words.close()
         sketch.close()
         gauge.close()
         previews.close()
+        suggest.close()
         std.tasks.Task.join_ok(move previewing)
+        std.tasks.Task.join_ok(move suggesting)
         std.tasks.Task.join_ok(move timing)
         std.tasks.Task.join_ok(move sketching)
         std.tasks.Task.join_ok(move gauging)
@@ -253,6 +257,7 @@ fn beside_timing(
     std.sync.Channel.release(move sketch)
     std.sync.Channel.release(move gauge)
     std.sync.Channel.release(move previews)
+    std.sync.Channel.release(move suggest)
     std.sync.Channel.release(move words)
 }
 
@@ -283,6 +288,7 @@ fn run(
     sketch: std.sync.Channel<ownplayer.worker.SketchJob>,
     gauge: std.sync.Channel<ownplayer.worker.GaugeJob>,
     previews: std.sync.Channel<ownplayer.online.preview.Of>,
+    suggest: std.sync.Channel<ownplayer.online.suggest.Job>,
     wanted: std.sync.Channel<ownplayer.artwork.Job>,
     made: std.sync.Channel<ownplayer.artwork.Made>,
 ) needs { ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System } {
@@ -321,6 +327,7 @@ fn run(
         for job in move app.waves.take_jobs() { let _ = sketch.send(move job) }
         for job in move app.evenness.take_jobs() { let _ = gauge.send(move job) }
         for of in move std.mem.take(mut app.preview.ask) { let _ = previews.send(move of) }
+        for job in move std.mem.take(mut app.suggested.ask) { let _ = suggest.send(move job) }
         errands(mut app, r.window_handle(.Main))
         if app.watches_system() && std.sys.Clock.now().saturating_sub(asked) > ownplayer.system.ask_every_ns() {
             asked = std.sys.Clock.now()

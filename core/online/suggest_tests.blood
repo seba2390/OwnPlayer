@@ -1,0 +1,67 @@
+namespace ownplayer.online.suggest
+
+const DZ: str = "https://api.deezer.com"
+
+priv fn people(all: [(str, str)]) -> str {
+    let some = ["{\"id\":${p.0},\"name\":\"${p.1}\",\"nb_fan\":5000,\"nb_album\":3,\"picture_big\":\"https://p.org/${p.0}\",\"picture_xl\":\"https://p.org/${p.0}\"}" for p in all]
+    "{\"data\":[${std.text.join(some, ",")}]}"
+}
+
+priv fn songs(all: [(str, str, str, str)]) -> str {
+    let some = ["{\"id\":${s.0},\"title\":\"${s.1}\",\"preview\":\"https://c.org/${s.0}\",\"artist\":{\"id\":${s.2},\"name\":\"${s.3}\"},\"album\":{\"title\":\"Album\",\"cover_big\":\"https://p.org/c${s.0}\"}}" for s in all]
+    "{\"data\":[${std.text.join(some, ",")}]}"
+}
+
+priv fn ann(move titles: Vec<str>) -> Mine { Mine { key: "ann", taste: ownplayer.suggest.Taste { name: "Ann", songs: 3, plays: 9 }, titles } }
+
+/// What the worker says to one job, up to its last word.
+priv fn answer(move it: Making) -> Vec<Found> needs { ownplayer.online.web.Web, std.sys.Clock } {
+    let jobs = std.sync.Channel.new<Job>(0)
+    let news = std.sync.Channel.new<ownplayer.worker.News>(0)
+    let g = Gathering { it: move it }
+    let done = g.run(jobs, news)
+    g.tell(news)
+    let out: Vec<Found> = []
+    while move news.try_recv() is .Ok(n) { if move n is .Suggest { item } { out.push(move item) } }
+    out.push(match move done { .Some(picks) => .Made { week: g.it.week, picks }, .None => .Lost })
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move news)
+    out
+}
+
+test "a list has newcomers and the hits that are missing, and a namesake is told apart by a song" {
+    let pages: Vec<(str, u64, str)> = [
+        ("$DZ/search/artist", 200u64, people([("7", "Ann"), ("1", "Ann")])), ("$DZ/search?", 200, songs([("90", "Mine (Live)", "1", "Ann")]))
+        ("$DZ/artist/1/related", 200, people([("2", "Bo"), ("3", "Cy"), ("4", "Dee")])), ("$DZ/artist/1/top", 200, songs([("90", "Mine", "1", "Ann"), ("91", "Famous", "1", "Ann")]))
+        ("$DZ/artist/2/top", 200, songs([("20", "Hello", "2", "Bo")])), ("$DZ/artist/3/top", 200, songs([("30", "There", "3", "Cy")]))
+        ("$DZ/", 200, "{\"data\":[]}")
+    ]
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages) } {
+        let past = ownplayer.suggest.Past {}
+        let _ = past.owned.insert("ann")
+        let _ = past.owned.insert("dee")
+        let all = answer(Making { week: 5, mine: [ann(["Mine", "Other", "Third"])], past })
+        let last = all.len() - 1
+        assert all[last] is .Made { week, picks } && week == 5 && [p.key() for p in picks] == ["suggest:artist:3", "suggest:song:20", "suggest:song:91"]
+        assert all[last] is .Made { picks: some, .. } && some[0].track == "30" && some[0].picture == "https://p.org/3" && some[2].why.reason is .Missing && some[1].why.names == ["Ann"]
+        assert all[last - 1] is .Learned { ids, lists } && ids == [("ann", "1")] && lists.len() == 3
+    }
+}
+
+test "without the internet there is no list, and nothing is taken for unknown" {
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([]) } {
+        let many = [Mine { key: "n$i", ..ann([]) } for i in 0..9u64]
+        let all = answer(Making { week: 5, mine: many })
+        assert all[all.len() - 1] is .Lost
+        for f in all { assert !(f is .Learned { .. }) }
+    }
+}
+
+test "what was learned before isn't asked again" {
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([("$DZ/artist/2/", 200, "{\"data\":[]}")]) } {
+        let ids: Map<str, str> = Map.new()
+        let _ = ids.insert("ann", "1")
+        let all = answer(Making { week: 5, mine: [ann([])], ids, lists: [("1", "[{\"id\":\"2\",\"name\":\"Bo\",\"fans\":9,\"picture\":\"\"}]")] })
+        assert all[all.len() - 1] is .Made { picks, .. } && picks.len() == 1 && picks[0].artist == "Bo" && picks[0].track == ""
+    }
+}

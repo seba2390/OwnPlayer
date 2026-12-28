@@ -123,8 +123,8 @@ test "the reader of the sources sees texts, and what they are handed to" {
     assert found[3].text == " of "
 }
 
-/// Texts in the app that no language changes: its name, a key's name, and what is only used inside the program.
-const SAME_EVERYWHERE: [str; 7] = ["OwnPlayer", "Ctrl ", "Alt ", "Text", "Various Artists", "deep bio", "n n"]
+/// Texts in the app that no language changes: its name, the names of shops, a key's name, and what is only used inside the program.
+const SAME_EVERYWHERE: [str; 12] = ["Bandcamp", "Apple Music", "Spotify", "Deezer", "YouTube", "OwnPlayer", "Ctrl ", "Alt ", "Text", "Various Artists", "deep bio", "n n"]
 /// Files outside `app` whose names for things are shown.
 const NAMES_IN: [str; 7] = ["core/online/lineup.blood", "core/health.blood", "core/presets.blood", "core/edits.blood", "core/smart.blood", "core/online/worker.blood", "main.blood"]
 

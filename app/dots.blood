@@ -3,8 +3,8 @@
 /// Both stand by a button that may be anywhere. `App.measure_pointed` finds out between frames where that is.
 namespace ownplayer.app
 
-/// What the menu is for: the song or the album its dots belong to, or the order of the albums.
-pub enum DotsOf { Song { id: str }, Album { key: str }, Sort }
+/// What the menu is for: the song or the album its dots belong to, the order of the albums, or a suggestion.
+pub enum DotsOf { Song { id: str }, Album { key: str }, Sort, Pick { key: str } }
 
 pub enum MenuStep {
     /// Opens the menu by the button `from`, or closes it when it is open there.
@@ -23,7 +23,7 @@ pub struct Menu {
 @derive(Copy, Eq)
 enum Tip {
     Similar, List, Queue, Like, Unlike, More, Unqueue, Up, Down, Unlist
-    Previous, Play, Pause, Next, ShuffleOn, ShuffleOff, RepeatOff, RepeatAll, RepeatOne, ShowQueue, Equalizer, Mute, Unmute, Device
+    Previous, Play, Pause, Next, ShuffleOn, ShuffleOff, RepeatOff, RepeatAll, RepeatOne, ShowQueue, Equalizer, Mute, Unmute, Device, Refuse
 }
 
 fn Tip.label(p: Tip) -> str {
@@ -32,7 +32,7 @@ fn Tip.label(p: Tip) -> str {
         .Unqueue => "Remove from queue", .Up => "Move up", .Down => "Move down", .Unlist => "Remove from playlist"
         .Previous => "Previous", .Play => "Play", .Pause => "Pause", .Next => "Next", .ShuffleOn => "Shuffle on", .ShuffleOff => "Shuffle off"
         .RepeatOff => "Repeat off", .RepeatAll => "Repeat all", .RepeatOne => "Repeat one", .ShowQueue => "Queue", .Equalizer => "Equalizer"
-        .Mute => "Mute", .Unmute => "Unmute", .Device => "Play on"
+        .Mute => "Mute", .Unmute => "Unmute", .Device => "Play on", .Refuse => "Not for me"
     }
 }
 
@@ -156,7 +156,7 @@ fn menu_place(box: ui.Rect, rows: u64, w: f32, h: f32) -> (f32, f32) {
 fn dots_menu(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let .Some(m) = a.menu else { return }
     let .Some(box) = m.box else { return }
-    let (left, top) = menu_place(box, if m.of is .Sort { ALBUM_SORTS.len() } else { 3 }, a.w, a.h)
+    let (left, top) = menu_place(box, match m.of { .Sort => ALBUM_SORTS.len(), .Pick { .. } => SHOPS.len(), _ => 3 }, a.w, a.h)
     let whole = v.style(ui.Style { overlay: true })
     v.stack("menu", ui.Box { w: .Fill, h: .Fill, style: whole }) { mut v =>
         let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: unseen() })
@@ -180,6 +180,7 @@ fn dots_menu(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
                         menu_row(mut v, "shuffle", t.tr("Shuffle"), .Shuffle, t, .PlayAlbum { key: key.clone(), shuffle: true })
                         menu_row(mut v, "edit", t.tr("Edit metadata"), .Pencil, t, .Edit { step: .Album { key: key.clone() } })
                     }
+                    .Pick { key } => if a.pick_of(key) is .Some(p) { for s in SHOPS { menu_row(mut v, s.name(), t.put("Find on {1}", [s.name()]), .Search, t, .Online { step: .Visit { url: s.page(p) } }) } }
                     .Sort => for by in ALBUM_SORTS { sort_row(mut v, by, a.album_sort == by, t) }
                 }
             }

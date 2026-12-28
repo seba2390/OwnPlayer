@@ -215,6 +215,7 @@ priv fn App.clear(mut a: App, what: Doomed) needs { sql.Db, std.sys.Clock, ownpl
         .Pictures => {
             ownplayer.online.store.clear_pictures()?
             a.online.pictures = Set.new()
+            a.suggested.pictures_asked = false
             a.take_down_covers()
         }
         .Texts => {
@@ -236,6 +237,7 @@ priv fn App.start_over(mut a: App) needs { sql.Db, std.sys.Clock, ownplayer.outp
     a.open_prefs()?
     a.map.listening = false
     a.forget_online_choice()?
+    a.forget_suggestions_choice()?
     a.forget_timing_choice()?
     a.devices.chosen = ""
     ownplayer.store.set_setting("output", "")?

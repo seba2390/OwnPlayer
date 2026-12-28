@@ -1,0 +1,92 @@
+namespace ownplayer.suggest
+
+priv fn someone(id: str, fans: u64 = 1000) -> Artist { Artist { id: id.clone(), name: "Name $id", fans } }
+
+priv fn like(all: [(str, Vec<str>)]) -> Map<str, Vec<Artist>> {
+    let out: Map<str, Vec<Artist>> = Map.new()
+    for (id, others) in all { let _ = out.insert(id.clone(), [someone(o) for o in others]) }
+    out
+}
+
+priv fn seed(id: str, weight: f64) -> Seed { Seed { id: id.clone(), name: "Name $id", weight } }
+
+test "what was heard in the last week speaks loudest, and without it the plays of all time do" {
+    let old = Taste { name: "Old", songs: 20, plays: 400 }
+    let new = Taste { name: "New", songs: 5, plays: 10, lately_ms: 7_200_000 }
+    let w = weights([old.clone(), new.clone()])
+    assert w[1].0 > w[0].0 && w[1].1 && !w[0].1
+    let calm = weights([old.clone(), Taste { lately_ms: 0, ..new.clone() }])
+    assert calm[0].0 > calm[1].0 && !calm[1].1
+    assert std.f64.abs(w[0].0 + w[1].0 - 1.0) < 0.000001
+    // A few minutes don't make a week.
+    assert !weights([old, Taste { lately_ms: 300_000, ..new }])[1].1
+}
+
+test "who several favourites point to goes first, and who points back gains by it" {
+    let seeds = [seed("a", 0.5), seed("b", 0.5)]
+    let all = scores(seeds, like([("a", ["x", "both"]), ("b", ["y", "both"])]), Past {})
+    assert [s.artist.id.clone() for s in all] == ["both", "x", "y"]
+    let back = scores(seeds, like([("a", ["x"]), ("b", ["y"]), ("y", ["b"])]), Past {})
+    assert back[0].artist.id == "y"
+}
+
+test "nobody is suggested who is in the library or was refused, and who was there lately waits" {
+    let lists = like([("a", ["b", "own", "no", "lately", "like no", "new"]), ("no", ["like no"])])
+    let past = Past {}
+    let _ = past.owned.insert(ownplayer.online.text.key("Name own"))
+    let _ = past.refused.insert("no")
+    let _ = past.shown.insert("lately", 1)
+    let all = scores([seed("a", 0.6), seed("b", 0.4)], lists, past)
+    assert [s.artist.id.clone() for s in all] == ["new", "like no", "lately"]
+}
+
+test "someone everyone knows is less of a discovery" {
+    let lists: Map<str, Vec<Artist>> = Map.new()
+    let _ = lists.insert("a", [someone("star", 40_000_000), someone("known", 900_000), someone("nobody", 60)])
+    assert [s.artist.id.clone() for s in scores([seed("a", 1.0)], lists, Past {})] == ["known", "star", "nobody"]
+}
+
+test "a list has something from every side of the taste" {
+    let lists = like([("a", ["a$i" for i in 0..20u64]), ("b", ["b$i" for i in 0..20u64])])
+    let seeds = [seed("a", 0.65), seed("b", 0.35)]
+    let all = scores(seeds, lists, Past {})
+    assert all[0..8].all({ s => s.artist.id.starts_with("a") })
+    let picked = pick(all, 2, 12)
+    assert picked.len() == 12 && picked[0].artist.id == "a0" && picked.any({ s => s.artist.id == "b0" })
+}
+
+test "the reason names those who weigh the most" {
+    let seeds = [seed("a", 0.3), Seed { lately: true, ..seed("b", 0.7) }, seed("c", 0.3)]
+    let s = Score { artist: someone("x"), by: [(0, 0.3), (1, 0.01), (2, 0.2)], total: 1.0, factor: 1.0 }
+    assert why(s, seeds) == Why { reason: .Like, names: ["Name a", "Name c"] }
+    s.by[1].1 = 0.5
+    assert why(s, seeds) == Why { reason: .Lately, names: ["Name b"] }
+}
+
+priv fn song(id: str, title: str, guest: str = "") -> Song {
+    let who: Vec<(str, str)> = [("x", "X")]
+    if !guest.is_empty() { who.push((guest.clone(), "Name $guest")) }
+    Song { id: id.clone(), title: title.clone(), who }
+}
+
+test "the song to start with is a well-known one that isn't there yet, and best of all one with a favourite" {
+    let none: Set<str> = Set.new()
+    let top = [song("1", "Hit"), song("2", "Second (Live)"), song("3", "Third"), song("4", "Duet", "a")]
+    assert choose(top, "x", [], none, none) is .Some(c) && c.0.id == "1" && c.1 is .None
+    assert choose(top, "x", [seed("a", 1.0)], none, none) is .Some(d) && d.0.id == "4" && d.1 == .Some("Name a")
+    let had: Set<str> = Set.new()
+    let _ = had.insert(title_key("Hit (feat. Someone)"))
+    let shown: Set<str> = Set.new()
+    let _ = shown.insert("3")
+    assert choose(top[0..3], "x", [], had, shown) is .Some(e) && e.0.id == "2"
+    let snow = Song { album: "Everyday Is Christmas", ..song("9", "Snow") }
+    assert choose([snow, song("8", "Sun")], "x", [], none, none) is .Some(f) && f.0.id == "8"
+    assert choose(top, "someone else", [], none, none) is .None
+}
+
+test "weeks start on Monday" {
+    // 28 December 2026 was one.
+    let monday: i64 = 20_815
+    assert std.time.weekday(std.time.date(2026, 12, 28)?) is .Mon && std.time.days_from_civil(std.time.date(2026, 12, 28)?) == monday
+    assert week_of(monday - 1) + 1 == week_of(monday) && week_of(monday + 6) == week_of(monday) && week_of(-4) == week_of(-10) && week_of(-3) == 0
+}

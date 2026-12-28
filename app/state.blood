@@ -113,6 +113,7 @@ pub enum Msg {
     Edit { step: EditStep }
     /// Half a minute of a song that isn't in the library.
     Preview { step: PreviewStep }
+    Suggest { step: SuggestStep }
 }
 
 const DOUBLE_CLICK_NS: u64 = 450_000_000
@@ -212,6 +213,7 @@ pub struct App {
     pub pointed: Pointed = Pointed {}
     pub editor: Editor = Editor {}
     pub preview: Preview = Preview {}
+    pub suggested: Suggested = Suggested {}
     meter: ownplayer.listening.Meter = ownplayer.listening.Meter {}
     by_id: Map<str, u64> = Map.new()
     /// For each track, the place of its album in `albums`.
@@ -242,6 +244,7 @@ pub fn App.open() -> App needs { sql.Db, ownplayer.output.AudioOut } fails { sql
     a.lists.all = ownplayer.playlists.load()?
     a.open_online()?
     a.open_prefs()?
+    a.open_suggestions()?
     a.return_there()?
     a.look()
     a

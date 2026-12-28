@@ -55,6 +55,7 @@ priv fn App.act(
             a.tend_map()?
             a.tend_timing()?
             a.ask_again()?
+            a.tend_suggestions()?
         }
         .Resize { w, h } => {
             a.w = w
@@ -190,6 +191,7 @@ priv fn App.act(
         .Menu { step } => a.on_menu(move step)
         .Edit { step } => a.on_edit(move step)?
         .Preview { step } => a.on_preview(move step)?
+        .Suggest { step } => a.on_suggestion(move step)?
     }
 }
 
@@ -197,6 +199,7 @@ priv fn App.act(
 priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { sql.Error, ownplayer.output.Error } {
     match move item {
         .Online { item: found } => a.hear_online(move found)?
+        .Suggest { item: found } => a.hear_suggestions(move found)?
         .Sound { news } => a.hear_map(move news)?
         .Timing { news } => a.hear_timing(move news)?
         .Preview { key, tape, lost } => a.hear_preview(key, move tape, lost)?

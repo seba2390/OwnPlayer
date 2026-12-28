@@ -1,0 +1,101 @@
+/// What the suggestions need to remember: who is like whom, what was suggested when, and what is not for the
+/// listener.
+namespace ownplayer.suggest.store
+
+/// `similar.alike` and `suggestions.pick` are JSON. A list goes by
+/// the second it was `made`, and a `week` by `ownplayer.suggest.week_of`.
+pub const SCHEMA: str = """
+CREATE TABLE similar_ids (name TEXT PRIMARY KEY, id TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE similar (id TEXT PRIMARY KEY, alike TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE suggestions (made INTEGER NOT NULL, place INTEGER NOT NULL, week INTEGER NOT NULL, pick TEXT NOT NULL, PRIMARY KEY (made, place));
+CREATE TABLE not_for_me (key TEXT PRIMARY KEY, artist_id TEXT NOT NULL, at INTEGER NOT NULL);
+"""
+
+const DAY: u64 = 86_400
+/// How long it holds who is like whom, and who a name belongs to.
+const ALIKE_S: u64 = 45 * DAY
+const NAMED_S: u64 = 180 * DAY
+/// And that a name wasn't found.
+const UNNAMED_S: u64 = 21 * DAY
+
+@derive(sql.Row)
+priv struct Pair { key: str, value: str }
+
+/// The ids of the library's artists by name, "" for those Deezer doesn't have.
+pub fn ids(now: u64) -> Map<str, str> needs { sql.Db } fails { sql.Error } {
+    let (named, unnamed) = (now.saturating_sub(NAMED_S), now.saturating_sub(UNNAMED_S))
+    let out: Map<str, str> = Map.new()
+    for r in sql"SELECT name AS key, id AS value FROM similar_ids WHERE at > $named AND (id != '' OR at > $unnamed)".query_as<Pair>()? { let _ = out.insert(r.key.clone(), r.value.clone()) }
+    out
+}
+
+/// Who is like whom as it was kept, by id. Reading it is left to the worker.
+pub fn lists(now: u64) -> Vec<(str, str)> needs { sql.Db } fails { sql.Error } {
+    let from = now.saturating_sub(ALIKE_S)
+    [(r.key.clone(), r.value.clone()) for r in sql"SELECT id AS key, alike AS value FROM similar WHERE at > $from".query_as<Pair>()?]
+}
+
+pub fn keep(ids: [(str, str)], lists: [(str, str)], now: u64) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        for i in ids { let _ = tx.exec(sql"INSERT INTO similar_ids(name, id, at) VALUES(${i.0}, ${i.1}, $now) ON CONFLICT(name) DO UPDATE SET id = excluded.id, at = excluded.at")? }
+        for l in lists { let _ = tx.exec(sql"INSERT INTO similar(id, alike, at) VALUES(${l.0}, ${l.1}, $now) ON CONFLICT(id) DO UPDATE SET alike = excluded.alike, at = excluded.at")? }
+    }?
+}
+
+/// Keeps `picks` as the newest list, and forgets what is too old to matter.
+pub fn save(made: u64, week: i64, picks: [ownplayer.suggest.Pick]) needs { sql.Db } fails { sql.Error } {
+    let old = week - 30
+    sql.tx_write { mut tx =>
+        let _ = tx.exec(sql"DELETE FROM suggestions WHERE made = $made OR week < $old")?
+        for i in 0..picks.len() {
+            let text = std.json.encode(picks[i])
+            let _ = tx.exec(sql"INSERT INTO suggestions(made, place, week, pick) VALUES($made, $i, $week, $text)")?
+        }
+    }?
+}
+
+@derive(sql.Row)
+priv struct Kept { week: i64, pick: str }
+
+/// The newest list and its week.
+pub fn latest() -> Option<(i64, Vec<ownplayer.suggest.Pick>)> needs { sql.Db } fails { sql.Error } {
+    let week: Option<i64> = .None
+    let out: Vec<ownplayer.suggest.Pick> = []
+    for r in sql"SELECT week, pick FROM suggestions WHERE made = (SELECT MAX(made) FROM suggestions) ORDER BY place".query_as<Kept>()? {
+        week = .Some(r.week)
+        if move (try std.json.decode<ownplayer.suggest.Pick>(r.pick)) is .Ok(p) { out.push(p) }
+    }
+    match week { .Some(w) => .Some((w, out)), .None => .None }
+}
+
+/// Everything that was suggested, with its week, the oldest first.
+pub fn before() -> Vec<(i64, ownplayer.suggest.Pick)> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<(i64, ownplayer.suggest.Pick)> = []
+    for r in sql"SELECT week, pick FROM suggestions ORDER BY made, place".query_as<Kept>()? {
+        if move (try std.json.decode<ownplayer.suggest.Pick>(r.pick)) is .Ok(p) { out.push((r.week, p)) }
+    }
+    out
+}
+
+@derive(sql.Row)
+priv struct Refused { key: str, artist_id: str }
+
+/// What is not for the listener: the keys of the suggestions, with their artists' ids.
+pub fn refused() -> Vec<(str, str)> needs { sql.Db } fails { sql.Error } {
+    [(r.key.clone(), r.artist_id.clone()) for r in sql"SELECT key, artist_id FROM not_for_me ORDER BY at".query_as<Refused>()?]
+}
+
+pub fn refuse(p: ownplayer.suggest.Pick, now: u64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO not_for_me(key, artist_id, at) VALUES(${p.key()}, ${p.artist_id}, $now) ON CONFLICT(key) DO NOTHING".exec()?
+}
+
+pub fn allow(key: str) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM not_for_me WHERE key = $key".exec()? }
+
+pub fn allow_all() needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM not_for_me".exec()? }
+
+/// Drops the pictures of suggestions that show no more. `keep` are the keys of those that do.
+pub fn forget_pictures(keep: Set<str>) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let gone = [k.clone() for k in ownplayer.online.store.pictures()?.items_view() if k.starts_with("suggest:") && !keep.contains(k)]
+    sql.tx_write { mut tx => for k in gone { let _ = tx.exec(sql"DELETE FROM pictures WHERE key = $k")? } }?
+    gone
+}

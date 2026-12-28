@@ -1,0 +1,137 @@
+namespace ownplayer.app
+
+priv fn pick(id: str, title: str = "") -> ownplayer.suggest.Pick {
+    ownplayer.suggest.Pick { id: id.clone(), artist: "New $id", artist_id: "a$id", title: title.clone(), track: id.clone(), picture: "https://p.org/$id", why: ownplayer.suggest.Why { reason: .Like, names: ["Ann"] } }
+}
+
+priv fn many() -> Vec<ownplayer.suggest.Pick> {
+    let out = [pick("${i + 100}") for i in 0..18u64]
+    for i in 0..20u64 { out.push(pick("${i + 200}", "Song $i")) }
+    out
+}
+
+/// 28 December 2026 was a Monday.
+const MONDAY: u64 = 1_798_416_000
+
+priv fn tell_of(mut r: Rig, move item: ownplayer.online.suggest.Found) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
+    let _ = r.news.send(.Suggest { item: move item })
+    r.send(.Tick)
+}
+
+/// The job that waits for the worker, by its name.
+priv fn job(mut r: Rig) -> str {
+    let all = std.mem.take(mut r.app.suggested.ask)
+    if all.is_empty() { return "" }
+    match all[all.len() - 1] { .Make { .. } => "make", .Pictures { .. } => "pictures", .Halt => "halt" }
+}
+
+/// A clock that stands still at `at`, in seconds since 1970.
+layer Standing(at: u64): std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: at.to_i64() * 1_000_000_000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) { () }
+}
+
+test "a new list is made when a week begins, not before, and never while it is switched off" {
+    provide { std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed, std.sys.Clock.Fixed } { provide { sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        ownplayer.store.set_setting("online.chosen", "yes")?
+        provide { Standing(MONDAY - 3_600) } {
+            let r = rig()?
+            defer r.close()
+            r.send(.Suggest { step: .Switch { on: false } })
+            r.send(.Tick)
+            assert job(mut r) == "" && !r.app.suggests()
+            r.send(.Suggest { step: .Switch { on: true } })
+            r.send(.Tick)
+            assert job(mut r) == "make" && r.app.suggested.is_busy()
+            r.send(.Tick)
+            assert job(mut r) == ""
+            tell_of(mut r, .Made { week: ownplayer.suggest.week_of(20_814), picks: many() })
+            assert job(mut r) == "pictures" && r.app.suggested.artists.len() == SHOWN_ARTISTS && r.app.suggested.songs.len() == SHOWN_SONGS
+            tell_of(mut r, .PicturesEnded)
+            assert job(mut r) == "" && !r.app.suggested.is_busy()
+        }
+        provide { Standing(MONDAY + 60) } {
+            let r = Rig { app: App.open()?, decode: std.sync.Channel.new<ownplayer.worker.DecodeJob>(0), scan: std.sync.Channel.new<ownplayer.worker.ScanJob>(0), news: std.sync.Channel.new<ownplayer.worker.News>(0) }
+            defer r.close()
+            assert r.app.suggested.picks.len() == 38
+            r.send(.Tick)
+            r.send(.Tick)
+            assert job(mut r) == "make" && r.app.suggested.artists.len() == SHOWN_ARTISTS
+            tell_of(mut r, .Lost)
+            // The old list stays, and it isn't tried again at once.
+            assert r.app.suggested.lost && job(mut r) == "" && r.app.suggested.picks.len() == 38
+            r.send(.Suggest { step: .Again })
+            assert job(mut r) == "make"
+            r.send(.Suggest { step: .Switch { on: false } })
+            assert job(mut r) == "halt" && !r.app.suggested.is_busy()
+            tell_of(mut r, .Made { week: 9_000, picks: [] })
+            assert r.app.suggested.picks.len() == 38
+        }
+    } }
+}
+
+test "the last week's listening goes along by artist, and a refusal is remembered" {
+    provide { std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed, Standing(MONDAY) } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.Tick)
+        for (name, ago, ms) in [("Cedar", 3_600u64, 60_000u64), ("Birch", 7_200, 30_000), ("Aspen", WEEK_S + 60, 90_000)] {
+            ownplayer.listening.save(ownplayer.listening.Spell { track_id: ownplayer.track.stable_id("/m/$name.flac"), at: MONDAY - ago, heard_ms: ms })?
+        }
+        let all = r.app.tastes()?
+        assert all.len() == 2
+        for m in all { assert m.taste.lately_ms == (if m.key == "ann" { 90_000 } else { 0 }) && m.titles.len() == m.taste.songs }
+        r.app.suggested.on = .Some(true)
+        r.app.suggested.making = .Some((0, 1))
+        tell_of(mut r, .Made { week: 1, picks: many() })
+        r.send(.Show { page: .Suggested })
+        let first = r.app.suggested.picks[r.app.suggested.artists[0]].key()
+        r.send(.Suggest { step: .Refuse { key: first.clone() } })
+        // Another takes its place.
+        assert r.app.suggested.artists.len() == SHOWN_ARTISTS && r.app.suggested.picks[r.app.suggested.artists[0]].key() != first
+        assert App.open()?.suggested.artists == r.app.suggested.artists && ownplayer.suggest.store.refused()?.len() == 1
+        r.send(.Suggest { step: .Allow })
+        assert r.app.suggested.picks[r.app.suggested.artists[0]].key() == first && ownplayer.suggest.store.refused()?.is_empty()
+    } }
+}
+
+test "what has come into the library is no suggestion any more" {
+    provide { std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed, Standing(MONDAY) } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.suggested.on = .Some(true)
+        r.app.suggested.making = .Some((0, 1))
+        tell_of(mut r, .Made { week: 9_000, picks: [pick("1"), pick("2", "Dogwood"), pick("3", "Elm")] })
+        assert r.app.suggested.artists == [0] && r.app.suggested.songs == [1, 2]
+        let _ = r.news.send(.Tracks { tracks: [song("Dogwood", "New 2"), song("Fir", "New 1")], pictured: [], done: 1, total: 1 })
+        r.send(.Tick)
+        let _ = r.news.send(.ScanEnded { found: 5, unread: [], gone: .Remove { ids: [] } })
+        r.send(.Tick)
+        r.send(.Tick)
+        assert r.app.suggested.artists.is_empty() && r.app.suggested.songs == [2]
+    } }
+}
+
+test "the page fits its window with a list, without one, and with the menu that says where to get it" {
+    provide { std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed, Standing(MONDAY) } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let shell = ui.FakeShell {}
+        let page = ui.key("root").child("window").child("main").child("middle").child("page")
+        for with in [false, true] {
+            if with { r.app.suggested.on = .Some(true); r.app.suggested.making = .Some((0, 1)); tell_of(mut r, .Made { week: 9_000, picks: many() }) }
+            r.send(.Show { page: .Suggested })
+            for size in [(960.0f32, 620.0f32), (1280.0, 800.0), (1900.0, 1100.0)] {
+                r.send(.Resize { w: size.0, h: size.1 })
+                let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+                for _ in 0..3u64 { w.invalidate(); let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw) }
+            }
+        }
+        let _ = page
+        let p = pick("7", "A & B")
+        assert Shop.Bandcamp.page(p).starts_with("https://bandcamp.com/search?q=New") && Shop.Spotify.page(p).ends_with("A%20%26%20B") && Shop.Deezer.page(p) == "https://www.deezer.com/track/7"
+    } }
+}

@@ -1,0 +1,135 @@
+/// Wrong song details and what they should be. Some show from the library itself, such as an artist spelled two
+/// ways. Misspelled names need two sources: Deezer finds the song in spite of the mistake, and MusicBrainz has
+/// to know the corrected name and not the one in the file. How a name uses capitals is mostly the artist's own
+/// choice, so nobody is asked about that.
+namespace ownplayer.online.fixes
+
+/// A detail that was wrong. `was` is what the file says.
+@derive(Eq, Show)
+pub struct Fix { pub field: ownplayer.edits.Field, pub was: str, pub now: str }
+
+/// What can be told without asking anyone: the ids of songs, each with a correction.
+pub fn local(tracks: [ownplayer.track.Track]) -> Vec<(str, Fix)> {
+    let names = Spellings { counts: Map.new() }
+    let albums = Spellings { counts: Map.new() }
+    for t in tracks {
+        for n in ownplayer.online.artists.split(ownplayer.online.letters.compose(t.artist)) { names.add(ownplayer.online.artists.id_of(n), n) }
+        if t.album != ownplayer.track.UNKNOWN_ALBUM { albums.add(album_id(t), ownplayer.online.letters.compose(t.album)) }
+    }
+    let out: Vec<(str, Fix)> = []
+    for t in tracks {
+        let title = without_explicit(ownplayer.online.text.unescape(ownplayer.online.letters.compose(t.title)))
+        let artist = ownplayer.online.letters.compose(t.artist)
+        for n in ownplayer.online.artists.split(artist.clone()) {
+            let best = names.best(ownplayer.online.artists.id_of(n))
+            if !best.is_empty() && best != n { artist = swap(artist, n, best) }
+        }
+        let album = ownplayer.online.letters.compose(t.album)
+        let best = albums.best(album_id(t))
+        if !best.is_empty() { album = best }
+        for f in [(ownplayer.edits.Field.Title, t.title.clone(), title), (.Artist, t.artist.clone(), artist), (.Album, t.album.clone(), album)] {
+            if f.1 != f.2 && !f.2.is_empty() { out.push((t.id.clone(), Fix { field: f.0, was: f.1.clone(), now: f.2.clone() })) }
+        }
+    }
+    out
+}
+
+priv fn album_id(t: ownplayer.track.Track) -> str { "${ownplayer.online.artists.id_of(ownplayer.online.artists.without_guests(t.artist))}::${ownplayer.online.artists.id_of(t.album)}" }
+
+/// How often each name is written in each way.
+priv struct Spellings { counts: Map<str, Vec<(str, u64)>> }
+
+priv fn Spellings.add(mut s: Spellings, id: str, name: str) {
+    let all = (try s.counts.get(id)).ok() ?? []
+    if all.find_index({ x => x.0 == name }) is .Some(i) { all[i].1 += 1 } else { all.push((name.clone(), 1u64)) }
+    let _ = s.counts.insert(id.clone(), all)
+}
+
+/// The way most songs write it, or "" when there is one way only, or when others aren't rare enough to be slips.
+priv fn Spellings.best(s: Spellings, id: str) -> str {
+    let all = (try s.counts.get(id)).ok() ?? []
+    if all.len() < 2 { return "" }
+    let (top, sum): (u64, u64) = (0, 0)
+    let best = ""
+    for a in all { sum += a.1; if a.1 > top { top = a.1; best = a.0.clone() } }
+    if top * 3 >= sum * 2 { best } else { "" }
+}
+
+/// `credit` with `name` written as `best`, where it stands as a name of its own.
+priv fn swap(credit: str, name: str, best: str) -> str {
+    let from: u64 = 0
+    while from < credit.len() {
+        let .Ok(i) = try credit[from..credit.len()].find(name) else { return credit.clone() }
+        let (start, end) = (from + i, from + i + name.len())
+        if !touches(credit[0..start], true) && !touches(credit[end..credit.len()], false) { return "${credit[0..start]}$best${credit[end..credit.len()]}" }
+        from = end
+    }
+    credit.clone()
+}
+
+/// Whether `s` ends, or starts, with a letter or digit.
+priv fn touches(s: str, ends: bool) -> bool {
+    let found = false
+    for c in s.chars() { found = ownplayer.online.text.is_wordy(c); if !ends { return found } }
+    found
+}
+
+/// Shops add "(Explicit)" to a title.
+priv fn without_explicit(title: str) -> str {
+    let t = title.trim()
+    let low = std.text.ascii_lower_str(t)
+    for end in ["(album version (explicit))", "(explicit version)", "(explicit)", "[explicit]"] {
+        if low.ends_with(end) && low.len() > end.len() { return t[0..t.len() - end.len()].trim() }
+    }
+    title.clone()
+}
+
+/// How alike a misspelled name and the right one are at least, and how far their lengths may be apart.
+const ALIKE: f64 = 0.85
+const SECONDS: f64 = 3.0
+/// Shorter names than this, in letters, are too easily another name.
+const SHORTEST: u64 = 5
+
+/// The corrections to a song's title and artist that both sources stand behind.
+pub fn check(s: ownplayer.online.lyrics.Song) -> Vec<Fix> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let title = ownplayer.online.first.plain(ownplayer.online.artists.without_guests(s.title))
+    let artist = ownplayer.online.artists.without_guests(s.artist)
+    if title.is_empty() || artist.is_empty() || s.duration_ms == 0 || !s.title.starts_with(title) || !s.artist.starts_with(artist) { return [] }
+    let doc = ownplayer.online.web.json(ownplayer.online.text.url("https://api.deezer.com/search", [("q", "$artist $title"), ("limit", "10")]))?
+    let n = doc.root()
+    ownplayer.online.deezer.check(n)?
+    let better: Option<(str, str)> = .None
+    for i in 0..ownplayer.online.json.count(n, "data") {
+        if std.f64.abs(ownplayer.online.json.number(n, "data.$i.duration") - s.duration_ms.to_f64() / 1000.0) > SECONDS { continue }
+        let has = (ownplayer.online.first.plain(ownplayer.online.artists.without_guests(ownplayer.online.json.text(n, "data.$i.title"))), ownplayer.online.json.text(n, "data.$i.artist.name"))
+        if is_one(has.0, title) && is_one(has.1, artist) { return [] }
+        // One of the two has to be right already, or nothing holds the song.
+        let fits = (is_one(has.0, title) && is_slip(artist, has.1)) || (is_one(has.1, artist) && is_slip(title, has.0))
+        if better is .None && fits { better = .Some(has) }
+    }
+    let .Some(b) = better else { return [] }
+    let (old, new) = ownplayer.online.first.knows((title.clone(), artist.clone()), (b.0.clone(), b.1.clone()))?
+    if old || !new { return [] }
+    if is_one(b.0, title) { [Fix { field: .Artist, was: s.artist.clone(), now: "${b.1}${s.artist[artist.len()..s.artist.len()]}" }] } else { [Fix { field: .Title, was: s.title.clone(), now: "${b.0}${s.title[title.len()..s.title.len()]}" }] }
+}
+
+/// A name as it is spelled, whatever its capitals and apostrophes look like.
+pub fn spelled(s: str) -> str { std.text.lower(ownplayer.online.artists.clean(s)).replace("’", "'").replace("‘", "'").replace("`", "'") }
+
+priv fn is_one(a: str, b: str) -> bool { spelled(a) == spelled(b) }
+
+/// Whether `right` could be what `ours` was meant to be. Names with other numbers are other names: "Part 1" and
+/// "Part 2".
+priv fn is_slip(ours: str, right: str) -> bool {
+    let (a, b) = (spelled(ours), spelled(right))
+    if std.num.min(a.char_count(), b.char_count()) < SHORTEST || digits(a) != digits(b) { return false }
+    // Spaces and signs are part of the spelling, but add nothing to how unlike two names are.
+    let (x, y) = (ownplayer.online.text.key(a).replace(" ", ""), ownplayer.online.text.key(b).replace(" ", ""))
+    x == y || (!x.contains(y) && !y.contains(x) && ownplayer.online.text.similarity(x, y) >= ALIKE)
+}
+
+priv fn digits(s: str) -> str {
+    let out = ""
+    for c in s.chars() { if c >= '0' && c <= '9' { out.push_char(c) } }
+    out
+}

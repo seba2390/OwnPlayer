@@ -1,0 +1,42 @@
+namespace ownplayer.online.fixes
+
+priv fn track(move id: str, move title: str, move artist: str, move album: str) -> ownplayer.track.Track { ownplayer.track.Track { path: "/$id", id, format: "flac", size: 1, title, artist, album } }
+
+test "the library tells which spelling is meant, and leaves alone what it can't" {
+    let all = [
+        track("1", "One (Explicit)", "Outkast", "Aquemini"), track("2", "Two", "OutKast", "Aquemini"), track("3", "Three", "OutKast feat. Jose\u{301}", "aquemini")
+        track("4", "Four", "Pinder", "X"), track("5", "Five", "Pind & Pinder", "Y"), track("6", "Six", "PIND", "Z"), track("7", "Seven", "PIND", "Z")
+    ]
+    let found = ["${f.0} ${f.1.field.key()} ${f.1.now}" for f in local(all)]
+    assert found.contains("1 title One") && found.contains("1 artist OutKast") && found.contains("3 artist OutKast feat. José") && found.contains("3 album Aquemini")
+    assert found.contains("5 artist PIND & Pinder") && found.len() == 5
+}
+
+const DEEZER: str = "https://api.deezer.com/search?"
+const MB: str = "https://musicbrainz.org/ws/2/recording"
+
+priv fn hit(title: str, artist: str, seconds: u64) -> str { "{\"data\":[{\"title\":\"$title\",\"duration\":$seconds,\"artist\":{\"name\":\"$artist\"}}]}" }
+
+priv fn known(title: str, artist: str) -> str { "{\"recordings\":[{\"title\":\"$title\",\"artist-credit\":[{\"name\":\"$artist\"}]}]}" }
+
+priv fn found(move title: str, move artist: str, move says: str, move mb: str) -> Vec<Fix> fails { ownplayer.online.web.Unreachable } {
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([(DEEZER, 200, says), (MB, 200, mb)]) } {
+        check(ownplayer.online.lyrics.Song { title, artist, duration_ms: 177_000 })?
+    }
+}
+
+test "a misspelled name is corrected when both sources agree" {
+    let (right, by) = ("Fluorescent Adolescent", "Arctic Monkeys")
+    assert found("Flourescent Adolescent (Remastered)", by.clone(), hit(right, by, 178), known(right, by))? == [Fix { field: .Title, was: "Flourescent Adolescent (Remastered)", now: "Fluorescent Adolescent (Remastered)" }]
+    assert found("Yes Im Changing", "Tame Impala", hit("Yes I'm Changing", "Tame Impala", 177), known("Yes I’m Changing", "Tame Impala"))? == [Fix { field: .Title, was: "Yes Im Changing", now: "Yes I'm Changing" }]
+    assert found(right.clone(), "Artic Monkeys feat. X", hit(right, by, 177), known(right, by))? == [Fix { field: .Artist, was: "Artic Monkeys feat. X", now: "Arctic Monkeys feat. X" }]
+}
+
+test "a name stays when the sources don't agree, or only its style differs" {
+    // MusicBrainz knows both spellings, so ours is one of the artist's own.
+    assert found("Thankyou", "Dido", hit("Thank You", "Dido", 177), known("Thankyou", "Dido"))?.is_empty()
+    assert found("ocean eyes", "Billie Eilish", hit("Ocean Eyes", "Billie Eilish", 177), known("Ocean Eyes", "Billie Eilish"))?.is_empty()
+    assert found("Honey Part 1", "Someone", hit("Honey Part 2", "Someone", 177), known("Honey Part 2", "Someone"))?.is_empty()
+    assert found("Flourescent Adolescent", "Arctic Monkeys", hit("Fluorescent Adolescent", "Arctic Monkeys", 240), known("Fluorescent Adolescent", "Arctic Monkeys"))?.is_empty()
+    assert found("I Need a Win", "Mamas Gun", hit("I Need a Girl", "Diddy", 177), known("I Need a Girl", "Diddy"))?.is_empty()
+}

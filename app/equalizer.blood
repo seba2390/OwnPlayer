@@ -1,0 +1,170 @@
+/// The equalizer: a small window over the player, with the listener's profiles, a slider for each band and what
+/// they do to the sound. Everything behind it goes on working.
+namespace ownplayer.app
+
+const FADER_H: f32 = 128.0
+const CURVE_H: f32 = 56.0
+const CURVE_POINTS: u64 = 120
+const EQ_W: f32 = 600.0
+const EQ_PAD: f32 = 18.0
+/// Between the window's edge or the bar and the equalizer.
+const EQ_OFF: f32 = 14.0
+/// What is inside the plates has this much room.
+const EQ_IN: f32 = EQ_W - EQ_PAD * 2.0 - 20.0
+/// More lines of profiles than this scroll.
+const EQ_LINES: u64 = 2
+const EQ_LINE: f32 = 42.0
+/// Below this height the curve is left out, so the equalizer covers less.
+const LOW_WINDOW: f32 = 680.0
+
+fn equalizer(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if !a.equalizing { return }
+    // The full-screen player has its button at the top, the other pages at the bottom.
+    let under = a.at.page is .Player
+    let place = ui.Insets { left: 0.0, top: if under { TOP_BAR } else { 0.0 }, right: EQ_OFF, bottom: if under { 0.0 } else { BAR_H + EQ_OFF } }
+    v.col("equalizer", ui.Box { w: .Fill, h: .Fill, align: .End, justify: if under { .Start } else { .End }, pad: place }) { mut v =>
+        let st = v.style(ui.Style {
+            overlay: true, radius: 20.0, bg: .Some(ownplayer.themes.ink(t.page)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), pad: ui.Insets.all(EQ_PAD)
+            shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: 0.28
+        })
+        v.col("card", ui.Box { w: .Fixed { pt: EQ_W }, h: .Hug, gap: 12.0, style: st }) { mut v =>
+            if a.lists.popup is .None { v.key(.Escape, ui.Mods {}, .Equalize { step: if a.naming is .Some(_) { .CancelName } else { .Show { on: false } } }) }
+            v.row("top", ui.Box { h: .Fixed { pt: 32.0 }, gap: 12.0, align: .Center }) { mut v =>
+                words(mut v, "title", t.tr("Equalizer"), .Fill, 18.0, ui.FACE_BOLD, t.text)
+                toggle(mut v, "switch", t.tr("Equalizer"), a.presets.now.on, t, .Equalize { step: .Switch })
+                icon_button(mut v, "close", t.tr("Close"), .Close, 15.0, t.soft, t, .Equalize { step: .Show { on: false } })
+            }
+            profiles(a, t, mut v)
+            bands(a, t, mut v)
+            profile_line(a, t, mut v)
+        }
+    }
+}
+
+/// A slider for each band, with the curve they make in the same columns under them.
+priv fn bands(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let s: view ownplayer.equalizer.Settings = a.presets.now
+    let panel = v.style(ui.Style { radius: 14.0, bg: .Some(ownplayer.themes.ink(t.bar)), pad: ui.Insets.xy(10.0, 12.0), border_w: if t.bar == t.page { 1.0 } else { 0.0 }, border: .Some(ownplayer.themes.ink(t.line)) })
+    v.col("bands", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: panel }) { mut v =>
+        v.row("sliders", ui.Box { h: .Hug }) { mut v =>
+            for i in 0..ownplayer.equalizer.BANDS {
+                v.col_ix(i, ui.Box { w: .Fixed { pt: EQ_IN / ownplayer.equalizer.BANDS.to_f32() }, h: .Hug, align: .Center, gap: 5.0 }) { mut v =>
+                    let label = hertz(ownplayer.equalizer.CENTRES_HZ[i])
+                    centred(mut v, "gain", t.tongue.decimal(signed(s.gains_db[i])), ui.FACE_SEMIBOLD, t.text)
+                    fader(mut v, "fader", t.put("{1} hertz", ["$label"]), place_of(s.gains_db[i]), s.gains_db[i], FADER_H, t, |r: f32, done: bool| -> Msg { .Equalize { step: .Band { index: i, ratio: r, done } } })
+                    centred(mut v, "label", label, ui.FACE_REGULAR, t.soft)
+                }
+            }
+        }
+        if a.h >= LOW_WINDOW { curve(s, EQ_IN, t, mut v) }
+    }
+}
+
+/// The name of a new profile while it is typed, or else what can be done with the chosen one, and the preamp.
+priv fn profile_line(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.row("last", ui.Box { h: .Fixed { pt: 38.0 }, gap: 8.0, align: .Center }) { mut v =>
+        if a.naming is .Some(name) {
+            field(mut v, "name", t.tr("Name of the profile"), name, .Fill, t, |move text: str| -> Msg { .Equalize { step: .Name { text } } })
+            v.on_key(.Enter, ui.Mods {}, .Equalize { step: .SaveAs })
+            v.on_key(.Escape, ui.Mods {}, .Equalize { step: .CancelName })
+            filled_button(mut v, "keep", t.tr("Save"), t, .Equalize { step: .SaveAs })
+            plain_button(mut v, "cancel", t.tr("Cancel"), t, .Equalize { step: .CancelName })
+            return
+        }
+        let chosen = a.presets.selected.clone()
+        let own = a.presets.is_custom(chosen)
+        if own && a.presets.is_edited() { filled_button(mut v, "save", t.tr("Save changes"), t, .Equalize { step: .Save }) }
+        pill(mut v, "new", t.tr("Save as profile"), .Some(.Plus), !own && a.presets.is_edited(), 38.0, t, .Equalize { step: .Name { text: "" } })
+        if own { plain_button(mut v, "drop", t.tr("Delete"), t, .Equalize { step: .Drop { id: chosen } }) }
+        else if a.presets.is_edited() || a.presets.is_changed(chosen) { plain_button(mut v, "drop", t.tr("Reset"), t, .Equalize { step: .Drop { id: chosen } }) }
+        v.space()
+        words(mut v, "preamp", t.tr("Preamp"), .Hug, 13.0, ui.FACE_REGULAR, t.soft)
+        slider(mut v, "slide", t.tr("Preamp"), place_of(a.presets.now.preamp_db), 0.5 / 24.0, 84.0, t, |r: f32, done: bool| -> Msg { .Equalize { step: .Preamp { ratio: r, done } } })
+        words_right(mut v, "value", "${t.tongue.decimal(signed(a.presets.now.preamp_db))} dB", 58.0, 13.0, t.soft)
+    }
+}
+
+/// The profiles, as many in a line as fit.
+priv fn profiles(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let all = a.presets.all()
+    let lines = lines_of([chip_w(preset_name(a, p)) for p in all], EQ_W - EQ_PAD * 2.0)
+    scroller(a, mut v, "profiles", ui.Box { w: .Fill, h: .Fixed { pt: std.num.min(lines.len(), EQ_LINES).to_f32() * EQ_LINE } }, BAR_BESIDE, true) { mut v =>
+        for l in 0..lines.len() {
+            v.row_ix(l, ui.Box { h: .Fixed { pt: EQ_LINE }, gap: 8.0, align: .Center }) { mut v =>
+                for k in lines[l].0..lines[l].1 { chip(a, all[k], t, mut v) }
+            }
+        }
+    }
+}
+
+/// Which of the things `wide` stand on each line of `room`, as the first and the one after the last.
+fn lines_of(wide: [f32], room: f32) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let first: u64 = 0
+    let x: f32 = 0.0
+    for k in 0..wide.len() {
+        if k > first && x + wide[k] > room { out.push((first, k)); first = k; x = 0.0 }
+        x += wide[k] + 8.0
+    }
+    if first < wide.len() { out.push((first, wide.len())) }
+    out
+}
+
+/// "125" or "2k".
+fn hertz(hz: f32) -> str { if hz >= 1000.0 { "${(hz / 1000.0).to_u64()}k" } else { "${hz.to_u64()}" } }
+
+/// "+4.5", "0.0" or "-3.0". Gains come in half steps.
+fn signed(db: f32) -> str {
+    let halves = std.f32.round(std.f32.abs(db) * 2.0).to_u64()
+    let sign = if halves == 0 { "" } else if db < 0.0 { "-" } else { "+" }
+    "$sign${halves / 2}.${halves % 2 * 5}"
+}
+
+/// Wide enough for the name, give or take: letters are about 8 points in this size.
+priv fn chip_w(name: str) -> f32 { 34.0 + std.num.min(name.char_count(), 24).to_f32() * 8.0 }
+
+/// A built-in preset's name is translated; the listener's own is as they wrote it.
+priv fn preset_name(a: App, p: ownplayer.presets.Preset) -> str { if a.presets.is_custom(p.id) { p.name.clone() } else { a.theme.tr(p.name) } }
+
+priv fn chip(a: App, p: ownplayer.presets.Preset, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let on = a.presets.selected == p.id
+    let st = feel(mut v, p.id, t, ui.Style {
+        corners: .Capsule, bg: .Some(if on { ownplayer.themes.ink(t.accent) } else { ui.Color.clear() })
+        border_w: 1.0, border: .Some(ownplayer.themes.ink(if on { t.accent } else { t.line })), font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center)
+        color: .Some(ownplayer.themes.ink(if on { t.on_accent } else { t.text })), pad: ui.Insets.xy(8.0, 0.0), text_trim: .Cap
+    })
+    v.button_box(p.id, preset_name(a, p), .Fixed { pt: chip_w(preset_name(a, p)) }, .Fixed { pt: 36.0 }, st, .Equalize { step: .Choose { id: p.id.clone() } })
+    v.describe(if on { ui.SELECTED } else { 0 }, "")
+}
+
+/// Where a new profile's name is typed.
+pub fn preset_name_id() -> ui.Id { ui.key("root").child("equalizer").child("card").child("last").child("name") }
+
+/// What the filters really do to each frequency. A column is an octave, so the curve lines up with the sliders.
+priv fn curve(s: ownplayer.equalizer.Settings, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let limit = ownplayer.equalizer.MAX_DB
+    v.canvas_static("curve", ui.Size { w, h: CURVE_H }) { mut c =>
+        let faint = ui.canvas.StrokeStyle { width: 1.0, ink: ownplayer.themes.ink(t.line) }
+        for k in 0..3u64 {
+            let y = 1.0 + (CURVE_H - 2.0) * k.to_f32() / 2.0
+            c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(w, y), faint)
+        }
+        let pen = ui.canvas.StrokeStyle { width: 2.4, ink: ownplayer.themes.ink(if s.on { t.accent } else { t.soft }) }
+        let columns = ownplayer.equalizer.BANDS.to_f32()
+        let last = ui.canvas.Pt.new(0.0, 0.0)
+        for k in 0..=CURVE_POINTS {
+            let x = k.to_f32() / CURVE_POINTS.to_f32()
+            let hz = 32.0 * std.f32.pow(2.0, x * columns - 0.5)
+            let db = std.num.clamp(ownplayer.equalizer.response_db(s, hz), -limit, limit)
+            let at = ui.canvas.Pt.new(x * w, 2.0 + (CURVE_H - 4.0) * (0.5 - db / limit / 2.0))
+            if k > 0 { c.line(last, at, pen) }
+            last = at
+        }
+    }
+    v.decorative()
+}
+
+priv fn centred(mut v: ui.View<Msg>, key: str, text: str, weight: u8, rgb: u32) {
+    let st = v.style(ui.Style { font: ui.Font.aligned(13.0, weight, .Center), color: .Some(ownplayer.themes.ink(rgb)) })
+    v.text_box(key, text, .Fill, .Fixed { pt: 18.0 }, st)
+}

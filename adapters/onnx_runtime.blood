@@ -1,0 +1,66 @@
+/// NOT NATIVE: runs Meta's Omnilingual ASR (300 million weights, Apache 2.0) through ONNX Runtime (MIT). It
+/// writes down what it hears letter by letter, in 1,600 languages, and here only tells when it hears them.
+/// Both are downloaded on request; see core/timing/download.blood. Replace with a layer that runs the
+/// network in Blood, as core/sound/clmr.blood does for the sound map. Only `main` names this layer.
+namespace ownplayer.listener
+
+shareable extern service NativeOrt {
+    fn open(library: [u8], model: [u8], threads: u32) -> i32 = "op_listen_open"
+    fn hear(samples: [f32], letters: [u32], mut out: [f32]) -> i64 = "op_listen_hear"
+    fn why(mut out: [u8]) -> u64 = "op_listen_why"
+    fn close() = "op_listen_close"
+}
+
+const RATE: u32 = 16_000
+const STEP_MS: u64 = 20
+/// Stands for a letter the model doesn't have.
+const NOT_A_TOKEN: u32 = 4_294_967_295
+
+/// `threads` leaves the rest of the computer to the listener's music.
+pub layer Listener.Omnilingual(move folder: str, threads: u32): Listener needs { std.sys.Fs, NativeOrt } {
+    let tokens: std.sync.Mutex<Map<str, u32>> = std.sync.Mutex.new<Map<str, u32>>(Map.new())
+    defer drop_tokens(move tokens)
+
+    fn model() -> Model { Model { provider: "omnilingual", version: "300m-ctc-int8-v1", rate: RATE, step_ms: STEP_MS, late_ms: 20 } }
+    fn is_here() -> bool {
+        for name in [LIBRARY, NETWORK, TOKENS] { if !(std.sys.Fs.exists(std.path.join(folder, name)) ?? false) { return false } }
+        true
+    }
+    fn open() fails { Unavailable } {
+        let text = try { std.sys.Fs.read_text(std.path.join(folder, TOKENS))? } catch { _ => fail Unavailable { why: "the list of letters is missing" } }
+        let read = numbers(text)
+        std.sync.Mutex.with(tokens) { mut all: Map<str, u32> => all = read.clone() }
+        if NativeOrt.open(std.bytes.of_str(std.path.join(folder, LIBRARY)), std.bytes.of_str(std.path.join(folder, NETWORK)), threads) != 0 { fail Unavailable { why: reason() } }
+    }
+    fn hear(samples: [f32], letters: [str]) -> Vec<f32> fails { Unavailable } {
+        // Its first number is silence.
+        let ids: Vec<u32> = [0]
+        std.sync.Mutex.with(tokens) { mut all: Map<str, u32> => for l in letters { ids.push(all.get(l) ?? NOT_A_TOKEN) } }
+        let width = ids.len() + 1
+        let out: Vec<f32> = Vec.filled((samples.len() / (RATE.to_u64() / 1_000 * STEP_MS) + 2) * width, 0.0)
+        let steps = NativeOrt.hear(samples, ids, mut out)
+        if steps < 0 { fail Unavailable { why: reason() } }
+        out.truncate(steps.to_u64() * width)
+        out
+    }
+    fn close() { NativeOrt.close() }
+}
+
+priv fn drop_tokens(move tokens: std.sync.Mutex<Map<str, u32>>) { let _ = std.sync.Mutex.into_inner(move tokens) }
+
+priv fn reason() -> str needs { NativeOrt } {
+    let room: Vec<u8> = Vec.filled(512, 0u8)
+    let n = std.num.min(NativeOrt.why(mut room), room.len())
+    std.text.from_utf8_lossy(room[0..n])
+}
+
+/// Each line of the model's list is a token, a space and its number. The space itself is a token too.
+priv fn numbers(text: str) -> Map<str, u32> {
+    let out: Map<str, u32> = Map.new()
+    for l in text.lines() {
+        let Ok(cut) = try l.rfind(" ") else { continue }
+        let n: Option<u32> = try std.num.parse_u32(l[cut + 1..l.len()])
+        if n is .Some(id) { let _ = out.insert(l[0..cut].clone(), id) }
+    }
+    out
+}

@@ -23,14 +23,16 @@ pub struct Cover { pub data: Vec<u8>, pub url: str }
 /// How sure a match has to be when no name is exactly right.
 const SURE: f64 = 0.86
 
-/// The genre and year, asking further sources only for what is missing.
-pub fn facts(a: Album) -> Facts needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
-    gather(a, |f: Facts| -> bool { !f.genre.is_empty() && f.year > 0 })?
+/// The genre and year, asking further sources only for what is missing. `since` is the year when it is known
+/// already, or 0.
+pub fn facts(a: Album, since: u64) -> Facts needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    gather(a, since, |f: Facts| -> bool { !f.genre.is_empty() && f.year > 0 })?
 }
 
-/// The cover, from the first source whose picture arrives.
-pub fn cover(a: Album) -> Option<Cover> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+/// The cover, from the first source whose picture arrives. `known` are addresses that `facts` came across.
+pub fn cover(a: Album, known: [str]) -> Option<Cover> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
     let trouble: Option<ownplayer.online.web.Unreachable> = .None
+    for url in known { if (try ownplayer.online.web.picture(url)) is .Ok(.Some(data)) { return .Some(Cover { data: data.clone(), url: url.clone() }) } }
     for source in SOURCES {
         match try { cover_from(source, a)? } {
             .Ok(found) => if found is .Some(c) { return .Some(c) }
@@ -53,14 +55,15 @@ priv enum Source { Itunes, Deezer, AudioDb }
 
 const SOURCES: [Source; 3] = [.Itunes, .Deezer, .AudioDb]
 
-priv fn gather(a: Album, enough: Facts -> bool) -> Facts needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
-    let all = Facts {}
+priv fn gather(a: Album, since: u64, enough: Facts -> bool) -> Facts needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let all = Facts { year: since }
     let trouble: Option<ownplayer.online.web.Unreachable> = .None
     for source in SOURCES {
         match try ask(source, a) {
             .Ok(f) => {
                 if all.genre.is_empty() { all.genre = f.genre.clone() }
                 if all.year == 0 { all.year = f.year }
+                for c in f.covers { all.covers.push(c.clone()) }
                 if enough(all) { return all }
             }
             .Err(e) => trouble = .Some(e)

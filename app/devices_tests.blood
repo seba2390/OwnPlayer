@@ -1,0 +1,103 @@
+namespace ownplayer.app
+
+service Desk {
+    /// Plugs a device in, or pulls it out.
+    fn put(name: str, there: bool)
+    /// The system takes the sound to `name` by itself.
+    fn take_to(name: str)
+    fn is_quiet() -> bool
+    fn opened() -> u64
+}
+
+struct DeskState { there: Vec<str> = ["Speakers", "AirPods"], chosen: str = "", now: str = "", lost: bool = false, moved: bool = false, opened: u64 = 0 }
+
+/// A sound card with headphones that come and go. The system's own choice is the speakers.
+layer Plugs: Desk, ownplayer.output.AudioOut {
+    let state: std.sync.Mutex<DeskState> = std.sync.Mutex.new(DeskState {})
+    fn put(name: str, there: bool) {
+        state.with { mut s =>
+            s.there = [n.clone() for n in s.there if n != name]
+            if there { s.there.push(name.clone()) } else if s.now == name { s.lost = true }
+        }
+    }
+    fn take_to(name: str) { state.with { mut s => s.now = name.clone(); s.moved = true; s.lost = false } }
+    fn is_quiet() -> bool { state.with { mut s => s.moved } }
+    fn opened() -> u64 { state.with { mut s => s.opened } }
+    fn open(_rate: u32) fails { ownplayer.output.Error } { state.with { mut s => s.now = if s.there.contains(s.chosen) { s.chosen.clone() } else { "Speakers" }; s.lost = false; s.moved = false; s.opened += 1 } }
+    fn write(samples: [f32]) -> u64 { samples.len() / 2 }
+    fn played() -> u64 { 0 }
+    fn delay_ms() -> u64 { 0 }
+    fn set_mix(_mix: ownplayer.output.Mix) {}
+    fn set_running(_running: bool) fails { ownplayer.output.Error } {}
+    fn flush() fails { ownplayer.output.Error } {}
+    fn outputs() -> Vec<ownplayer.output.Output> { state.with { mut s => [ownplayer.output.Output { name: n.clone(), worn: n == "AirPods", usual: n == "Speakers" } for n in s.there] } }
+    fn current() -> str { state.with { mut s => s.now.clone() } }
+    fn choose(name: str) { state.with { mut s => s.chosen = name.clone() } }
+    fn lost() -> bool { state.with { mut s => s.lost } }
+    fn moved() -> bool { state.with { mut s => s.moved } }
+    fn settle() { state.with { mut s => s.moved = false } }
+    fn close() {}
+}
+
+test "music pauses when its headphones go, and they are used again when they are back" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, Plugs, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.Device { step: .Show { on: true } })
+        r.send(.Tick)
+        assert r.app.devices.open && r.app.devices.all.len() == 2
+        r.send(.PlayRow { row: 0 })
+        let _ = r.decode_next()
+        r.send(.Tick)
+        r.send(.Output { name: "AirPods" })
+        assert r.app.player.playing && r.app.devices.active() is .Some(o) && o.worn
+        Desk.put("AirPods", false)
+        r.send(.Tick)
+        assert !r.app.player.playing && r.app.devices.now == "Speakers" && r.app.devices.chosen == "AirPods"
+        // Back again: chosen, but silent until play is pressed.
+        Desk.put("AirPods", true)
+        r.app.devices.looked = 0
+        r.send(.Tick)
+        assert r.app.devices.now == "AirPods" && !r.app.player.playing
+    } }
+}
+
+test "the system may take the music to another device, but not away from headphones that are gone" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, Plugs, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.PlayRow { row: 0 })
+        let _ = r.decode_next()
+        r.send(.Tick)
+        let opened = Desk.opened()
+        Desk.take_to("AirPods")
+        r.send(.Tick)
+        assert r.app.player.playing && r.app.devices.now == "AirPods" && !Desk.is_quiet()
+        Desk.put("AirPods", false)
+        Desk.take_to("Speakers")
+        r.send(.Tick)
+        assert !r.app.player.playing && r.app.devices.now == "Speakers" && !Desk.is_quiet() && Desk.opened() == opened
+    } }
+}
+
+test "the menu lays out on every kind of page, and shares its corner with the equalizer" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, Plugs, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.Equalize { step: .Show { on: true } })
+        r.send(.Device { step: .Show { on: true } })
+        assert !r.app.equalizing
+        r.send(.Tick)
+        let shell = ui.FakeShell {}
+        for page in [Page.Songs, .Player] {
+            r.app.go(page, "")
+            let w = ui.Scene.open<Msg>(64, 960.0, 620.0)
+            r.send(.Resize { w: 960.0, h: 620.0 })
+            let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+            let .Some(card) = w.rect_of(ui.key("root").child("play_on").child("over").child("place").child("card")) else { assert false; return }
+            assert card.x >= 0.0 && card.x + card.w <= 960.0 && card.y >= 0.0 && card.y + card.h <= 620.0
+        }
+        r.send(.Equalize { step: .Show { on: true } })
+        assert !r.app.devices.open
+    } }
+}

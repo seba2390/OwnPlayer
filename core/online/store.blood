@@ -12,6 +12,20 @@ CREATE TABLE artist_profiles (artist_id TEXT PRIMARY KEY, profile TEXT NOT NULL,
 CREATE TABLE lookups (kind TEXT NOT NULL, key TEXT NOT NULL, again_at INTEGER NOT NULL, PRIMARY KEY (kind, key));
 """
 
+/// Later: who is to be named under a song's lyrics, a line each with a text, a tab and a page. More sites are
+/// asked from here on, so what wasn't found is looked for again.
+pub const CREDITS: str = """
+ALTER TABLE song_lyrics ADD COLUMN credit TEXT NOT NULL DEFAULT '';
+DELETE FROM lookups WHERE kind = 'lyrics';
+"""
+
+/// Later: details that were wrong in files, with what they should be. One that was undone stays, so it isn't
+/// made again. Covers that a source only refused to send used to count as missing.
+pub const FIXES: str = """
+CREATE TABLE song_fixes (track_id TEXT NOT NULL, field TEXT NOT NULL, was TEXT NOT NULL, now TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (track_id, field));
+DELETE FROM lookups WHERE kind = 'cover';
+"""
+
 // Pictures are filed under what they show.
 
 pub fn album_key(a: ownplayer.online.albums.Album) -> str { "album:${a.key()}" }
@@ -38,15 +52,22 @@ priv fn keys(rows: [KeyRow]) -> Set<str> {
 // Lyrics
 
 @derive(sql.Row)
-priv struct WordsRow { words: str, timed: str }
+priv struct WordsRow { words: str, timed: str, credit: str }
 
 pub fn lyrics(track: str) -> Option<ownplayer.online.lyrics.Words> needs { sql.Db } fails { sql.Error } {
-    let row = sql"SELECT words, timed FROM song_lyrics WHERE track_id = $track".query_opt<WordsRow>()?
-    match row { .Some(r) => .Some(ownplayer.online.lyrics.Words { plain: r.words.clone(), synced: r.timed.clone() }), .None => .None }
+    let row = sql"SELECT words, timed, credit FROM song_lyrics WHERE track_id = $track".query_opt<WordsRow>()?
+    match row { .Some(r) => .Some(ownplayer.online.lyrics.Words { plain: r.words.clone(), synced: r.timed.clone(), credit: credit_of(r.credit) }), .None => .None }
 }
 
 pub fn save_lyrics(track: str, w: ownplayer.online.lyrics.Words) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"INSERT INTO song_lyrics(track_id, words, timed) VALUES($track, ${w.plain}, ${w.synced}) ON CONFLICT(track_id) DO UPDATE SET words = excluded.words, timed = excluded.timed".exec()?
+    let credit = std.text.join(["${c.0.replace("\t", " ").replace("\n", " ")}\t${c.1}" for c in w.credit], "\n")
+    let _ = sql"INSERT INTO song_lyrics(track_id, words, timed, credit) VALUES($track, ${w.plain}, ${w.synced}, $credit) ON CONFLICT(track_id) DO UPDATE SET words = excluded.words, timed = excluded.timed, credit = excluded.credit".exec()?
+}
+
+priv fn credit_of(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for l in text.lines() { if (try l.find("\t")) is .Ok(tab) { out.push((l[0..tab].clone(), l[tab + 1..l.len()].clone())) } }
+    out
 }
 
 /// The songs that have lyrics.
@@ -95,6 +116,34 @@ pub fn save_edits(track: str, e: ownplayer.edits.Edits) needs { sql.Db } fails {
     }?
 }
 
+// Corrections
+
+@derive(sql.Row)
+priv struct FixRow { track_id: str, field: str, was: str, now: str }
+
+/// Every correction that holds, by the song.
+pub fn fixes() -> Vec<(str, ownplayer.online.fixes.Fix)> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<(str, ownplayer.online.fixes.Fix)> = []
+    for r in sql"SELECT track_id, field, was, now FROM song_fixes WHERE undone = 0 ORDER BY track_id, field".query_as<FixRow>()? {
+        if ownplayer.edits.from_key(r.field) is .Some(field) { out.push((r.track_id.clone(), ownplayer.online.fixes.Fix { field, was: r.was.clone(), now: r.now.clone() })) }
+    }
+    out
+}
+
+/// Keeps corrections. One that was undone stays undone, until the file says something else. Those from `sources`
+/// go before what the library itself suggests.
+pub fn save_fixes(all: [(str, ownplayer.online.fixes.Fix)], sources: bool) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        for f in all {
+            let _ = tx.exec(sql"INSERT INTO song_fixes(track_id, field, was, now) VALUES(${f.0}, ${f.1.field.key()}, ${f.1.was}, ${f.1.now}) ON CONFLICT(track_id, field) DO UPDATE SET was = excluded.was, now = excluded.now, undone = 0 WHERE song_fixes.was != excluded.was OR ($sources AND song_fixes.undone = 0)")?
+        }
+    }?
+}
+
+pub fn undo_fix(track: str, field: ownplayer.edits.Field) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE song_fixes SET undone = 1 WHERE track_id = $track AND field = ${field.key()}".exec()?
+}
+
 // Artists
 
 @derive(sql.Row)
@@ -124,9 +173,12 @@ pub fn profile(artist: str, now: u64) -> Option<(ownplayer.online.profile.Profil
 
 const DAY: u64 = 86_400
 
-/// A full profile keeps for a month, one with gaps for a week, one that was cut short for an hour.
+/// How long to leave a source that was busy.
+pub const CUT_SHORT: u64 = 300
+
+/// A full profile keeps for a month, one with gaps for a week, one that was cut short for five minutes.
 pub fn save_profile(p: ownplayer.online.profile.Profile, cut_short: bool, now: u64) needs { sql.Db } fails { sql.Error } {
-    let stale = now + (if cut_short { 3_600u64 } else if p.is_complete() { 30 * DAY } else { 7 * DAY })
+    let stale = now + (if cut_short { CUT_SHORT } else if p.is_complete() { 30 * DAY } else { 7 * DAY })
     let text = std.json.encode(p)
     let _ = sql"INSERT INTO artist_profiles(artist_id, profile, stale_at) VALUES(${p.id}, $text, $stale) ON CONFLICT(artist_id) DO UPDATE SET profile = excluded.profile, stale_at = excluded.stale_at".exec()?
 }
@@ -141,14 +193,27 @@ pub fn with_word_times() -> Set<str> needs { sql.Db } fails { sql.Error } { keys
 
 /// How long to leave it before looking again.
 const MISSED: u64 = 30 * DAY
+/// The same when not everyone could be asked.
+const MISSED_PARTLY: u64 = 2 * DAY
 
 pub fn miss(kind: str, key: str, now: u64) needs { sql.Db } fails { sql.Error } {
-    let again = now + MISSED
+    leave(kind, key, now + MISSED)?
+}
+
+pub fn miss_partly(kind: str, key: str, now: u64) needs { sql.Db } fails { sql.Error } { leave(kind, key, now + MISSED_PARTLY)? }
+
+priv fn leave(kind: str, key: str, again: u64) needs { sql.Db } fails { sql.Error } {
     let _ = sql"INSERT INTO lookups(kind, key, again_at) VALUES($kind, $key, $again) ON CONFLICT(kind, key) DO UPDATE SET again_at = excluded.again_at".exec()?
 }
 
 /// What isn't worth looking for yet.
 pub fn missed(kind: str, now: u64) -> Set<str> needs { sql.Db } fails { sql.Error } { keys(sql"SELECT key FROM lookups WHERE kind = $kind AND again_at > $now".query_as<KeyRow>()?) }
+
+/// Forgets the misses of one kind, when there are new places to look.
+pub fn forget_missed(kind: str) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM lookups WHERE kind = $kind".exec()? }
+
+/// Looks for one thing again, when more is known about it.
+pub fn forget_miss(kind: str, key: str) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM lookups WHERE kind = $kind AND key = $key".exec()? }
 
 /// Forgets every miss, for looking again on request.
 pub fn forget_misses() needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM lookups".exec()? }

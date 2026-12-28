@@ -27,36 +27,36 @@ test "only real pictures count" {
     provide { std.sys.Clock.Fixed, Web.Canned([("https://a.org/p", 200, sample_picture()), ("https://a.org/q", 200, "<html>${"x".repeat(200)}"), ("https://a.org/r", 403, "")]) } {
         assert picture("https://a.org/p")? is .Some(_)
         assert picture("https://a.org/q")? is .None
-        assert picture("https://a.org/r")? is .None
+        assert (try picture("https://a.org/r")) is .Err(_)
         assert picture("http://a.org/p")? is .None
     }
 }
 
 test "requests to one host are spaced out, and one that keeps failing is left alone" {
     let lanes: Vec<Lane> = []
-    assert take_turn(mut lanes, pace_of("musicbrainz.org"), 10) == .Some(10u64)
-    assert take_turn(mut lanes, pace_of("musicbrainz.org"), 20) == .Some(1_100_000_010u64)
-    assert take_turn(mut lanes, pace_of("itunes.apple.com"), 20) == .Some(20u64)
-    for _i in 0..GIVE_UP_AFTER { settle(mut lanes, "musicbrainz.org", true, 0, 100) }
-    assert take_turn(mut lanes, pace_of("musicbrainz.org"), 200) is .None
-    assert take_turn(mut lanes, pace_of("itunes.apple.com"), 400_000_000) is .Some(_)
-    assert take_turn(mut lanes, pace_of("musicbrainz.org"), 101 + CLOSED_NS) is .Some(_)
+    assert take_turn(mut lanes, pace_of("musicbrainz.org"), false, 10) == .Some(10u64)
+    assert take_turn(mut lanes, pace_of("musicbrainz.org"), false, 20) == .Some(1_100_000_010u64)
+    assert take_turn(mut lanes, pace_of("itunes.apple.com"), false, 20) == .Some(20u64)
+    for _i in 0..GIVE_UP_AFTER { settle(mut lanes, pace_of("musicbrainz.org"), 1, 0, 100) }
+    assert take_turn(mut lanes, pace_of("musicbrainz.org"), false, 200) is .None
+    assert take_turn(mut lanes, pace_of("itunes.apple.com"), false, 400_000_000) is .Some(_)
+    assert take_turn(mut lanes, pace_of("musicbrainz.org"), false, 101 + CLOSED_NS) is .Some(_)
 }
 
 test "a busy host is left alone for as long as it asks" {
     let lanes: Vec<Lane> = []
-    assert take_turn(mut lanes, pace_of("www.wikidata.org"), 0) == .Some(0u64)
-    settle(mut lanes, "wikimedia", true, 5, 100)
-    assert take_turn(mut lanes, pace_of("www.wikidata.org"), 200) == .Some(5_000_000_100u64)
-    assert take_turn(mut lanes, pace_of("www.wikidata.org"), 200) == .Some(5_350_000_100u64)
+    assert take_turn(mut lanes, pace_of("www.wikidata.org"), false, 0) == .Some(0u64)
+    settle(mut lanes, pace_of("wikimedia"), 1, 5, 100)
+    assert take_turn(mut lanes, pace_of("www.wikidata.org"), false, 200) == .Some(5_000_000_100u64)
+    assert take_turn(mut lanes, pace_of("www.wikidata.org"), false, 200) == .Some(5_350_000_100u64)
 }
 
 test "Wikipedia in every language and Wikidata share one limit" {
     let lanes: Vec<Lane> = []
-    assert take_turn(mut lanes, pace_of("en.wikipedia.org"), 0) == .Some(0u64)
-    assert take_turn(mut lanes, pace_of("www.wikidata.org"), 0) == .Some(350_000_000u64)
-    assert take_turn(mut lanes, pace_of("da.wikipedia.org"), 0) == .Some(700_000_000u64)
-    assert take_turn(mut lanes, pace_of("upload.wikimedia.org"), 0) == .Some(0u64)
+    assert take_turn(mut lanes, pace_of("en.wikipedia.org"), false, 0) == .Some(0u64)
+    assert take_turn(mut lanes, pace_of("www.wikidata.org"), false, 0) == .Some(350_000_000u64)
+    assert take_turn(mut lanes, pace_of("da.wikipedia.org"), false, 0) == .Some(700_000_000u64)
+    assert take_turn(mut lanes, pace_of("upload.wikimedia.org"), false, 0) == .Some(0u64)
 }
 
 test "only the sources that ask for a contact address get it" {
@@ -74,5 +74,48 @@ test "the live layer sends the program's name and routes old TLS away" {
         assert sent[0].headers.get("referer") == .Some("https://y.org/")
         assert (try Web.get(Ask { url: "https://c.y.qq.com/a" })) is .Err(_)
         assert http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "a source that allows it answers a few quickly, and then in turn" {
+    let lanes: Vec<Lane> = []
+    let p = pace_of("lrclib.net")
+    let apart = p.apart_ms * 1_000_000
+    assert take_turn(mut lanes, p, false, 0) == .Some(0u64) && take_turn(mut lanes, p, false, 0) == .Some(apart)
+    let last: u64 = 0
+    for _ in 0..98 { last = take_turn(mut lanes, p, false, 0) ?? 0 }
+    // A hundred in a row take as long as the source wants, but for the few it lets through.
+    assert last == (99 - p.at_once) * p.gap_ms * 1_000_000
+    settle(mut lanes, p, 1, 5, 2_000)
+    assert (take_turn(mut lanes, p, false, 2_000) ?? 0) >= 5_000_002_000
+}
+
+test "what the listener waits for goes first, but not while the source rests" {
+    let lanes: Vec<Lane> = []
+    let p = pace_of("musicbrainz.org")
+    for _ in 0..9 { let _ = take_turn(mut lanes, p, false, 0) }
+    assert take_turn(mut lanes, p, true, 5) == .Some(5u64)
+    assert take_turn(mut lanes, p, false, 5) == .Some(11_000_000_000u64)
+    settle(mut lanes, p, 1, 5, 100)
+    assert take_turn(mut lanes, p, true, 200) == .Some(5_000_000_100u64)
+}
+
+test "a silent host is closed after two tries, and longer each time until it answers" {
+    let lanes: Vec<Lane> = []
+    let p = pace_of("unison.betterlyrics.org")
+    let _ = take_turn(mut lanes, p, false, 0)
+    for _ in 0..6 { settle(mut lanes, p, SILENCE, 0, 100) }
+    assert take_turn(mut lanes, p, false, 200) is .None && lanes[0].closed_until == 100 + CLOSED_NS && lanes[0].closings == 1
+    let later = 200 + CLOSED_NS
+    for _ in 0..2 { settle(mut lanes, p, SILENCE, 0, later) }
+    assert lanes[0].closed_until == later + 2 * CLOSED_NS
+    settle(mut lanes, p, 0, 0, later + 3 * CLOSED_NS)
+    assert lanes[0].closings == 0 && lanes[0].failures == 0
+}
+
+test "a fault of the site's own is not asked about again" {
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Fixed, OldTls.Missing, Web.Http } {
+        http.ClientStubCtrl.on_get("/a", 500, "")
+        assert (try json("https://x.org/a")) is .Err(_) && http.ClientStubCtrl.request_count() == 1
     }
 }

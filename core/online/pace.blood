@@ -4,23 +4,28 @@ namespace ownplayer.online.pace
 /// One step of a pass. `spent_ms` is how long the first `done` of `total` took.
 pub struct Leg { pub step: ownplayer.online.worker.Step, pub total: u64, pub done: u64 = 0, pub spent_ms: u64 = 0, pub ended: bool = false }
 
-/// What one look-up usually takes, with several running at once and each source asked at its own pace.
+/// What one look-up usually takes, with several running at once and each source asked at its own pace. They
+/// are from a pass through 808 songs on a Mac, where lyrics came at a hundred songs a minute.
 pub fn usual_ms(s: ownplayer.online.worker.Step) -> u64 {
-    match s { .Facts => 500, .Photos => 600, .Bios => 200, .Covers => 500, .Lyrics => 500, .Profiles => 5_000, .DeepBios => 4_000 }
+    match s { .Facts => 500, .Photos => 500, .Bios => 200, .Covers => 300, .Lyrics => 550, .Profiles => 5_000, .DeepBios => 4_000, .Fixes => 200 }
 }
 
-/// Look-ups after which what they took counts as much as what they usually take.
-const TRUST: u64 = 12
+/// Look-ups after which what they took counts as much as what they usually take. The first ones all start at
+/// once and say little.
+const TRUST: u64 = 40
 
-/// The time left. A step that runs goes by its own pace more and more; the others by the usual one.
+/// The time left. A step that runs goes by its own pace more and more; the others by the usual one. Steps in
+/// different lanes run side by side, so the longest lane decides.
 pub fn left_ms(legs: [Leg]) -> u64 {
-    let sum: u64 = 0
+    let lanes: Vec<u64> = Vec.filled(ownplayer.online.worker.LANES, 0)
     for l in legs {
         if l.ended { continue }
         let each = (usual_ms(l.step) * TRUST + l.spent_ms) / (TRUST + l.done)
-        sum += each * l.total.saturating_sub(l.done)
+        lanes[l.step.lane()] += each * l.total.saturating_sub(l.done)
     }
-    sum
+    let most: u64 = 0
+    for ms in lanes { most = std.num.max(most, ms) }
+    most
 }
 
 /// How much of the whole pass is behind it, from 0 to 1. A slow look-up counts for more than a quick one.

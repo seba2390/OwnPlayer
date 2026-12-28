@@ -15,9 +15,10 @@ fn map_canvas(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let clip = v.style(ui.Style { clip_children: true, radius: 14.0 })
     v.stack("map", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: clip }) { mut v =>
         let size = ui.Size { w, h }
+        let f = a.focus(t, mut v)
         // The song in focus, its links and the songs they lead to go over everything else.
-        let (far, near) = song_dots(a, t, w, h)
-        let (faint, bright) = link_lines(a, t, w, h)
+        let (far, near) = song_dots(a, f, t, w, h)
+        let (faint, bright) = link_lines(a, f, t, w, h)
         if std.os.target() is .Windows { faint.truncate(MOST_ON_WINDOWS.saturating_sub(far.len() + near.len() + bright.len())) }
         faint.reverse()
         strokes(mut v, "links", faint, size)
@@ -25,8 +26,8 @@ fn map_canvas(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         strokes(mut v, "near_links", bright, size)
         playing_glow(a, t, mut v, size)
         strokes(mut v, "near_songs", near, size)
-        sleeves(a, mut v, w, h)
-        group_names(a, t, mut v, w, h)
+        sleeves(a, f, mut v, w, h)
+        group_names(a, f, t, mut v, w, h)
         name_tag(a, t, mut v, w, h)
         if a.map.arranged { zoom_buttons(t, mut v) } else { arranging(a, t, mut v, w, h) }
     }
@@ -68,62 +69,89 @@ fn strokes(mut v: ui.View<Msg>, name: str, all: [Stroke], size: ui.Size) {
     }
 }
 
-/// The song whose links stand out: the one under the pointer, or else the chosen one.
-priv fn App.focus(a: App) -> Option<u64> { if a.map.hovered is .Some(n) { .Some(n) } else { a.chosen_node() } }
-
-/// All links but those of the song in focus, strongest first, and then those.
-priv fn link_lines(a: App, t: ownplayer.themes.Theme, w: f32, h: f32) -> (Vec<Stroke>, Vec<Stroke>) {
-    let focus = a.focus()
+/// All links but those that stand out, strongest first, and then those.
+priv fn link_lines(a: App, f: Focus, t: ownplayer.themes.Theme, w: f32, h: f32) -> (Vec<Stroke>, Vec<Stroke>) {
     let near: Vec<Stroke> = []
     let far: Vec<Stroke> = []
     let nodes: view Vec<ownplayer.graph.Node> = a.map.graph.nodes
     let bright = ownplayer.themes.ink(t.accent)
-    let faint = ownplayer.themes.ink(t.soft).with_alpha(if focus is .None { 0.42 } else { 0.14 })
+    let soft = ownplayer.themes.ink(t.soft)
+    let hazy = hazy_link(t.dark)
+    let close = if a.map.camera.scale >= SLEEVE_SCALE { sleeve_r(a.map.camera.scale) } else { 0.0 }
+    let faint: f32 = if f.chosen is .None { 0.42 } else { 0.14 }
     for e in a.map.graph.edges {
+        let pointed = f.glow > 0.0 && (f.pointed == .Some(e.a) || f.pointed == .Some(e.b))
+        if !pointed && f.haze == 1.0 && far.len() >= MOST_HAZY_LINKS { continue }
         let (ax, ay) = a.map.camera.show(nodes[e.a].x, nodes[e.a].y)
         let (bx, by) = a.map.camera.show(nodes[e.b].x, nodes[e.b].y)
         if std.num.max(ax, bx) < 0.0 || std.num.min(ax, bx) > w || std.num.max(ay, by) < 0.0 || std.num.min(ay, by) > h { continue }
         let strength = e.similarity.to_f32()
-        if focus == .Some(e.a) || focus == .Some(e.b) {
-            near.push(Stroke { ax, ay, bx, by, width: 1.2 + 2.2 * strength, ink: bright })
-        } else { far.push(Stroke { ax, ay, bx, by, width: 0.4 + strength, ink: faint }) }
+        let bold = 1.2 + 2.2 * strength
+        if pointed { near.push(Stroke { ax, ay, bx, by, width: bold, ink: bright.with_alpha(f.glow) }) }
+        let chosen = f.chosen == .Some(e.a) || f.chosen == .Some(e.b)
+        let (width, ink, alpha) = if chosen { (bold, bright, 1.0f32) } else { (0.4 + strength, soft, faint) }
+        if f.haze == 0.0 {
+            let line = Stroke { ax, ay, bx, by, width, ink: ink.with_alpha(alpha) }
+            if chosen { near.push(line) } else { far.push(line) }
+        } else if !pointed || f.haze < 1.0 {
+            // Out of focus, a line is wide and faint.
+            let left = if pointed { alpha * (1.0 - f.haze) } else { blend(alpha, if chosen { hazy * 3.0 } else { hazy }, f.haze) }
+            // Up close it ends at its songs, or all of a song's lines would add up to a bright spot in its middle.
+            let along = if close > 0.0 { std.num.min(close * f.haze / std.num.max(std.f32.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)), 1.0), 0.5) } else { 0.0 }
+            far.push(Stroke {
+                ax: blend(ax, bx, along), ay: blend(ay, by, along), bx: blend(bx, ax, along), by: blend(by, ay, along)
+                width: width + if pointed { 0.0 } else { HAZY_WIDTH * f.haze }, ink: ink.with_alpha(left)
+            })
+        }
     }
     (far, near)
 }
 
-/// Songs with no link to the one in focus, and then the rest. Each is a dot on a slightly larger one in
+/// Songs that don't stand out, and then those that do. Each is a dot on a slightly larger one in
 /// the page's color, which keeps it clear of the links.
-priv fn song_dots(a: App, t: ownplayer.themes.Theme, w: f32, h: f32) -> (Vec<Stroke>, Vec<Stroke>) {
+priv fn song_dots(a: App, f: Focus, t: ownplayer.themes.Theme, w: f32, h: f32) -> (Vec<Stroke>, Vec<Stroke>) {
     let nodes: view Vec<ownplayer.graph.Node> = a.map.graph.nodes
-    let focus = a.focus()
-    let chosen = a.chosen_node()
     let playing = a.playing_node()
-    let near: Vec<bool> = Vec.filled(nodes.len(), focus is .None)
-    if focus is .Some(f) {
-        near[f] = true
-        for (other, _) in a.map.graph.neighbors(f) { near[other] = true }
-    }
     let page = ownplayer.themes.ink(t.page)
+    let sleeved = a.map.camera.scale >= SLEEVE_SCALE
+    let soft = blur(nodes.len(), f.haze, sleeved, t.dark)
     let far: Vec<Stroke> = []
     let front: Vec<Stroke> = []
     // Those that matter most go last, so nothing covers them.
     let order: Vec<u64> = [i for i in 0..nodes.len()]
-    for i in [playing, chosen, a.map.hovered] { if i is .Some(n) { order.push(n) } }
+    for i in [playing, f.chosen, f.pointed] { if i is .Some(n) { order.push(n) } }
     for i in order {
         let (x, y) = a.map.camera.show(nodes[i].x, nodes[i].y)
-        if x < -12.0 || y < -12.0 || x > w + 12.0 || y > h + 12.0 { continue }
-        let special = chosen == .Some(i) || playing == .Some(i)
+        let special = f.chosen == .Some(i) || playing == .Some(i)
         let r = reach(a, i, nodes[i], special)
+        let edge = r * (1.0 + soft.spread) + 2.0
+        if x < -edge || y < -edge || x > w + edge || y > h + edge { continue }
         let ink = if special { ownplayer.themes.ink(t.accent) } else { group_ink(nodes[i].group, t) }
-        let fill = if near[i] || special { ink } else { ui.Color.mix_srgb(page, ink, 0.4) }
+        if f.haze_on(i) > 0.0 {
+            // The colors of a cover run into each other, and those of a dot into the page.
+            let blurred = if sleeved && !special { a.tone_at(i) ?? ink } else { ink }
+            hazy_dot(mut far, x, y, r, blurred, soft)
+            continue
+        }
+        let lively = f.is_near(i) || special
+        let fill = if lively { ink } else { ui.Color.mix_srgb(page, ink, 0.4) }
         // A cover lies over the inner dot, so there the color goes around it.
-        let sleeved = a.map.camera.scale >= SLEEVE_SCALE
         let rim = if sleeved { fill } else if special { ownplayer.themes.ink(t.text) } else { page }
         let outer = Stroke { ax: x, ay: y, bx: x, by: y, width: r * 2.0 + if sleeved { 5.0 } else { 3.0 }, ink: rim }
         let inner = Stroke { ax: x, ay: y, bx: x, by: y, width: r * 2.0, ink: fill }
-        if near[i] || special { front.push(outer); front.push(inner) } else { far.push(outer); far.push(inner) }
+        if lively { front.push(outer); front.push(inner) } else { far.push(outer); far.push(inner) }
     }
     (far, front)
+}
+
+/// A dot out of focus: discs on top of each other, each a little smaller, so that its edge fades away.
+priv fn hazy_dot(mut out: Vec<Stroke>, x: f32, y: f32, r: f32, ink: ui.Color, soft: Blur) {
+    let count = soft.discs.len()
+    for i in 0..count {
+        // From its edge outwards to its edge inwards.
+        let at = 1.0 - 2.0 * (i.to_f32() + 0.5) / count.to_f32()
+        out.push(Stroke { ax: x, ay: y, bx: x, by: y, width: r * (1.0 + soft.spread * at) * 2.0, ink: ink.with_alpha(soft.discs[i]) })
+    }
 }
 
 /// A song with more links is a little larger. Far out, all are smaller so a big library doesn't clot.
@@ -135,19 +163,26 @@ priv fn dot(n: ownplayer.graph.Node, scale: f32) -> f32 {
 const SLEEVE_SCALE: f32 = 0.8
 const MOST_SLEEVES: u64 = 90
 
-priv fn sleeves(a: App, mut v: ui.View<Msg>, w: f32, h: f32) {
+priv fn sleeves(a: App, f: Focus, mut v: ui.View<Msg>, w: f32, h: f32) {
     if a.map.camera.scale < SLEEVE_SCALE { return }
-    let chosen = a.chosen_node()
-    let shown: u64 = 0
-    for i in 0..a.map.graph.nodes.len() {
-        let n: view ownplayer.graph.Node = a.map.graph.nodes[i]
-        let (x, y) = a.map.camera.show(n.x, n.y)
-        let r = reach(a, i, n, chosen == .Some(i))
-        if x < -r || y < -r || x > w + r || y > h + r || shown == MOST_SLEEVES { continue }
-        let .Some(song) = a.place_of(n.id) else { continue }
-        shown += 1
+    let shown: Vec<(u64, f32, f32, f32)> = []
+    // Those in focus come first, so that they have theirs however many there are, and are drawn last.
+    for hazy in [false, true] {
+        if hazy && f.haze == 1.0 { break }
+        for i in 0..a.map.graph.nodes.len() {
+            if (f.haze_on(i) > 0.0) != hazy { continue }
+            let n: view ownplayer.graph.Node = a.map.graph.nodes[i]
+            let (x, y) = a.map.camera.show(n.x, n.y)
+            let r = reach(a, i, n, f.chosen == .Some(i))
+            if x < -r || y < -r || x > w + r || y > h + r || shown.len() == MOST_SLEEVES { continue }
+            shown.push((i, x, y, r))
+        }
+    }
+    shown.reverse()
+    for (i, x, y, r) in shown {
+        let .Some(song) = a.place_of(a.map.graph.nodes[i].id) else { continue }
         // Placed by its far corner, so that one across the left or top edge is cut off there.
-        let cut = v.style(ui.Style { clip_children: true })
+        let cut = v.style(ui.Style { clip_children: true, opacity: 1.0 - f.haze_on(i) })
         v.row("sleeve${i}", ui.Box { w: .Fixed { pt: x + r }, h: .Fixed { pt: y + r }, align: .End, justify: .End, style: cut }) { mut v =>
             v.decorative()
             cover(mut v, "cover", a, song, r * 2.0, r)
@@ -181,7 +216,7 @@ priv fn playing_glow(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>, siz
 }
 
 /// Names the groups, largest first, leaving out any that would cover another.
-priv fn group_names(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>, w: f32, h: f32) {
+priv fn group_names(a: App, f: Focus, t: ownplayer.themes.Theme, mut v: ui.View<Msg>, w: f32, h: f32) {
     let font = ui.Font.sized(13.0, ui.FACE_BOLD)
     let taken: Vec<(f32, f32, f32)> = []
     let tag = tag_place(a, w, h, mut v)
@@ -198,13 +233,27 @@ priv fn group_names(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>, w: f
         if !clear { continue }
         taken.push((x, y, wide))
         if tag is .Some(b) && x + wide / 2.0 > b.0 && x - wide / 2.0 < b.0 + b.2 && y - 8.0 > b.1 && y - 30.0 < b.1 + TAG_H { continue }
+        if f.haze > 0.0 { hazy_name(mut v, s.group, label, font, group_ink(s.group, t), x - wide / 2.0, y - 30.0, wide, f.haze * hazy_name_ink(t.dark), f.haze) }
+        if f.haze == 1.0 { continue }
         placed(mut v, "group${s.group}", x - wide / 2.0, y - 30.0) { mut v =>
             // Writing has no ground of its own, so it stands in a box that hides the lines.
-            let plate = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.page)), radius: 8.0, pad: ui.Insets.xy(10.0, 2.0) })
+            let plate = v.style(ui.Style { opacity: 1.0 - f.haze, bg: .Some(ownplayer.themes.ink(t.page)), radius: 8.0, pad: ui.Insets.xy(10.0, 2.0) })
             v.row("plate", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: 22.0 }, style: plate }) { mut v =>
                 let st = v.style(ui.Style { font, color: .Some(group_ink(s.group, t)) })
                 v.text_box("name", label, .Fill, .Fill, st)
             }
+        }
+    }
+}
+
+/// A name out of focus: many faint ones close together.
+priv fn hazy_name(mut v: ui.View<Msg>, group: u64, label: str, font: ui.Font, ink: ui.Color, x: f32, y: f32, wide: f32, strength: f32, haze: f32) {
+    for i in 0..HAZY_COPIES {
+        let turn = i.to_f32() * 2.4
+        let out = HAZY_NAME * std.f32.sqrt((i.to_f32() + 0.5) / HAZY_COPIES.to_f32()) * haze
+        placed(mut v, "hazy${group} ${i}", x + 10.0 + out * std.f32.cos(turn), y + 2.0 + out * std.f32.sin(turn)) { mut v =>
+            let st = v.style(ui.Style { font, color: .Some(ink.with_alpha(strength / HAZY_COPIES.to_f32())) })
+            v.text_box("name", label, .Fixed { pt: wide }, .Fixed { pt: 18.0 }, st)
         }
     }
 }

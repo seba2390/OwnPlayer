@@ -1,0 +1,171 @@
+/// The bars at the right of everything that scrolls: how far it is scrolled, and a grip to drag.
+/// A page notes what scrolls while it is drawn. `App.measure_scrolls` finds out between frames how far that reaches.
+namespace ownplayer.app
+
+/// How wide the part is that takes the pointer, and the thumb at rest and under the pointer.
+const BAR_REACH: f32 = 14.0
+const THUMB_W: f32 = 6.0
+const THUMB_W_LIT: f32 = 9.0
+/// The thumb of even the longest list can be seen and held.
+const THUMB_LEAST: f32 = 36.0
+/// Between a bar and both ends of what it stands beside.
+const BAR_GAP: f32 = 4.0
+/// Where a bar stands from the right edge of what scrolls: inside it, or in the space beside it.
+const BAR_INSIDE: f32 = -BAR_REACH
+const BAR_BESIDE: f32 = 2.0
+const LIST_BAR: f32 = PAD - BAR_REACH - 2.0
+/// How many things that scroll can show at once.
+const MOST_BARS: u64 = 8
+
+/// Who keeps how far something is scrolled.
+@derive(Copy, Eq)
+enum Keeper {
+    /// The window itself. `foot` is the space under the last thing in it.
+    Window { foot: f32 }
+    /// `App.list`, whose rows are drawn only while they are in sight.
+    Rows
+    /// The list of songs to fill in.
+    FormRows
+}
+
+/// Something that scrolls, as noted while it was drawn.
+@derive(Copy, Eq)
+struct Scroller {
+    id: ui.Id = ui.Id.none()
+    keeper: Keeper = .Rows
+    /// Where the bar stands from its right edge.
+    off: f32 = 0.0
+    /// How much of its top is covered.
+    under: f32 = 0.0
+    /// Whether it is in a card in front of the page.
+    front: bool = false
+}
+
+/// Something that scrolls and is longer than its room: where it stands, how long it is and how far it is scrolled.
+@derive(Copy, Eq)
+struct ScrollBar { of: Scroller, box: ui.Rect, long: f32, at: f32 }
+
+pub struct Scrolls {
+    noted: std.cell.Cell<[Scroller; 8]> = std.cell.Cell.new([Scroller {}; 8])
+    bars: Vec<ScrollBar> = []
+    /// The bar being dragged, and how far down its thumb the pointer took hold.
+    held: Option<(ui.Id, f32)> = .None
+    /// Where the window has to scroll something to.
+    wish: Option<(ui.Id, f32)> = .None
+}
+
+fn ScrollBar.most(b: ScrollBar) -> f32 { std.num.max(b.long - b.box.h, 0.0) }
+/// How high the whole bar is.
+fn ScrollBar.reach(b: ScrollBar) -> f32 { std.num.max(b.box.h - b.of.under - BAR_GAP * 2.0, 0.0) }
+fn ScrollBar.thumb(b: ScrollBar) -> f32 { std.num.min(std.num.max(b.reach() * b.box.h / std.num.max(b.long, 1.0), THUMB_LEAST), b.reach()) }
+/// How far down the bar the thumb is.
+fn ScrollBar.down(b: ScrollBar) -> f32 { (b.reach() - b.thumb()) * ui.clamp01(b.at / std.num.max(b.most(), 1.0)) }
+/// How far to scroll for the thumb to be `y` down the bar.
+fn ScrollBar.at_thumb(b: ScrollBar, y: f32) -> f32 { b.most() * ui.clamp01(y / std.num.max(b.reach() - b.thumb(), 1.0)) }
+
+/// Notes something that scrolls. What isn't on screen any more makes room.
+fn Scrolls.note(s: Scrolls, it: Scroller) {
+    let all = s.noted.get()
+    let free: Option<u64> = .None
+    for i in 0..MOST_BARS {
+        if all[i].id == it.id { free = .Some(i); break }
+        if free is .None && all[i].id.is_none() { free = .Some(i) }
+    }
+    if free is .Some(i) { if all[i] != it { all[i] = it; s.noted.set(all) } }
+}
+
+/// A column that scrolls, with a bar at its right. `foot` is the space under the last thing in it, if its style gives it that.
+fn scroller(a: App, mut v: ui.View<Msg>, key: str, b: ui.Box, off: f32, front: bool, body: |mut ui.View<Msg>| -> ()) {
+    let under = if off == BAR_INSIDE && key.starts_with("page") { a.strip_h() } else { 0.0 }
+    a.scrolls.note(Scroller { id: v.scope_id().child(key), keeper: .Window { foot: b.pad.bottom }, off, under, front })
+    v.scroll(key, b) { mut v =>
+        body(mut v)
+        v.spacer("end_of_scroll", .Fill, .Fixed { pt: 0.0 })
+    }
+}
+
+/// Runs between frames: measures what was drawn and scrolls what a bar was dragged on. True when the bars have changed.
+pub fn App.measure_scrolls(mut a: App, mut w: ui.Scene<Msg>) -> bool {
+    let moved = false
+    if a.scrolls.wish is .Some(to) {
+        a.scrolls.wish = .None
+        for b in a.scrolls.bars { if b.of.id == to.0 { moved = w.eph.scroll_by(to.0, to.1 - w.scroll_of(to.0), b.most(), w.now_ns) } }
+    }
+    let bars: Vec<ScrollBar> = []
+    let all = a.scrolls.noted.get()
+    let gone = false
+    for i in 0..MOST_BARS {
+        let it = all[i]
+        if it.id.is_none() { continue }
+        let .Some(box) = w.rect_of(it.id) else { all[i] = Scroller {}; gone = true; continue }
+        let at = if it.keeper is .Window { .. } { w.scroll_of(it.id) } else { 0.0 }
+        let long = match it.keeper {
+            .Window { foot } => if w.rect_of(it.id.child("end_of_scroll")) is .Some(end) { end.y + end.h + at + foot - box.y } else { 0.0 }
+            .Rows => a.rows().to_f32() * a.row_h()
+            .FormRows => a.online.form.rows.len().to_f32() * ROW_H
+        }
+        if long > box.h + 1.0 { bars.push(ScrollBar { of: it, box, long, at }) }
+    }
+    if gone { a.scrolls.noted.set(all) }
+    if bars == a.scrolls.bars { return moved }
+    a.scrolls.bars = move bars
+    true
+}
+
+/// The bar as it is now. A list is asked itself, so that its bar never lags behind.
+priv fn App.now_at(a: App, b: ScrollBar) -> ScrollBar {
+    match b.of.keeper {
+        .Window { .. } => b
+        .Rows => ScrollBar { at: ui.engine.points(a.list.offset()), ..b }
+        .FormRows => ScrollBar { at: ui.engine.points(a.online.form.list.offset()), ..b }
+    }
+}
+
+/// The pointer took the bar of `id` at `y` down from its top, moved, or let go.
+fn App.drag_bar(mut a: App, id: ui.Id, y: f32, kind: ui.DragKind) {
+    let .Some(i) = a.scrolls.bars.find_index({ b => b.of.id == id }) else { a.scrolls.held = .None; return }
+    let b = a.now_at(a.scrolls.bars[i])
+    if kind is .Cancel { a.scrolls.held = .None; return }
+    if kind is .Start {
+        let on = y - b.down()
+        // Beside the thumb, the thumb comes to the pointer.
+        a.scrolls.held = .Some((id, if on >= 0.0 && on <= b.thumb() { on } else { b.thumb() / 2.0 }))
+    }
+    let .Some(held) = a.scrolls.held else { return }
+    let to = b.at_thumb(y - held.1)
+    match b.of.keeper {
+        .Window { .. } => { a.scrolls.bars[i].at = to; a.scrolls.wish = .Some((id, to)) }
+        .Rows => { let _ = a.list.scroll_to(ui.engine.units(to)) }
+        .FormRows => { let _ = a.online.form.list.scroll_to(ui.engine.units(to)) }
+    }
+    if kind is .End { a.scrolls.held = .None }
+}
+
+/// The bars of the page, or with `front` those of the cards in front of it.
+fn scrollbars(a: App, front: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    for i in 0..a.scrolls.bars.len() {
+        if a.scrolls.bars[i].of.front != front { continue }
+        scrollbar(a, a.now_at(a.scrolls.bars[i]), "${if front { "front" } else { "page" }}_bar_$i", t, mut v)
+    }
+}
+
+priv fn scrollbar(a: App, b: ScrollBar, key: str, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let (x, y) = (b.box.x + b.box.w + b.of.off, b.box.y + b.of.under + BAR_GAP)
+    let layer = v.style(ui.Style { overlay: b.of.front, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } })
+    v.col(key, ui.Box { w: .Fill, h: .Fill, style: layer }) { mut v =>
+        v.stack("bar", ui.Box { w: .Fixed { pt: BAR_REACH }, h: .Fixed { pt: b.reach() } }) { mut v =>
+            let over = lit(mut v, "grab")
+            let on = if a.scrolls.held is .Some(h) && h.0 == b.of.id { 1.0 } else { over }
+            let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: unseen() })
+            let id = b.of.id
+            v.button_box("grab", t.tr("Scroll"), .Fill, .Fill, clear, .Bar { id, y: 0.0, kind: .Cancel })
+            v.describe_range(b.at, 0.0, b.most(), true, true)
+            v.on_drag(|ev: ui.DragEvent| -> Option<Msg> { .Some(.Bar { id, y: ev.y - ev.rect.y, kind: ev.kind }) })
+            v.col("looks", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: b.down(), right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.decorative()
+                let st = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.soft).with_alpha(0.45 + 0.4 * on)) })
+                v.col("thumb", ui.Box { w: .Fixed { pt: THUMB_W + (THUMB_W_LIT - THUMB_W) * on }, h: .Fixed { pt: b.thumb() }, style: st }) { mut _v => }
+            }
+        }
+    }
+}

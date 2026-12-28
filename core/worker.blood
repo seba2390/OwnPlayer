@@ -2,7 +2,17 @@
 /// its own channel, so a long scan never holds up the next song.
 namespace ownplayer.worker
 
-pub struct DecodeJob { pub id: str, pub path: str }
+pub struct DecodeJob {
+    pub id: str
+    pub path: str
+    /// Whether it is to be heard now. Otherwise it is only made ready.
+    pub play: bool = true
+    /// Whether its waveform is wanted as well.
+    pub draw: bool = true
+}
+
+/// Asks for a song's waveform without unpacking it to disk.
+pub struct SketchJob { pub id: str, pub path: str, pub duration_ms: u64 }
 
 pub struct ScanJob {
     pub folders: Vec<str>
@@ -12,7 +22,8 @@ pub struct ScanJob {
 
 pub enum News {
     Decoded { id: str, tape: ownplayer.tape.Tape }
-    /// How loud each part of the song is. It follows once the song can already be heard.
+    /// How loud each part of a song is, or nothing when it can't be read. For the song that is asked for it
+    /// follows once that can be heard.
     Wave { id: str, parts: Vec<f32> }
     DecodeFailed { id: str, why: str }
     /// `pictured` are the songs that come with a cover, in the file or beside it.
@@ -21,25 +32,33 @@ pub enum News {
     Sound { news: ownplayer.listen.News }
     /// `unread` are the folders that could not be listed.
     ScanEnded { found: u64, unread: Vec<str>, gone: ownplayer.scan.Reconciled }
+    /// From the worker that times lyrics.
+    Timing { news: ownplayer.timing.worker.News }
     Online { item: ownplayer.online.worker.Found }
 }
 
 /// Files read at once, and so how often a scan reports back.
 const BATCH: u64 = 24
 
-/// Runs until `jobs` closes. Only the newest waiting job matters: skipping past five songs decodes one.
+/// Runs until `jobs` closes. Only the newest waiting job matters: skipping past five songs decodes one. A song
+/// that is only made ready never takes the place of one that is to be heard.
 pub fn decoder(jobs: std.sync.Channel<DecodeJob>, news: std.sync.Channel<News>) needs { std.sys.Fs, ownplayer.media.Foreign } {
     loop {
         let .Ok(first) = try jobs.recv() else { return }
         let job = first
-        while move jobs.try_recv() is .Ok(newer) { job = newer }
+        while move jobs.try_recv() is .Ok(newer) { if newer.play || !job.play { job = newer } }
+        if !job.play {
+            // What goes wrong is told when the song is asked for.
+            if move (try ownplayer.media.open(job.path)) is .Ok(tape) { if job.draw { draw(job.id, tape.path, jobs, news) } }
+            continue
+        }
         let path = ""
         let sent = match move (try ownplayer.media.open(job.path)) {
             .Ok(tape) => { path = tape.path.clone(); news.send(.Decoded { id: job.id.clone(), tape }) }
             .Err(e) => news.send(.DecodeFailed { id: job.id.clone(), why: e.message() })
         }
         if sent is .Err(_) { return }
-        if !path.is_empty() { draw(job.id, path, jobs, news) }
+        if job.draw && !path.is_empty() { draw(job.id, path, jobs, news) }
     }
 }
 
@@ -54,6 +73,33 @@ priv fn draw(id: str, path: str, jobs: std.sync.Channel<DecodeJob>, news: std.sy
     }
     ownplayer.waveform.heights(mut parts)
     let _ = news.send(.Wave { id: id.clone(), parts })
+}
+
+/// How finely a song is listened to for its waveform alone.
+const SKETCH_RATE: u32 = 11_025
+
+/// Runs until `jobs` closes: draws the waveforms of songs that nobody has asked for yet, one after another.
+pub fn sketcher(jobs: std.sync.Channel<SketchJob>, news: std.sync.Channel<News>) needs { std.sys.Fs, ownplayer.clips.ForeignClips } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        if jobs.is_closed() { return }
+        if news.send(.Wave { id: job.id.clone(), parts: sketch(job) }) is .Err(_) { return }
+    }
+}
+
+priv fn sketch(job: SketchJob) -> Vec<f32> needs { std.sys.Fs, ownplayer.clips.ForeignClips } {
+    let parts: Vec<f32> = []
+    if move (try ownplayer.tape.open(job.path)) is .Ok(.Some(tape)) {
+        for k in 0..ownplayer.waveform.PARTS {
+            let .Ok(top) = try ownplayer.waveform.loudness(mut tape, k) else { return [] }
+            parts.push(top)
+        }
+    } else {
+        let .Ok(all) = try ownplayer.clips.whole(job.path, SKETCH_RATE, job.duration_ms) else { return [] }
+        parts = ownplayer.waveform.of_samples(all, SKETCH_RATE)
+    }
+    ownplayer.waveform.heights(mut parts)
+    parts
 }
 
 /// Runs until `jobs` closes. A job names every folder, so only the newest waiting one matters here too.

@@ -6,6 +6,8 @@ pub service System {
     fn language() -> str
     /// Whether it is in dark mode, or nothing where that can't be told.
     fn dark() -> Option<bool>
+    /// Opens its Bluetooth settings, where headphones are connected. False when there are none to open.
+    fn pair() -> bool
 }
 
 /// How often to ask again whether it is dark. On Linux a program has to be started for it.
@@ -27,4 +29,5 @@ pub fn is_dark_scheme(said: str) -> Option<bool> {
 pub layer System.Set(lang: str, looks_dark: Option<bool>): System {
     fn language() -> str { lang.clone() }
     fn dark() -> Option<bool> { looks_dark }
+    fn pair() -> bool { false }
 }

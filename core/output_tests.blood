@@ -15,3 +15,9 @@ test "full balance folds everything into one speaker" {
 }
 
 test "mute wins over volume" { assert mix_for(1.0, 0.3, true) == Mix { ll: 0.0, rl: 0.0, lr: 0.0, rr: 0.0 } }
+
+test "what is worn is told from its name, from the system, or from how it is connected" {
+    assert is_worn("Ann's AirPods Pro", .Bluetooth, .None) && is_worn("USB Headset", .Usb, .Some(false)) && is_worn("WH-1000XM5", .Bluetooth, .None)
+    assert !is_worn("MacBook Pro Speakers", .BuiltIn, .None) && !is_worn("Kitchen speaker", .Bluetooth, .Some(true)) && !is_worn("LG TV", .Screen, .None)
+    assert is_worn("External", .BuiltIn, .Some(true))
+}

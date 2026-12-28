@@ -8,7 +8,7 @@ const TIMELINE_ACROSS: u64 = 5
 fn story(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let who: view Person = a.online.person
     let left = std.num.max(a.page_w() - STORY_SIDE_W - STORY_GAP, 280.0)
-    v.scroll("page", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets { left: PAD, top: TOP, right: PAD, bottom: PAD } }) { mut v =>
+    scroller(a, mut v, "page", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets { left: PAD, top: a.top(), right: PAD, bottom: PAD } }, BAR_INSIDE, false) { mut v =>
         v.row("up", ui.Box { h: .Fixed { pt: 38.0 } }) { mut v => pill(mut v, "back", who.artist.name, .Some(.Back), false, 38.0, t, .Open { page: .Artists, key: a.at.open.clone() }) }
         v.row("columns", ui.Box { w: .Fill, h: .Hug, gap: STORY_GAP }) { mut v =>
             v.col("text", ui.Box { w: .Fixed { pt: left }, h: .Hug, gap: 14.0 }) { mut v =>

@@ -4,10 +4,10 @@ test "the null device is found, and a device that is gone falls back to the defa
     provide { Native, AudioOut.Miniaudio(true) } {
         let all = AudioOut.outputs()
         assert all.len() == 1
-        for name in ["Headphones that were unplugged", all[0].clone()] {
+        for name in ["Headphones that were unplugged", all[0].name.clone()] {
             AudioOut.choose(name)
             AudioOut.open(44_100)?
-            assert !AudioOut.lost()
+            assert !AudioOut.lost() && !AudioOut.moved()
         }
         AudioOut.choose("")
         AudioOut.close()

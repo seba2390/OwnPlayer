@@ -1,0 +1,36 @@
+/// The times this computer found for the words of songs. What was downloaded stays as it is beside them.
+namespace ownplayer.timing.store
+
+pub const SCHEMA: str = """
+CREATE TABLE timed_lyrics (track_id TEXT PRIMARY KEY, model TEXT NOT NULL, print TEXT NOT NULL, timed TEXT NOT NULL);
+"""
+
+/// `timed` is written like an LRC file, or "" when the song could not be followed. `print` says which words
+/// it was made for.
+@derive(Eq, Show)
+pub struct Timed { pub print: str = "", pub timed: str = "" }
+
+@derive(sql.Row)
+priv struct TimedRow { print: str, timed: str }
+
+pub fn timed(track: str, model: str) -> Option<Timed> needs { sql.Db } fails { sql.Error } {
+    match sql"SELECT print, timed FROM timed_lyrics WHERE track_id = $track AND model = $model".query_opt<TimedRow>()? {
+        .Some(r) => .Some(Timed { print: r.print.clone(), timed: r.timed.clone() }), .None => .None
+    }
+}
+
+pub fn save(track: str, model: str, t: Timed) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO timed_lyrics(track_id, model, print, timed) VALUES($track, $model, ${t.print}, ${t.timed}) ON CONFLICT(track_id) DO UPDATE SET model = excluded.model, print = excluded.print, timed = excluded.timed".exec()?
+}
+
+@derive(sql.Row)
+priv struct DoneRow { track_id: str }
+
+/// The songs this model has been through.
+pub fn done(model: str) -> Set<str> needs { sql.Db } fails { sql.Error } {
+    let out: Set<str> = Set.new()
+    for r in sql"SELECT track_id FROM timed_lyrics WHERE model = $model".query_as<DoneRow>()? { let _ = out.insert(r.track_id.clone()) }
+    out
+}
+
+pub fn clear() needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM timed_lyrics".exec()? }

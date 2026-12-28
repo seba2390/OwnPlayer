@@ -1,4 +1,4 @@
-/// Looking for lyrics in LRCLIB, NetEase, QQ Music and lyrics.ovh.
+/// Looking for lyrics in several places, the best first.
 namespace ownplayer.online.lyrics
 
 /// The song to find words for.
@@ -10,47 +10,91 @@ pub struct Song {
     pub duration_ms: u64 = 0
 }
 
-/// The best words there are: with a time for every word, else for every line, else without. Everything short of
-/// an answer from every source counts as not knowing.
-pub fn find(s: Song) -> Option<Words> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
-    if s.title.trim().is_empty() || s.artist.trim().is_empty() { return .None }
+/// A place that has lyrics. Each has a switch.
+@derive(Copy, Eq, Show)
+pub enum Site { Lrclib, Unison, Amll, Netease, Qq, Ovh }
+
+/// The first three are open databases whose times are made by hand; the catalogues after them know more songs
+/// from abroad; the last one has no times.
+pub const SITES: [Site; 6] = [.Lrclib, .Unison, .Amll, .Netease, .Qq, .Ovh]
+
+/// What was found, or nothing. `partly` means that a site which might have had better was out of reach.
+@derive(Eq, Show)
+pub struct Looked { pub words: Option<Words> = .None, pub partly: bool = false }
+
+/// The best words that `sites` have: with a time for every word, else for every line, else without. Fails when none of them answers.
+pub fn find(s: Song, sites: [Site]) -> Looked needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    if s.title.trim().is_empty() || s.artist.trim().is_empty() { return Looked {} }
+    let plain = Words {}
     let best = Words {}
     // Times made for another edition drift, so they are the last resort.
-    let drifting = ""
+    let drifting = Words {}
     let silent = false
+    let answered = false
+    // Whether LRCLIB's times were found.
+    let timed = false
     let trouble: Option<ownplayer.online.web.Unreachable> = .None
-    for source in [Source.Exact, .Search, .Netease, .Qq, .Ovh] {
+    // NetEase's number for the song. Two sites go by it.
+    let number: Option<Number> = .None
+    // LRCLIB knows the most songs but takes the fewest questions, and seldom has a time for every word. So those
+    // that do go first, and what they know nobody asks it about.
+    for source in [Source.Unison, .Amll, .Netease, .Search, .Exact, .Qq, .Ovh] {
+        if !is_among(source.site(), sites) { continue }
+        if source is .Exact && timed { continue }
         if source is .Qq && !best.synced.is_empty() { break }
-        if source is .Ovh && !(best.is_empty() && drifting.is_empty()) { break }
-        match try ask(source, s) {
+        if source is .Ovh && !(plain.is_empty() && best.is_empty() && drifting.is_empty()) { break }
+        match try ask(source, s, mut number) {
             .Ok(w) => {
+                answered = true
                 if w.instrumental { silent = true }
-                if best.plain.is_empty() { best.plain = w.plain.clone() }
+                let own = source.site() is .Lrclib
+                if plain.plain.is_empty() || (own && !w.plain.is_empty()) { plain = w.clone() }
                 if w.synced.is_empty() { continue }
-                if w.loose { if drifting.is_empty() { drifting = w.synced.clone() }; continue }
-                // What LRCLIB's many uploads agree on beats the single one that fits the album.
-                if best.synced.is_empty() || source is .Search || is_worded(w.synced) { best.synced = w.synced.clone() }
+                if w.loose { if drifting.is_empty() { drifting = w.clone() }; continue }
+                timed = timed || own
+                // LRCLIB's times are made by hand.
+                if best.synced.is_empty() || own || is_worded(w.synced) { best = w.clone() }
                 if is_worded(best.synced) { break }
             }
             .Err(e) => trouble = .Some(e)
         }
     }
-    if best.synced.is_empty() { best.synced = drifting }
+    if !answered && trouble is .Some(e) { fail e.clone() }
+    // Nobody has better than a time for every word.
+    let partly = trouble is .Some(_) && !is_worded(best.synced)
+    if best.is_empty() { best = drifting.clone() }
     // Words without times are often filed under the wrong song, so an instrumental gets none.
-    if silent && best.synced.is_empty() { return .None }
+    if silent && best.synced.is_empty() { return Looked { partly } }
+    // The first words found are the ones to read, as long as nobody has to be named for one of the two.
+    if best.synced.is_empty() { best = Words { synced: "", ..plain.clone() } }
+    else if best.credit.is_empty() && plain.credit.is_empty() && !plain.plain.is_empty() { best.plain = plain.plain.clone() }
     if !best.is_empty() {
         if best.plain.is_empty() { best.plain = strip_times(best.synced) }
-        return .Some(best)
+        best.loose = false
+        return Looked { words: .Some(best), partly }
     }
-    if trouble is .Some(e) { fail e }
-    .None
+    Looked { partly }
 }
 
-@derive(Copy, Eq, Show)
-priv enum Source { Exact, Search, Netease, Qq, Ovh }
+/// What it calls itself.
+pub fn Site.name(s: Site) -> str { match s { .Lrclib => "LRCLIB", .Unison => "Unison", .Amll => "AMLL TTML DB", .Netease => "NetEase", .Qq => "QQ Music", .Ovh => "lyrics.ovh" } }
 
-priv fn ask(source: Source, s: Song) -> Words needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
-    let w = match source { .Exact => lrclib_exact(s)?, .Search => lrclib_search(s)?, .Netease => netease(s)?, .Qq => qq(s)?, .Ovh => ovh(s)? }
+priv fn is_among(s: Site, all: [Site]) -> bool { for x in all { if x == s { return true } }; false }
+
+/// One question to a site.
+@derive(Copy, Eq, Show)
+priv enum Source { Unison, Amll, Netease, Search, Exact, Qq, Ovh }
+
+priv fn Source.site(s: Source) -> Site { match s { .Exact | .Search => .Lrclib, .Unison => .Unison, .Amll => .Amll, .Netease => .Netease, .Qq => .Qq, .Ovh => .Ovh } }
+
+priv fn ask(source: Source, s: Song, mut number: Option<Number>) -> Words needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let w = match source {
+        .Exact => lrclib_exact(s)?, .Search => lrclib_search(s)?, .Unison => unison(s)?, .Qq => qq(s)?, .Ovh => ovh(s)?
+        .Amll | .Netease => {
+            if number is .None { number = .Some(numbered(s)?) }
+            if number is .Some(n) { if source is .Amll { amll(n, s)? } else { netease(n, s)? } } else { Words {} }
+        }
+    }
     // The catalogues abroad sometimes hold a translation instead of the words.
     if is_foreign(w.synced, s) { w.synced = "" }
     if is_foreign(w.plain, s) { w.plain = "" }
@@ -150,9 +194,38 @@ priv fn lrclib_search(s: Song) -> Words needs { ownplayer.online.web.Web, std.sy
     Words {}
 }
 
-// NetEase and QQ Music
+// Unison
 
-priv fn netease(s: Song) -> Words needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+const UNISON: str = "https://unison.betterlyrics.org"
+/// It answers in well under a second, or not at all, and the song may be playing.
+const UNISON_MS: u64 = 4_000
+
+/// Lyrics that people made and voted on, most with a time for every word. It gives only what is as long as the
+/// song, and asks to be named with whoever sent the words in.
+priv fn unison(s: Song) -> Words needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    // Without a length nothing tells one recording from another.
+    if s.duration_ms == 0 { return Words {} }
+    let params: [(str, str)] = [("song", simple_title(s.title)), ("artist", ownplayer.online.artists.without_guests(s.artist)), ("duration", "${(s.duration_ms + 500) / 1000}")]
+    let doc = ownplayer.online.web.json_of(ownplayer.online.web.Ask { url: ownplayer.online.text.url("$UNISON/lyrics", params), timeout_ms: UNISON_MS })?
+    let root = doc.root()
+    let found = Hit { title: ownplayer.online.json.text(root, "data.song"), artist: ownplayer.online.json.text(root, "data.artist") }
+    if !is_same(found, s) || ownplayer.online.json.yes(root, "data.hidden") { return Words {} }
+    let text = ownplayer.online.json.text(root, "data.lyrics")
+    let synced = if ownplayer.online.json.text(root, "data.format") == "ttml" { from_ttml(text) } else if is_synced(text) { text.clone() } else { "" }
+    let plain = if !synced.is_empty() { strip_times(synced) } else if ownplayer.online.json.text(root, "data.format") == "plain" { text } else { "" }
+    if plain.is_empty() { return Words {} }
+    let credit: Vec<(str, str)> = [("Unison", "$UNISON/song/${ownplayer.online.text.segment(ownplayer.online.json.text(root, "data.videoId"))}")]
+    let (by, page) = (ownplayer.online.json.text(root, "data.submitter.displayName"), ownplayer.online.json.text(root, "data.submitter.keyId"))
+    if !by.is_empty() && !page.is_empty() { credit.push((by, "$UNISON/curator/${ownplayer.online.text.segment(page)}")) }
+    Words { plain, synced, credit }
+}
+
+// NetEase, AMLL TTML DB and QQ Music
+
+/// The song in NetEase's catalogue, if it is there.
+priv struct Number { id: str = "", hit: Hit = Hit { title: "", artist: "" } }
+
+priv fn numbered(s: Song) -> Number needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
     let search = ownplayer.online.text.url("https://music.163.com/api/search/get", [
         ("s", "${s.title} ${s.artist}"), ("type", "1"), ("limit", "5"), ("offset", "0"), ("total", "true")
     ])
@@ -166,14 +239,25 @@ priv fn netease(s: Song) -> Words needs { ownplayer.online.web.Web, std.sys.Cloc
             seconds: ownplayer.online.json.number(root, "$at.duration") / 1000.0, at: i
         })
     }
-    let .Some(i) = best_of(hits, s) else { return Words {} }
-    let id = ownplayer.online.json.text(root, "result.songs.$i.id")
-    let page = ownplayer.online.text.url("https://music.163.com/api/song/lyric", [("id", id), ("lv", "-1"), ("kv", "-1"), ("tv", "-1"), ("yv", "-1")])
+    let .Some(i) = best_of(hits, s) else { return Number {} }
+    Number { id: ownplayer.online.json.text(root, "result.songs.$i.id"), hit: hits[i].clone() }
+}
+
+/// An open collection, made and checked by hand, that files its songs under NetEase's numbers.
+priv fn amll(n: Number, s: Song) -> Words needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    if n.id.is_empty() || !is_same(n.hit, s) || !times_fit(s, n.hit.seconds) { return Words {} }
+    let synced = from_ttml(ownplayer.online.web.text("https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/ncm-lyrics/${ownplayer.online.text.segment(n.id)}.ttml")?)
+    Words { plain: strip_times(synced), synced, loose: !synced.is_empty() && is_loose(s, n.hit.seconds) }
+}
+
+priv fn netease(n: Number, s: Song) -> Words needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    if n.id.is_empty() { return Words {} }
+    let page = ownplayer.online.text.url("https://music.163.com/api/song/lyric", [("id", n.id.clone()), ("lv", "-1"), ("kv", "-1"), ("tv", "-1"), ("yv", "-1")])
     let lyric = ownplayer.online.web.json_of(from_page(page, "https://music.163.com/"))?
     let text = ownplayer.online.json.text(lyric.root(), "lrc.lyric")
-    let words = heard(text, hits[i], s)
+    let words = heard(text, n.hit, s)
     let worded = from_yrc(ownplayer.online.json.text(lyric.root(), "yrc.lyric"))
-    if !words.instrumental && !worded.is_empty() && times_fit(s, hits[i].seconds) { words.synced = worded }
+    if !words.instrumental && !worded.is_empty() && times_fit(s, n.hit.seconds) { words.synced = worded }
     words
 }
 

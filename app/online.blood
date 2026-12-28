@@ -4,24 +4,32 @@ namespace ownplayer.app
 
 /// What can be looked up. Each has a switch.
 @derive(Copy, Eq, Show)
-pub enum Source { Lyrics, Covers, Photos, Bios, Facts, Details }
+pub enum Source { Lyrics, Covers, Photos, Bios, Facts, Fixes, Details }
 
-const SOURCES: [Source; 6] = [.Lyrics, .Covers, .Photos, .Bios, .Facts, .Details]
+const SOURCES: [Source; 7] = [.Lyrics, .Covers, .Photos, .Bios, .Facts, .Fixes, .Details]
 
 fn Source.label(s: Source) -> str {
-    match s { .Photos => "Artist photos", .Bios => "Artist biographies", .Covers => "Album covers", .Lyrics => "Lyrics", .Facts => "Genres and years", .Details => "Artist details" }
+    match s { .Photos => "Artist photos", .Bios => "Artist biographies", .Covers => "Album covers", .Lyrics => "Lyrics", .Facts => "Genres and years", .Fixes => "Corrections to song details", .Details => "Artist details" }
 }
 
 priv fn Source.key(s: Source) -> str {
-    match s { .Photos => "online.photos", .Bios => "online.biographies", .Covers => "online.covers", .Lyrics => "online.lyrics", .Facts => "online.facts", .Details => "online.details" }
+    match s { .Photos => "online.photos", .Bios => "online.biographies", .Covers => "online.covers", .Lyrics => "online.lyrics", .Facts => "online.facts", .Fixes => "online.fixes", .Details => "online.details" }
 }
 
 pub enum OnlineStep {
     Switch { source: Source, on: bool }
+    /// Asks a place for lyrics, or leaves it out.
+    Site { site: ownplayer.online.lyrics.Site, on: bool }
+    /// Goes back to what the files say, for one line of the list of corrections.
+    UndoFix { nth: u64 }
+    /// Lists every correction, or the first few.
+    AllFixed { on: bool }
     /// Looks for everything still missing, also what wasn't found last time.
     Fill
     FillDetails
+    /// Skips what `Online.current` says, or one kind by name.
     Skip
+    SkipKind { kind: ownplayer.online.worker.Step }
     Stop
     /// Ticks or unticks something on the card that asks what to look up.
     Tick { source: Source }
@@ -54,6 +62,8 @@ pub struct Singing {
     pub steps: Vec<ownplayer.online.flow.Step> = []
     /// How much earlier the listener made the words come.
     pub shift_ms: i64 = 0
+    /// The times this computer found.
+    pub times: ownplayer.timing.store.Timed = ownplayer.timing.store.Timed {}
 }
 
 /// The artist whose page is open.
@@ -82,12 +92,21 @@ pub struct StepLine {
     pub at: u64 = 0
 }
 
+/// Something that is being looked up right now.
+@derive(Eq, Show)
+pub struct Doing { pub step: ownplayer.online.worker.Step, pub id: str, pub name: str }
+
 /// The card that asks what to look up, with what each of `SOURCES` lacks.
-pub struct Asking { pub ticks: [bool; 6], pub counts: [u64; 6], pub first: bool }
+pub struct Asking { pub ticks: [bool; 7], pub counts: [u64; 7], pub first: bool }
+
+/// One correction, for one or more songs. `of` names the song, or the album when only years are alike.
+pub struct Fixed { pub fix: ownplayer.online.fixes.Fix, pub ids: Vec<str>, pub of: str }
 
 pub struct Online {
     /// Which of `SOURCES` are on.
-    pub on: [bool; 6] = [true; 6]
+    pub on: [bool; 7] = [true; 7]
+    /// Which of the places that have lyrics are asked.
+    pub sites: [bool; 6] = [true; 6]
     /// Whether the listener ever chose. Before that nothing is looked up.
     pub chosen: bool = false
     /// Songs read since the start that come with their own cover.
@@ -98,10 +117,17 @@ pub struct Online {
     /// Whether the line at the top shows what the last pass found, which it does when the listener started it.
     pub told: bool = false
     pub wanted: bool = false
+    /// Artists whose details lack a source that was busy, and when to ask it again by itself, in seconds
+    /// since 1970, or 0. `retries` counts how often that was done.
+    pub cut_short: u64 = 0
+    again_at: u64 = 0
+    retries: u64 = 0
     pub keys: ownplayer.online.gather.Keys = ownplayer.online.gather.Keys {}
     pub singing: Singing = Singing {}
     pub person: Person = Person {}
     pub steps: Vec<StepLine> = []
+    /// What is under way, the oldest first.
+    pub doing: Vec<Doing> = []
     pub running: bool = false
     /// An order the pass has yet to follow: the look-ups already under way finish first.
     pub leaving: Option<ownplayer.online.worker.Order> = .None
@@ -119,6 +145,10 @@ pub struct Online {
     pub visit: Option<str> = .None
     pub paste: bool = false
     edits: Map<str, ownplayer.edits.Edits> = Map.new()
+    /// What was wrong in files, by the song, and the same as the settings list it.
+    fixes: Map<str, Vec<ownplayer.online.fixes.Fix>> = Map.new()
+    pub fixed: Vec<Fixed> = []
+    pub all_fixed: bool = false
     gaps: Map<str, (str, u64)> = Map.new()
     guesses: Map<str, (str, u64)> = Map.new()
     /// The songs shown with other details than their files have, as the files have them.
@@ -134,6 +164,24 @@ pub fn Online.is_on(o: Online, s: Source) -> bool {
     false
 }
 
+/// The first kind that is being looked up. Up to three run at once.
+pub fn Online.current(o: Online) -> Option<ownplayer.online.worker.Step> {
+    for s in o.steps { if s.began > 0 && !s.ended { return .Some(s.step) } }
+    .None
+}
+
+pub fn Online.asks(o: Online, s: ownplayer.online.lyrics.Site) -> bool {
+    for i in 0..ownplayer.online.lyrics.SITES.len() { if ownplayer.online.lyrics.SITES[i] == s { return o.sites[i] } }
+    false
+}
+
+/// The places to ask for lyrics.
+fn App.sites_on(a: App) -> Vec<ownplayer.online.lyrics.Site> { [s for s in ownplayer.online.lyrics.SITES if a.online.asks(s)] }
+
+fn site_key(s: ownplayer.online.lyrics.Site) -> str {
+    "lyrics.from.${match s { .Lrclib => "lrclib", .Unison => "unison", .Amll => "amll", .Netease => "netease", .Qq => "qq", .Ovh => "ovh" }}"
+}
+
 /// Whether an answer may still be on its way.
 fn Online.is_busy(o: Online) -> bool { o.running || o.singing.words is .Looking || o.person.profile is .Looking || o.form.is_waiting() }
 
@@ -142,8 +190,10 @@ const CHOSEN: str = "online.chosen"
 fn App.open_online(mut a: App) needs { sql.Db } fails { sql.Error } {
     a.online.chosen = ownplayer.store.setting(CHOSEN)? is .Some(_)
     for i in 0..SOURCES.len() { a.online.on[i] = ownplayer.store.setting(SOURCES[i].key())? != .Some("off") }
+    for i in 0..ownplayer.online.lyrics.SITES.len() { a.online.sites[i] = ownplayer.store.setting(site_key(ownplayer.online.lyrics.SITES[i]))? != .Some("off") }
     a.online.edits = ownplayer.online.store.edits()?
     a.online.gaps = ownplayer.online.store.gaps()?
+    a.read_fixes()?
     a.online.pictures = ownplayer.online.store.pictures()?
     a.online.with_lyrics = ownplayer.online.store.with_lyrics()?
     a.online.with_bio = ownplayer.online.store.with_bio()?
@@ -195,9 +245,21 @@ priv fn details_of(from: ownplayer.track.Track, mut to: ownplayer.track.Track) {
     to.number = from.number
 }
 
+/// A song as its file has it. A year that is yet to come is none.
+fn App.filed(a: App, i: u64) -> ownplayer.track.Track {
+    let t: ownplayer.track.Track = (try a.online.raw.get(a.tracks[i].id)).ok() ?? a.tracks[i].clone()
+    if a.now > CLOCK_SET && t.year > a.now / YEAR_S + 1970 { t.year = 0 }
+    t
+}
+
+/// A year in seconds, and a time that every clock that was ever set is past.
+const YEAR_S: u64 = 31_556_952
+const CLOCK_SET: u64 = 1_700_000_000
+
 /// A song as it would be shown without the listener's changes.
 fn App.unedited(a: App, i: u64) -> ownplayer.track.Track {
-    let t: ownplayer.track.Track = (try a.online.raw.get(a.tracks[i].id)).ok() ?? a.tracks[i].clone()
+    let t = a.filed(i)
+    if a.online.is_on(.Fixes) && (try a.online.fixes.get(t.id)) is .Ok(all) { for f in all { put_right(f, mut t) } }
     t.genre = ownplayer.online.genre.tidy(t.genre)
     for from in [(try a.online.gaps.get(t.id)).ok(), (try a.online.guesses.get(t.id)).ok()] {
         if from is .Some(g) {
@@ -206,6 +268,18 @@ fn App.unedited(a: App, i: u64) -> ownplayer.track.Track {
         }
     }
     t
+}
+
+/// Lays a correction over a song, unless its file says something else by now.
+priv fn put_right(f: ownplayer.online.fixes.Fix, mut t: ownplayer.track.Track) {
+    if !is_as(f, t) { return }
+    match f.field {
+        .Title => t.title = f.now.clone()
+        .Artist => t.artist = f.now.clone()
+        .Album => t.album = f.now.clone()
+        .Year => t.year = std.num.parse_u64(f.now) ?? t.year
+        _ => {}
+    }
 }
 
 /// Lays everything known over the song at `i`, which has its file's details or was laid over before.
@@ -251,7 +325,7 @@ fn App.lead(a: App, credit: str) -> Option<ownplayer.online.artists.Artist> {
 }
 
 priv fn App.sing(mut a: App, id: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    a.online.singing = Singing { song: id.clone(), shift_ms: shift_of(id)? }
+    a.online.singing = Singing { song: id.clone(), shift_ms: a.shift_of(id)?, times: a.found_times(id)? }
     let .Some(i) = a.place_of(id) else { return }
     if (try a.online.edits.get(id)) is .Ok(e) && e.get(.Lyrics) is .Some(text) {
         a.sing_words(ownplayer.online.lyrics.of(text))
@@ -261,22 +335,28 @@ priv fn App.sing(mut a: App, id: str) needs { sql.Db, std.sys.Clock } fails { sq
     let online = stored is .None && a.online.is_on(.Lyrics) && !ownplayer.online.store.missed("lyrics", seconds())?.contains(id)
     if stored is .Some(w) { a.sing_words(w) } else { a.online.singing.words = .Looking }
     // The file is asked even when words are stored, as it may have been given some since.
-    a.online.ask.push(.Lyrics { id: id.clone(), path: a.tracks[i].path.clone(), song: song_of(a.tracks[i]), online })
+    a.online.ask.push(.Lyrics { id: id.clone(), path: a.tracks[i].path.clone(), song: song_of(a.tracks[i]), sites: if online { a.sites_on() } else { [] } })
 }
 
-priv fn shift_key(song: str) -> str { "lyrics.shift.$song" }
-
-fn shift_of(song: str) -> i64 needs { sql.Db } fails { sql.Error } {
-    if song.is_empty() { 0 } else { std.num.parse_i64(ownplayer.store.setting(shift_key(song))? ?? "") ?? 0 }
+/// The times found by listening are shifted by themselves, as a shift made for the downloaded ones is no use to them.
+priv fn App.shift_key(a: App, song: str) -> str needs { sql.Db } fails { sql.Error } {
+    if a.found_times(song)?.timed.is_empty() { "lyrics.shift.$song" } else { "lyrics.shift.heard.$song" }
 }
+
+priv fn number_at(key: str) -> i64 needs { sql.Db } fails { sql.Error } { std.num.parse_i64(ownplayer.store.setting(key)? ?? "") ?? 0 }
+
+fn App.shift_of(a: App, song: str) -> i64 needs { sql.Db } fails { sql.Error } { if song.is_empty() { 0 } else { number_at(a.shift_key(song)?)? } }
+
+/// How much earlier the listener made the downloaded times come.
+fn App.downloaded_shift(_a: App, song: str) -> i64 needs { sql.Db } fails { sql.Error } { number_at("lyrics.shift.$song")? }
 
 /// Lyrics can be moved this far, for a recording that starts later than the one they were timed to.
 const MOST_SHIFT_MS: i64 = 30_000
 
 priv fn App.shift_lyrics(mut a: App, song: str, by_ms: i64) needs { sql.Db } fails { sql.Error } {
     if song.is_empty() { return }
-    let to = std.num.clamp(shift_of(song)? + by_ms, -MOST_SHIFT_MS, MOST_SHIFT_MS)
-    ownplayer.store.set_setting(shift_key(song), "$to")?
+    let to = std.num.clamp(a.shift_of(song)? + by_ms, -MOST_SHIFT_MS, MOST_SHIFT_MS)
+    ownplayer.store.set_setting(a.shift_key(song)?, "$to")?
     if a.online.singing.song == song {
         a.online.singing.shift_ms = to
         if a.online.singing.words is .Found { it } { a.sing_words(it.clone()) }
@@ -286,8 +366,18 @@ priv fn App.shift_lyrics(mut a: App, song: str, by_ms: i64) needs { sql.Db } fai
 
 fn App.sing_words(mut a: App, w: ownplayer.online.lyrics.Words) {
     let song_ms = if a.track(a.online.singing.song) is .Some(s) { s.duration_ms } else { 0 }
-    a.online.singing.steps = ownplayer.online.flow.steps(ownplayer.online.lyrics.earlier(ownplayer.online.lyrics.timed(w), a.online.singing.shift_ms), song_ms)
+    let heard: view ownplayer.timing.store.Timed = a.online.singing.times
+    let lines = if !heard.timed.is_empty() && heard.print == ownplayer.timing.print_of(w) { ownplayer.online.lyrics.parse(heard.timed) } else { ownplayer.online.lyrics.timed(w) }
+    a.online.singing.steps = ownplayer.online.flow.steps(ownplayer.online.lyrics.earlier(lines, a.online.singing.shift_ms), song_ms)
     a.online.singing.words = if w.is_empty() { .Nothing } else { .Found { it: w.clone() } }
+}
+
+/// The times of the playing song may have changed.
+fn App.sing_again(mut a: App) needs { sql.Db } fails { sql.Error } {
+    let song = a.online.singing.song.clone()
+    a.online.singing.times = a.found_times(song)?
+    a.online.singing.shift_ms = a.shift_of(song)?
+    if a.online.singing.words is .Found { it } { a.sing_words(it.clone()) }
 }
 
 fn song_of(t: ownplayer.track.Track) -> ownplayer.online.lyrics.Song {
@@ -327,11 +417,21 @@ fn App.do_online(mut a: App, move step: OnlineStep) needs { sql.Db, std.sys.Cloc
             // Switching one on before ever choosing chooses only that one.
             for i in 0..SOURCES.len() { a.online.on[i] = if SOURCES[i] == source { on } else { a.online.is_on(SOURCES[i]) } }
             a.keep_choice()?
+            // With every place switched off there would be nowhere to look.
+            if source is .Lyrics && on && a.sites_on().is_empty() { for s in ownplayer.online.lyrics.SITES { a.set_site(s, true)? } }
+            if source is .Fixes { if on { a.fix_here()? }; a.lay_over() }
             if on { a.fill(.Missing)? }
         }
+        .UndoFix { nth } => a.undo_fix(nth)?
+        .AllFixed { on } => a.online.all_fixed = on
+        .Site { site, on } => {
+            a.set_site(site, on)?
+            if on { ownplayer.online.store.forget_missed("lyrics")?; a.fill(.Missing)? }
+        }
         .Fill => { ownplayer.online.store.forget_misses()?; a.online.wanted = true; a.fill(.Missing)? }
-        .FillDetails => { a.online.wanted = true; a.fill(.Details)? }
-        .Skip => if a.online.running && a.online.leaving is .None { a.online.orders.push(.Skip); a.online.leaving = .Some(.Skip) }
+        .FillDetails => { a.online.wanted = true; a.online.retries = 0; a.fill(.Details)? }
+        .Skip => if a.online.current() is .Some(which) { a.skip(which) }
+        .SkipKind { kind } => a.skip(kind)
         .Stop => if a.online.running && !(a.online.leaving is .Some(.Stop)) { a.online.orders.push(.Stop); a.online.leaving = .Some(.Stop) }
         .Tick { source } => if a.online.asking is .Some(q) {
             let next = q
@@ -342,14 +442,16 @@ fn App.do_online(mut a: App, move step: OnlineStep) needs { sql.Db, std.sys.Cloc
             a.online.asking = .None
             a.online.on = q.ticks
             // One artist's details are also fetched when their biography is opened, which costs little.
-            if q.ticks != [false; 6] { a.online.on[SOURCES.len() - 1] = true }
+            if q.ticks != [false; 7] { a.online.on[SOURCES.len() - 1] = true }
             a.keep_choice()?
+            if a.online.is_on(.Fixes) { a.fix_here()?; a.lay_over() }
             a.online.wanted = true
+            a.online.retries = 0
             a.fill(if q.ticks[SOURCES.len() - 1] { .Details } else { .Missing })?
         }
         .NotNow => if a.online.asking is .Some(q) {
             a.online.asking = .None
-            if q.first { a.online.on = [false; 6]; a.keep_choice()? }
+            if q.first { a.online.on = [false; 7]; a.keep_choice()? }
         }
         .Wait => {}
         .CloseStrip => { a.online.told = false; a.filter() }
@@ -360,6 +462,18 @@ fn App.do_online(mut a: App, move step: OnlineStep) needs { sql.Db, std.sys.Cloc
         .Visit { url } => a.online.visit = ownplayer.online.links.tidy(url)
         .Form { step: change } => a.fill_form(move change)?
     }
+}
+
+/// Has the pass leave out what is left of one kind.
+priv fn App.skip(mut a: App, which: ownplayer.online.worker.Step) {
+    if !a.online.running || a.online.leaving is .Some(_) || !a.online.steps.any({ s => s.step == which && !s.ended }) { return }
+    a.online.orders.push(.Skip { step: which })
+    a.online.leaving = .Some(.Skip { step: which })
+}
+
+priv fn App.set_site(mut a: App, site: ownplayer.online.lyrics.Site, on: bool) needs { sql.Db } fails { sql.Error } {
+    for i in 0..ownplayer.online.lyrics.SITES.len() { if ownplayer.online.lyrics.SITES[i] == site { a.online.sites[i] = on } }
+    ownplayer.store.set_setting(site_key(site), if on { "on" } else { "off" })?
 }
 
 @derive(Copy, Eq)
@@ -382,7 +496,9 @@ priv fn App.keep_choice(mut a: App) needs { sql.Db } fails { sql.Error } {
 fn App.forget_online_choice(mut a: App) needs { sql.Db } fails { sql.Error } {
     for s in SOURCES { ownplayer.store.forget_setting(s.key())? }
     ownplayer.store.forget_setting(CHOSEN)?
-    a.online.on = [true; 6]
+    for s in ownplayer.online.lyrics.SITES { ownplayer.store.forget_setting(site_key(s))? }
+    a.online.sites = [true; 6]
+    a.online.on = [true; 7]
     a.online.chosen = false
 }
 
@@ -390,14 +506,15 @@ fn App.forget_online_choice(mut a: App) needs { sql.Db } fails { sql.Error } {
 /// what new songs lack.
 fn App.after_scan(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     if a.tracks.is_empty() { return }
+    if a.online.is_on(.Fixes) { a.fix_here()?; a.lay_over() }
     if a.online.chosen && !a.online.fresh { a.fill(.Missing)?; return }
     a.online.fresh = false
-    let p = a.plan([true; 6], seconds())?
-    let q = Asking { ticks: [true; 6], counts: [p.songs.len(), p.covers.len(), p.photos.len(), p.bios.len(), p.facts.len(), p.profiles.len()], first: !a.online.chosen }
+    let p = a.plan([true; 7], seconds())?
+    let q = Asking { ticks: [true; 7], counts: [p.songs.len(), p.covers.len(), p.photos.len(), p.bios.len(), p.facts.len(), p.checks.len(), p.profiles.len()], first: !a.online.chosen }
     if a.online.chosen { q.ticks = a.online.on }
     // Every artist's details take longest by far, so they are for the listener to tick.
     q.ticks[SOURCES.len() - 1] = false
-    if q.counts == [0; 6] { return }
+    if q.counts == [0; 7] { return }
     a.online.asking = .Some(q)
 }
 
@@ -411,7 +528,7 @@ fn App.fill(mut a: App, what: Fill) needs { sql.Db, std.sys.Clock } fails { sql.
         let tried = ownplayer.online.store.missed("deep bio", now)?
         p.deep = [x.clone() for x in a.acts() if !with_bio.contains(x.id) && !tried.contains(x.id)]
     } else {
-        let want: [bool; 6] = [false; 6]
+        let want: [bool; 7] = [false; 7]
         for i in 0..SOURCES.len() { want[i] = a.online.is_on(SOURCES[i]) && (what is .Details || !(SOURCES[i] is .Details)) }
         p = a.plan(want, now)?
     }
@@ -420,7 +537,10 @@ fn App.fill(mut a: App, what: Fill) needs { sql.Db, std.sys.Clock } fails { sql.
     a.online.told = false
     if a.online.steps.is_empty() { a.online.wanted = false; a.filter(); return }
     a.online.running = true
+    a.online.doing = []
     a.online.leaving = .None
+    a.online.cut_short = 0
+    a.online.again_at = 0
     a.online.start.push(p)
     // The line at the top takes room from the page.
     a.filter()
@@ -435,13 +555,13 @@ priv fn App.acts(a: App) -> Vec<ownplayer.online.artists.Artist> {
 }
 
 /// What the library lacks of the `SOURCES` in `want`, leaving out what wasn't found lately.
-priv fn App.plan(a: App, want: [bool; 6], now: u64) -> ownplayer.online.worker.Pass needs { sql.Db } fails { sql.Error } {
-    let p = ownplayer.online.worker.Pass {}
+priv fn App.plan(a: App, want: [bool; 7], now: u64) -> ownplayer.online.worker.Pass needs { sql.Db } fails { sql.Error } {
+    let p = ownplayer.online.worker.Pass { sites: a.sites_on() }
     let artists = a.acts()
     for i in 0..SOURCES.len() {
         if !want[i] { continue }
         match SOURCES[i] {
-            .Lyrics => {
+            .Lyrics => if !p.sites.is_empty() {
                 let (tried, worded) = (ownplayer.online.store.missed("lyrics", now)?, ownplayer.online.store.with_word_times()?)
                 for t in a.tracks {
                     // Lyrics without word times are looked for again now and then, as more songs get them.
@@ -449,8 +569,17 @@ priv fn App.plan(a: App, want: [bool; 6], now: u64) -> ownplayer.online.worker.P
                     p.songs.push(ownplayer.online.worker.SongJob { id: t.id.clone(), path: t.path.clone(), song: song_of(t) })
                 }
             }
-            .Covers => p.covers = a.albums_without(false, now)?
-            .Facts => p.facts = a.albums_without(true, now)?
+            .Covers => p.covers = a.albums_without(now)?
+            // Below, as the same albums are asked about for both.
+            .Facts => {}
+            .Fixes => {
+                let tried = ownplayer.online.store.missed("checked", now)?
+                for i in 0..a.tracks.len() {
+                    let t = a.unedited(i)
+                    if tried.contains(t.id) || ((try a.online.edits.get(t.id)) is .Ok(e) && (e.get(.Title) is .Some(_) || e.get(.Artist) is .Some(_))) { continue }
+                    p.checks.push(ownplayer.online.worker.SongJob { id: t.id.clone(), path: t.path.clone(), song: song_of(t) })
+                }
+            }
             .Photos => {
                 let tried = ownplayer.online.store.missed("photo", now)?
                 p.photos = [x.clone() for x in artists if !a.online.pictures.contains(ownplayer.online.store.artist_key(x.id)) && !tried.contains(x.id)]
@@ -465,22 +594,56 @@ priv fn App.plan(a: App, want: [bool; 6], now: u64) -> ownplayer.online.worker.P
             }
         }
     }
+    let (gaps, check) = (false, false)
+    for i in 0..SOURCES.len() {
+        if SOURCES[i] is .Facts { gaps = want[i] }
+        if SOURCES[i] is .Fixes { check = want[i] }
+    }
+    if gaps || check { p.facts = a.albums_to_date(gaps, check, now)? }
     p
 }
 
-/// The albums with songs that lack a genre or a year when `facts`, and else those without a cover.
-priv fn App.albums_without(a: App, facts: bool, now: u64) -> Vec<ownplayer.online.worker.AlbumJob> needs { sql.Db } fails { sql.Error } {
-    let tried = ownplayer.online.store.missed(if facts { "facts" } else { "cover" }, now)?
+/// The albums without a cover.
+priv fn App.albums_without(a: App, now: u64) -> Vec<ownplayer.online.worker.AlbumJob> needs { sql.Db } fails { sql.Error } {
+    let tried = ownplayer.online.store.missed("cover", now)?
+    [j.clone() for j in a.album_jobs() if !tried.contains(j.key) && !a.online.pictures.contains(ownplayer.online.store.album_key(j.album)) && !a.online.pictured.contains(j.songs[0].id)]
+}
+
+/// The albums with songs that lack a genre or a year when `gaps`, and those whose years are still to be checked
+/// when `check`.
+fn App.albums_to_date(a: App, gaps: bool, check: bool, now: u64) -> Vec<ownplayer.online.worker.AlbumJob> needs { sql.Db } fails { sql.Error } {
+    let (tried, checked) = (ownplayer.online.store.missed("facts", now)?, ownplayer.online.store.missed("first", now)?)
     let out: Vec<ownplayer.online.worker.AlbumJob> = []
-    let seen: Set<str> = Set.new()
+    for j in a.album_jobs() {
+        let job = j.clone()
+        if gaps && !tried.contains(job.key) {
+            for s in j.songs {
+                let .Some(i) = a.by_id_now(s.id) else { continue }
+                let t = a.unedited(i)
+                if t.genre.is_empty() || t.year == 0 { job.ids.push(t.id.clone()); job.genre = job.genre || t.genre.is_empty() }
+            }
+        }
+        // Otherwise only songs without a year need one.
+        if !check || checked.contains(job.key) { job.songs = [s.clone() for s in j.songs if s.year == 0 && job.ids.contains(s.id)] }
+        if !job.ids.is_empty() || !job.songs.is_empty() { out.push(job) }
+    }
+    out
+}
+
+/// Every album once, with all its songs and the years their files have.
+priv fn App.album_jobs(a: App) -> Vec<ownplayer.online.worker.AlbumJob> {
+    let out: Vec<ownplayer.online.worker.AlbumJob> = []
+    let places: Map<str, u64> = Map.new()
     for g in a.albums {
         if g.title == ownplayer.track.UNKNOWN_ALBUM || g.songs.is_empty() { continue }
         let album = a.album_named(g)
         let key = album.key()
-        if !seen.insert(key.clone()) || tried.contains(key) { continue }
-        let job = ownplayer.online.worker.AlbumJob { key, album, path: a.tracks[g.songs[0]].path.clone() }
-        for i in g.songs { if a.tracks[i].genre.is_empty() || a.tracks[i].year == 0 { job.ids.push(a.tracks[i].id.clone()) } }
-        if if facts { !job.ids.is_empty() } else { !a.online.pictures.contains(ownplayer.online.store.album_key(job.album)) && !a.online.pictured.contains(a.tracks[g.songs[0]].id) } { out.push(job) }
+        let at = (try places.get(key)).ok() ?? out.len()
+        if at == out.len() { let _ = places.insert(key.clone(), at); out.push(ownplayer.online.worker.AlbumJob { key, album, path: a.tracks[g.songs[0]].path.clone(), genre: false }) }
+        for i in g.songs {
+            let t: view ownplayer.track.Track = a.tracks[i]
+            out[at].songs.push(ownplayer.online.first.Song { id: t.id.clone(), title: t.title.clone(), artist: if a.lead(t.artist) is .Some(x) { x.name.clone() } else { t.artist.clone() }, year: a.filed(i).year })
+        }
     }
     out
 }
@@ -500,21 +663,20 @@ fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs {
     let now = seconds()
     if a.online.running && has_found(item) is .Some(which) { for i in 0..a.online.steps.len() { if a.online.steps[i].step == which { a.online.steps[i].found += 1 } } }
     match move item {
-        .Lyrics { id, words, own } => a.hear_lyrics(id, words, own, now)?
-        .Facts { key, ids, facts } => match facts {
+        .Lyrics { id, words, own, partly } => a.hear_lyrics(id, words, own, partly, now)?
+        .Facts { key, ids, facts, years, checked } => {
+            if checked && a.online.is_on(.Fixes) { ownplayer.online.store.miss("first", key, now)? }
+            a.right_years(years)?
+            if !ids.is_empty() { a.hear_facts(key, ids, facts, now)? }
+        }
+        .Fixed { id, fixes } => match fixes {
             .Found { it } => {
-                let found: Vec<(str, str, u64)> = []
-                for id in ids {
-                    let had = (try a.online.gaps.get(id)).ok() ?? ("", 0u64)
-                    let gap = (if had.0.is_empty() { it.genre.clone() } else { had.0.clone() }, if had.1 == 0 { it.year } else { had.1 })
-                    found.push((id.clone(), gap.0.clone(), gap.1))
-                    let _ = a.online.gaps.insert(id.clone(), gap)
-                }
-                ownplayer.online.store.save_gaps(found)?
-                // An album that only gave half of it isn't asked about at every start.
-                if it.genre.is_empty() || it.year == 0 { ownplayer.online.store.miss("facts", key, now)? }
+                a.put_fixes([(id.clone(), f.clone()) for f in it])?
+                ownplayer.online.store.miss("checked", id, now)?
+                // Words may be known under the right name.
+                ownplayer.online.store.forget_miss("lyrics", id)?
             }
-            .Nothing => ownplayer.online.store.miss("facts", key, now)?
+            .Nothing => ownplayer.online.store.miss("checked", id, now)?
             .Unasked => {}
         }
         .Cover { key, cover } => a.hear_picture("cover", key, "album:$key", cover, now)?
@@ -534,6 +696,7 @@ fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs {
             match profile {
                 .Found { it } => {
                     ownplayer.online.store.save_profile(it.profile, it.cut_short, now)?
+                    if it.cut_short && a.online.running { a.online.cut_short += 1 }
                     if here { a.online.person.profile = if it.profile.has_story() || !it.profile.releases.is_empty() { .Found { it: it.profile.clone() } } else { .Nothing } }
                 }
                 .Nothing => if here { a.online.person.profile = .Nothing }
@@ -543,13 +706,18 @@ fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs {
         .Stage { artist, stage } => if a.online.person.artist.id == artist { a.online.person.stage = stage }
         .Extras { id, extras, lyrics } => a.hear_extras(id, extras, lyrics)
         .Match { id, list } => a.hear_matches(id, list)
-        .Progress { step, done, now: name } => for i in 0..a.online.steps.len() {
-            if a.online.steps[i].step != step { continue }
-            let clock = std.sys.Clock.now() / 1_000_000
-            if a.online.steps[i].began == 0 { a.online.steps[i].began = clock }
-            a.online.steps[i].at = clock
-            a.online.steps[i].done = done
-            a.online.steps[i].now = name.clone()
+        .Begun { step, id, name } => {
+            for i in 0..a.online.steps.len() {
+                if a.online.steps[i].step != step { continue }
+                if a.online.steps[i].began == 0 { a.online.steps[i].began = millis(); a.online.steps[i].at = a.online.steps[i].began }
+                a.online.steps[i].now = name.clone()
+            }
+            a.online.doing.push(Doing { step, id, name })
+        }
+        .Over { step, id } => {
+            if a.online.doing.find_index({ d => d.step == step && d.id == id }) is .Some(i) { let _ = try a.online.doing.remove(i) }
+            // A batch of pages, which has no id, is only the way to what is counted.
+            if !id.is_empty() { for i in 0..a.online.steps.len() { if a.online.steps[i].step == step { a.online.steps[i].done += 1; a.online.steps[i].at = millis() } } }
         }
         .StepEnded { step, skipped, lost } => {
             for i in 0..a.online.steps.len() {
@@ -558,11 +726,16 @@ fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs {
                 a.online.steps[i].note = if lost { UNREACHED } else if skipped { "Skipped" } else { "Done" }
                 if !lost && !skipped { a.online.steps[i].done = a.online.steps[i].total }
             }
-            if a.online.leaving is .Some(.Skip) { a.online.leaving = .None }
-            if step is .Facts { a.lay_over() }
+            if a.online.leaving is .Some(.Skip { step: left }) && left == step { a.online.leaving = .None }
+            if step is .Facts || step is .Fixes { a.lay_over() }
         }
         .Ended => {
             a.online.running = false
+            a.online.doing = []
+            if a.online.cut_short > 0 && !(a.online.leaving is .Some(.Stop)) && a.online.retries < RETRY_S.len() {
+                a.online.again_at = now + RETRY_S[a.online.retries]
+                a.online.retries += 1
+            }
             a.online.leaving = .None
             for i in 0..a.online.steps.len() { if !a.online.steps[i].ended { a.online.steps[i].ended = true; a.online.steps[i].note = "Skipped" } }
             a.offer_deeper(now)?
@@ -573,11 +746,129 @@ fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs {
     }
 }
 
+priv fn millis() -> u64 needs { std.sys.Clock } { std.num.max(std.sys.Clock.now() / 1_000_000, 1) }
+
+/// Keeps what an album's songs lacked.
+priv fn App.hear_facts(mut a: App, key: str, ids: [str], facts: ownplayer.online.worker.Got<ownplayer.online.albums.Facts>, now: u64) needs { sql.Db } fails { sql.Error } {
+    match facts {
+        .Found { it } => {
+            let found: Vec<(str, str, u64)> = []
+            for id in ids {
+                let had = (try a.online.gaps.get(id)).ok() ?? ("", 0u64)
+                let gap = (if had.0.is_empty() { it.genre.clone() } else { had.0.clone() }, if had.1 > 0 { had.1 } else { it.year })
+                found.push((id.clone(), gap.0.clone(), gap.1))
+                let _ = a.online.gaps.insert(id.clone(), gap)
+            }
+            ownplayer.online.store.save_gaps(found)?
+            // An album that only gave half of it isn't asked about at every start.
+            if it.genre.is_empty() || it.year == 0 { ownplayer.online.store.miss("facts", key, now)? }
+        }
+        .Nothing => ownplayer.online.store.miss("facts", key, now)?
+        .Unasked => {}
+    }
+}
+
+// Corrections
+
+/// Reads the corrections that hold, and lists them for the settings, the ones for most songs first.
+fn App.read_fixes(mut a: App) needs { sql.Db } fails { sql.Error } {
+    a.online.fixes = Map.new()
+    a.online.fixed = []
+    let places: Map<str, u64> = Map.new()
+    let named: Map<str, u64> = Map.new()
+    for i in 0..a.tracks.len() { let _ = named.insert(a.tracks[i].id.clone(), i) }
+    for f in ownplayer.online.store.fixes()? {
+        // A song that is gone has nothing to show, and one whose file was put right needs nothing.
+        let .Ok(i) = try named.get(f.0) else { continue }
+        let t = a.filed(i)
+        if !is_as(f.1, t) { continue }
+        let all = (try a.online.fixes.get(f.0)).ok() ?? []
+        all.push(f.1.clone())
+        let _ = a.online.fixes.insert(f.0.clone(), all)
+        // Two albums may share a year, and are still corrected each for itself.
+        let of = if f.1.field is .Year { t.album.clone() } else { "" }
+        let group = "${f.1.field.key()}\n${f.1.was}\n${f.1.now}\n$of"
+        let at = (try places.get(group)).ok() ?? a.online.fixed.len()
+        if at == a.online.fixed.len() {
+            let _ = places.insert(group, at)
+            a.online.fixed.push(Fixed { fix: f.1.clone(), ids: [], of: t.title.clone() })
+        } else { a.online.fixed[at].of = of }
+        a.online.fixed[at].ids.push(f.0.clone())
+    }
+    a.online.fixed.sort_by(|x: Fixed, y: Fixed| -> Ordering { y.ids.len().cmp(x.ids.len()) })
+}
+
+/// Whether a file still says what a correction replaces.
+priv fn is_as(f: ownplayer.online.fixes.Fix, t: ownplayer.track.Track) -> bool {
+    match f.field { .Title => t.title == f.was, .Artist => t.artist == f.was, .Album => t.album == f.was, .Year => "${t.year}" == f.was, _ => false }
+}
+
+/// Corrects what the library shows to be wrong by itself. Nobody is asked for that.
+fn App.fix_here(mut a: App) needs { sql.Db } fails { sql.Error } {
+    ownplayer.online.store.save_fixes(ownplayer.online.fixes.local([a.filed(i) for i in 0..a.tracks.len()]), false)?
+    a.read_fixes()?
+}
+
+/// Takes over what the sources corrected.
+priv fn App.put_fixes(mut a: App, found: [(str, ownplayer.online.fixes.Fix)]) needs { sql.Db } fails { sql.Error } {
+    let sure: Vec<(str, ownplayer.online.fixes.Fix)> = []
+    for f in found {
+        let .Some(i) = a.by_id_now(f.0) else { continue }
+        let t = a.filed(i)
+        // What was looked up may have been corrected here already. What the file says is what gets replaced.
+        let was = match f.1.field { .Title => t.title.clone(), .Artist => t.artist.clone(), _ => f.1.was.clone() }
+        sure.push((f.0.clone(), ownplayer.online.fixes.Fix { field: f.1.field, was, now: f.1.now.clone() }))
+    }
+    if sure.is_empty() { return }
+    ownplayer.online.store.save_fixes(sure, true)?
+    a.read_fixes()?
+}
+
+/// The years that songs first came out in, where their files say otherwise. A file that says none is filled in
+/// like any other gap.
+priv fn App.right_years(mut a: App, years: [(str, u64)]) needs { sql.Db } fails { sql.Error } {
+    let found: Vec<(str, ownplayer.online.fixes.Fix)> = []
+    let gaps: Vec<(str, str, u64)> = []
+    for y in years {
+        let .Some(i) = a.by_id_now(y.0) else { continue }
+        let t = a.filed(i)
+        let had = t.year
+        // A file that names the first year itself knows better.
+        if had > 0 && t.original { continue }
+        if had > 0 { found.push((y.0.clone(), ownplayer.online.fixes.Fix { field: .Year, was: "$had", now: "${y.1}" })); continue }
+        let genre = ((try a.online.gaps.get(y.0)).ok() ?? ("", 0u64)).0.clone()
+        let _ = a.online.gaps.insert(y.0.clone(), (genre.clone(), y.1))
+        gaps.push((y.0.clone(), genre, y.1))
+    }
+    if !gaps.is_empty() { ownplayer.online.store.save_gaps(gaps)? }
+    a.put_fixes(found)?
+}
+
+priv fn App.undo_fix(mut a: App, nth: u64) needs { sql.Db } fails { sql.Error } {
+    if nth >= a.online.fixed.len() { return }
+    let field = a.online.fixed[nth].fix.field
+    for id in a.online.fixed[nth].ids.clone() { ownplayer.online.store.undo_fix(id, field)? }
+    a.read_fixes()?
+    a.lay_over()
+}
+
+/// How long to wait before each new try at a source that was busy, in seconds.
+const RETRY_S: [u64; 3] = [330, 1_200, 3_600]
+
+/// Goes back to the sources that were busy.
+fn App.ask_again(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if a.online.again_at == 0 || a.now < a.online.again_at || a.online.running { return }
+    a.online.again_at = 0
+    a.fill(.Details)?
+}
+
 /// The step that found something, if this says so.
 priv fn has_found(item: ownplayer.online.worker.Found) -> Option<ownplayer.online.worker.Step> {
     match item {
         .Lyrics { words, .. } => if words is .Found { .. } { .Some(.Lyrics) } else { .None }
-        .Facts { facts, .. } => if facts is .Found { .. } { .Some(.Facts) } else { .None }
+        // An album whose years only had to be checked was found.
+        .Facts { ids, facts, checked, .. } => if facts is .Found { .. } || (ids.is_empty() && checked) { .Some(.Facts) } else { .None }
+        .Fixed { fixes, .. } => if fixes is .Found { .. } { .Some(.Fixes) } else { .None }
         .Cover { cover, .. } => if cover is .Found { .. } { .Some(.Covers) } else { .None }
         .Photo { photo, .. } => if photo is .Found { .. } { .Some(.Photos) } else { .None }
         .Bio { bio, deep, .. } => if bio is .Found { .. } { .Some(if deep { .DeepBios } else { .Bios }) } else { .None }
@@ -598,21 +889,27 @@ priv fn App.hear_picture(mut a: App, kind: str, miss: str, key: str, got: ownpla
     }
 }
 
-priv fn App.hear_lyrics(mut a: App, id: str, words: ownplayer.online.worker.Got<ownplayer.online.lyrics.Words>, own: bool, now: u64) needs { sql.Db } fails { sql.Error } {
+priv fn App.miss_lyrics(_a: App, id: str, partly: bool, now: u64) needs { sql.Db } fails { sql.Error } {
+    if partly { ownplayer.online.store.miss_partly("lyrics", id, now)? } else { ownplayer.online.store.miss("lyrics", id, now)? }
+}
+
+priv fn App.hear_lyrics(mut a: App, id: str, words: ownplayer.online.worker.Got<ownplayer.online.lyrics.Words>, own: bool, partly: bool, now: u64) needs { sql.Db } fails { sql.Error } {
     let here = a.online.singing.song == id
     let edited = (try a.online.edits.get(id)) is .Ok(e) && e.get(.Lyrics) is .Some(_)
     match words {
         .Found { it } => {
-            if !ownplayer.online.lyrics.is_worded(it.synced) { ownplayer.online.store.miss("lyrics", id, now)? }
-            // A second look can come back with less, such as when a source is down.
-            if !own && ownplayer.online.store.lyrics(id)? is .Some(old) && old.fineness() > it.fineness() { return }
+            if !ownplayer.online.lyrics.is_worded(it.synced) { a.miss_lyrics(id, partly, now)? }
+            // A second look can come back with less, such as when a source is down. The song's own words give way
+            // only to the same words with times.
+            if ownplayer.online.store.lyrics(id)? is .Some(old) && old.fineness() > it.fineness() && (!own || ownplayer.online.lyrics.is_same_text(old.plain, it.plain)) { return }
             ownplayer.online.store.save_lyrics(id, it)?
+            a.words_changed(id)
             let _ = a.online.with_lyrics.insert(id.clone())
             a.glance.stale = true
             if here && !edited { a.sing_words(it) }
         }
         .Nothing => {
-            ownplayer.online.store.miss("lyrics", id, now)?
+            a.miss_lyrics(id, partly, now)?
             if here && a.online.singing.words is .Looking { a.online.singing.words = .Nothing }
         }
         .Unasked => if here && a.online.singing.words is .Looking { a.online.singing.words = if a.online.is_on(.Lyrics) { .Failed } else { .Nothing } }

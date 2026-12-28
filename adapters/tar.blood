@@ -1,0 +1,17 @@
+/// NOT NATIVE: runs the `tar` program, which every system comes with, to open the downloaded archives.
+/// Replace with a layer that reads tar, gzip and bzip2 in Blood. Only `main` names this layer.
+namespace ownplayer.timing.download
+
+const UNPACK_NS: u64 = 600_000_000_000
+
+pub layer Unpacker.Tar: Unpacker needs { std.sys.Process } {
+    fn unpack(archive: str, into: str) fails { Broken } {
+        let cmd = std.sys.command("tar")
+        for a in ["-xf", archive.clone(), "-C", into.clone()] { std.sys.arg(mut cmd, a) }
+        cmd.timeout_ns = UNPACK_NS
+        try { let _ = std.sys.Process.run(cmd)? } catch {
+            std.sys.IoError { kind, .. } => fail Broken { why: "tar did not run: $kind" }
+            std.sys.Nonzero { .. } => fail Broken { why: "tar could not open the download" }
+        }
+    }
+}

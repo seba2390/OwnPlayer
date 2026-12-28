@@ -13,11 +13,11 @@ const STEP_SCALE: f32 = 1.35
 
 fn App.on_map(mut a: App, move msg: MapMsg, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) needs { std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
     match move msg {
-        .Hover { node } => a.map.hovered = node
+        .Hover { node } => a.map.point_at(node)
         .Press { x, y, clicks } => a.map.grip = .Some(Grip { x, y, from_x: x, from_y: y, clicks })
         .Drag { x, y } => if a.map.grip is .Some(g) {
             let moved = g.moved || std.f32.abs(x - g.from_x) + std.f32.abs(y - g.from_y) >= SLIP
-            if moved { a.map.camera = a.map.camera.pan(x - g.x, y - g.y); a.keep_in_sight(); a.map.hovered = .None }
+            if moved { a.map.camera = a.map.camera.pan(x - g.x, y - g.y); a.keep_in_sight(); a.map.point_at(.None) }
             a.map.grip = .Some(Grip { x: if moved { x } else { g.x }, y: if moved { y } else { g.y }, moved, ..g })
         }
         .Release => if a.map.grip is .Some(g) {
@@ -30,9 +30,9 @@ fn App.on_map(mut a: App, move msg: MapMsg, decode: std.sync.Channel<ownplayer.w
         }
         .Zoom { x, y, by } => a.zoom(x, y, by)
         .ZoomBy { by } => { let (w, h) = a.map_size(); a.zoom(w / 2.0, h / 2.0, by) }
-        .Choose { id } => a.go_to(id)
+        .Choose { id } => { a.map.tapped = std.sys.Clock.now(); a.go_to(id) }
         .PlaySong { id } => a.play_from_map(id, decode)?
-        .PlayChosen => if a.map.chosen is .Some(id) { a.play_from_map(id.clone(), decode)? }
+        .PlayChosen => { a.map.tapped = 0; if a.map.chosen is .Some(id) { a.play_from_map(id.clone(), decode)? } }
         .Step { farthest } => a.step(farthest)
         .Clear => a.map.chosen = .None
         .Fit => a.fit_map()
@@ -50,7 +50,7 @@ fn App.on_map(mut a: App, move msg: MapMsg, decode: std.sync.Channel<ownplayer.w
 /// Zooms the map by `by`, holding still what is at (`x`, `y`) on it.
 priv fn App.zoom(mut a: App, x: f32, y: f32, by: f32) {
     a.map.camera = a.map.camera.zoom(x, y, by)
-    a.map.hovered = a.map.camera.pick(a.map.graph.nodes, x, y, a.map.grasp())
+    a.map.point_at(a.map.camera.pick(a.map.graph.nodes, x, y, a.map.grasp()))
     a.keep_in_sight()
 }
 
@@ -82,6 +82,7 @@ fn App.open_map(mut a: App) {
     a.map.wanted = true
     a.map.listening = true
     a.map.hovered = .None
+    a.map.pointed = .None
     if !a.map.moved { a.fit_map() }
 }
 
@@ -200,6 +201,7 @@ fn App.hear_map(mut a: App, move news: ownplayer.listen.News) needs { sql.Db } f
             a.map.arranging = false
             a.map.arranged = true
             a.map.hovered = .None
+            a.map.pointed = .None
             a.map.graph = move graph
             a.map.graph.edges.sort_by(|x: ownplayer.graph.Edge, y: ownplayer.graph.Edge| -> Ordering { y.similarity.cmp(x.similarity) })
             a.map.signs = signs(a.map.graph)

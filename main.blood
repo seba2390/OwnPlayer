@@ -26,6 +26,7 @@ pub fn main() -> u8 {
             ownplayer.media.Foreign.Ffmpeg(programs.clone()), ownplayer.clips.ForeignClips.Ffmpeg(programs.ffmpeg.clone())
             ownplayer.embedder.Embedder.Clmr(model_file()), ownplayer.earlier.Earlier.Sqlite3, ownplayer.output.Native, ownplayer.output.AudioOut.Miniaudio(o.silent)
             ownplayer.pinch.Native, ownplayer.pinch.Pinch.System, ownplayer.system.Native, ownplayer.system.System.Computer
+            ownplayer.listener.NativeOrt, ownplayer.timing.download.Unpacker.Tar, ownplayer.listener.Listener.Omnilingual(timing_folder(data), ears_for_words())
         } {
             defer ownplayer.output.AudioOut.close()
             if o.play is .Some(file) { return play_one(file) }
@@ -100,16 +101,18 @@ fn window(o: Options, home: str) -> u8 needs {
     sql.Db, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks
     ownplayer.media.Foreign, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ui.WindowHost, ui.desktop.Host
     ownplayer.online.web.Web, std.sys.Env, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System
+    ownplayer.listener.Listener, ownplayer.timing.download.Unpacker
 } fails { sql.Error } {
     let began = std.sys.Clock.now()
     let app = ownplayer.app.App.open()?
     app.home = home.clone()
     let _ = app.sit_on(ownplayer.system.System.language(), ownplayer.system.System.dark())
-    if o.measure { return measure(app, o.folder, began) }
+    if o.measure { return measure(mut app, o.folder, began) }
     app.earlier = earlier_databases()
     if o.bring_in { return bring_in(mut app) }
     app.map.model = ownplayer.embedder.Embedder.model()
     app.map.ears = ears()
+    app.open_timing(ownplayer.listener.Listener.model(), ownplayer.listener.Listener.is_here())?
     if o.theme is .Some(key) { app.dress(key) }
     if o.page is .Some(page) { app.start_on(page) }
     if o.folder is .Some(dir) {
@@ -128,7 +131,7 @@ fn window(o: Options, home: str) -> u8 needs {
     // Arranging the map mustn't wait for a song to be heard, so it has its own worker.
     let hear = std.sync.Channel.new<ownplayer.listen.Job>(0)
     let arrange = std.sync.Channel.new<ownplayer.listen.Job>(0)
-    if app.prefs.scan || o.folder is .Some(_) { app.start_scan(scan) }
+    if app.prefs.scan || app.has_old_readings() || o.folder is .Some(_) { app.start_scan(scan) }
     scope {
         let decoding = fork { ownplayer.worker.decoder(decode, news) }
         let scanning = fork { ownplayer.worker.scanner(scan, news) }
@@ -138,7 +141,7 @@ fn window(o: Options, home: str) -> u8 needs {
         let hearing: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for _ in 0..app.map.ears { hearing.push(fork { ownplayer.listen.worker(hear, news) }) }
         let arranging = fork { ownplayer.listen.worker(arrange, news) }
-        run(mut app, decode, scan, news, quick, passes, orders, hear, arrange, wanted, made)
+        beside_timing(mut app, decode, scan, news, quick, passes, orders, hear, arrange, wanted, made)
         // A worker in the middle of a long file would hold the program open for up to its time limit.
         // Every change is already committed, so leave it behind.
         if app.is_busy() { ownplayer.output.AudioOut.close(); std.sys.Process.exit(0) }
@@ -175,11 +178,21 @@ fn window(o: Options, home: str) -> u8 needs {
 /// Songs listened to at the same time. Two processors stay free for the window, the music and the rest.
 fn ears() -> u64 needs { std.tasks.Tasks } { std.num.clamp(std.tasks.Tasks.width().saturating_sub(2), 1, 8) }
 
+/// Where the model that times lyrics is downloaded to.
+fn timing_folder(data: str) -> str { std.path.join(data, "timing") }
+
+/// Threads for timing lyrics: half the processors, so nothing else slows down.
+fn ears_for_words() -> u32 needs { std.tasks.Tasks } { std.num.clamp(std.tasks.Tasks.width() / 2, 1, 6).to_u32() }
+
 /// A key for a source that wants one, from the environment.
 fn key(name: str) -> str needs { std.sys.Env } { std.os.env("OWNPLAYER_$name") ?? std.os.env(name) ?? "" }
 
 /// What only the window's own loop can do: open a page, and read the clipboard.
-fn errands(mut app: ownplayer.app.App, window: u64) needs { ui.WindowHost, ui.desktop.Host } {
+fn errands(mut app: ownplayer.app.App, window: u64) needs { ui.WindowHost, ui.desktop.Host, ownplayer.system.System } {
+    if app.devices.pair {
+        app.devices.pair = false
+        if !ownplayer.system.System.pair() { app.error = .Some(app.theme.tr("Connect it in your computer's Bluetooth settings, and it shows up here.")) }
+    }
     if app.online.visit is .Some(url) {
         if (try ui.desktop.open_url(url)) is .Err(_) { app.error = .Some(app.theme.tr("The browser could not be opened.")) }
         app.online.visit = .None
@@ -198,6 +211,51 @@ fn errands(mut app: ownplayer.app.App, window: u64) needs { ui.WindowHost, ui.de
 @derive(Copy, Eq)
 enum Win { Main }
 
+/// Runs the window with the workers that time lyrics and draw waveforms beside it.
+fn beside_timing(
+    mut app: ownplayer.app.App,
+    decode: std.sync.Channel<ownplayer.worker.DecodeJob>,
+    scan: std.sync.Channel<ownplayer.worker.ScanJob>,
+    news: std.sync.Channel<ownplayer.worker.News>,
+    quick: std.sync.Channel<ownplayer.online.worker.Quick>,
+    passes: std.sync.Channel<ownplayer.online.worker.Pass>,
+    orders: std.sync.Channel<ownplayer.online.worker.Order>,
+    hear: std.sync.Channel<ownplayer.listen.Job>,
+    arrange: std.sync.Channel<ownplayer.listen.Job>,
+    wanted: std.sync.Channel<ownplayer.artwork.Job>,
+    made: std.sync.Channel<ownplayer.artwork.Made>,
+) needs {
+    ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System
+    std.sys.Process, std.tasks.Tasks, ownplayer.clips.ForeignClips, ownplayer.listener.Listener, ownplayer.online.web.Web, ownplayer.timing.download.Unpacker
+} {
+    let folder = timing_folder(app.home)
+    let words = std.sync.Channel.new<ownplayer.timing.worker.Job>(0)
+    let sketch = std.sync.Channel.new<ownplayer.worker.SketchJob>(0)
+    scope {
+        let timing = fork { ownplayer.timing.worker.worker(folder, words, news) }
+        let sketching = fork { ownplayer.worker.sketcher(sketch, news) }
+        run(mut app, decode, scan, news, quick, passes, orders, hear, arrange, words, sketch, wanted, made)
+        if app.timing.is_busy() || app.waves.is_busy() { ownplayer.output.AudioOut.close(); std.sys.Process.exit(0) }
+        words.close()
+        sketch.close()
+        std.tasks.Task.join_ok(move timing)
+        std.tasks.Task.join_ok(move sketching)
+    }
+    std.sync.Channel.release(move sketch)
+    std.sync.Channel.release(move words)
+}
+
+/// Finds out what scrolls in the window and how far, for the bars beside it.
+fn measure_scrolls(mut app: ownplayer.app.App, mut r: ui.app.Runner<Win, ownplayer.app.Msg>) {
+    let .Some(ix) = r.find_slot(.Main) else { return }
+    let changed = false
+    if move r.take_slot(ix) is .Some(slot) {
+        changed = app.measure_scrolls(mut slot.session.scene)
+        r.restore_slot(ix, move slot)
+    }
+    if changed { r.invalidate(.Main) }
+}
+
 fn run(
     mut app: ownplayer.app.App,
     decode: std.sync.Channel<ownplayer.worker.DecodeJob>,
@@ -208,6 +266,8 @@ fn run(
     orders: std.sync.Channel<ownplayer.online.worker.Order>,
     hear: std.sync.Channel<ownplayer.listen.Job>,
     arrange: std.sync.Channel<ownplayer.listen.Job>,
+    words: std.sync.Channel<ownplayer.timing.worker.Job>,
+    sketch: std.sync.Channel<ownplayer.worker.SketchJob>,
     wanted: std.sync.Channel<ownplayer.artwork.Job>,
     made: std.sync.Channel<ownplayer.artwork.Made>,
 ) needs { ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System } {
@@ -242,6 +302,8 @@ fn run(
         }
     ) {
         app.send_online(quick, passes, orders)
+        for job in move app.timing.take_jobs() { let _ = words.send(move job) }
+        for job in move app.waves.take_jobs() { let _ = sketch.send(move job) }
         errands(mut app, r.window_handle(.Main))
         if app.watches_system() && std.sys.Clock.now().saturating_sub(asked) > ownplayer.system.ask_every_ns() {
             asked = std.sys.Clock.now()
@@ -249,5 +311,6 @@ fn run(
         }
         if ownplayer.pinch.Pinch.take() is .Some(p) { if app.pinch(p) { r.invalidate(.Main) } }
         let _ = r.with_window(.Main, |mut w: ui.Window| { app.hang(mut w, wanted, made) })
+        measure_scrolls(mut app, mut r)
     }
 }

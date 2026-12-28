@@ -11,9 +11,12 @@ layer Deaf: ownplayer.output.AudioOut {
     fn set_mix(_mix: ownplayer.output.Mix) {}
     fn set_running(_running: bool) fails { ownplayer.output.Error } {}
     fn flush() fails { ownplayer.output.Error } { frames.store(0, .Relaxed) }
-    fn outputs() -> Vec<str> { ["Speakers", "Headphones"] }
+    fn outputs() -> Vec<ownplayer.output.Output> { [ownplayer.output.Output { name: "Speakers", way: .BuiltIn, usual: true }, ownplayer.output.Output { name: "Headphones", way: .Bluetooth, worn: true }] }
+    fn current() -> str { "" }
     fn choose(_name: str) {}
     fn lost() -> bool { false }
+    fn moved() -> bool { false }
+    fn settle() {}
     fn close() {}
 }
 
@@ -48,7 +51,10 @@ fn Rig.send(mut r: Rig, move msg: Msg) needs { sql.Db, std.sys.Clock, ownplayer.
 
 /// Answers the newest decode request with a short tone. Returns the title asked for.
 fn Rig.decode_next(mut r: Rig) -> str needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
-    let .Ok(job) = r.decode.try_recv() else { return "" }
+    // Songs that are only made ready are passed over, as the worker does.
+    let asked: Option<ownplayer.worker.DecodeJob> = .None
+    while move r.decode.try_recv() is .Ok(j) { if j.play { asked = .Some(j) } }
+    let .Some(job) = asked else { return "" }
     let title = ownplayer.track.file_name(job.path).clone()
     let .Ok(tape) = move (try ownplayer.wav.tape("/tone.wav", 1000, Vec.filled(200, 0.1f32))) else { return "" }
     let _ = r.news.send(.Decoded { id: job.id.clone(), tape })
@@ -320,9 +326,9 @@ test "the sound page lists the devices, and the chosen one is remembered" {
         defer r.close()
         r.send(.ShowTab { tab: .Sound })
         r.send(.Tick)
-        assert r.app.outputs == ["Speakers", "Headphones"]
+        assert [o.name.clone() for o in r.app.devices.all] == ["Speakers", "Headphones"]
         r.send(.Output { name: "Headphones" })
-        assert App.open()?.output == "Headphones"
+        assert App.open()?.devices.chosen == "Headphones"
     } }
 }
 

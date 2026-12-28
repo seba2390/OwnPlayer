@@ -1,0 +1,76 @@
+namespace ownplayer.app
+
+priv fn bar_of(a: App, id: ui.Id) -> ScrollBar {
+    for b in a.scrolls.bars { if b.of.id == id { return b } }
+    ScrollBar { of: Scroller {}, box: ui.Rect.zero(), long: 0.0, at: 0.0 }
+}
+
+test "the thumb is as long as what shows, and stands where it is scrolled to" {
+    let b = ScrollBar { of: Scroller {}, box: ui.Rect { x: 0.0, y: 0.0, w: 100.0, h: 408.0 }, long: 1632.0, at: 1224.0 }
+    assert b.reach() == 400.0 && b.thumb() == 100.0 && b.down() == 300.0
+    assert b.at_thumb(150.0) == 612.0 && b.at_thumb(-20.0) == 0.0 && b.at_thumb(900.0) == b.most()
+    let endless = ScrollBar { long: 4_000_000.0, ..b }
+    assert endless.thumb() == THUMB_LEAST
+}
+
+test "a long list has a bar that drags it, and a short one has none" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        ownplayer.store.save([song("Song $i", "Ann") for i in 100..200])?
+        let r = rig()?
+        defer r.close()
+        let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+        assert r.app.measure_scrolls(mut w) && !r.app.measure_scrolls(mut w)
+        let id = ui.key("root").child("window").child("main").child("content").child("under").child("page").child("body").child("table").child("songs")
+        let b = bar_of(r.app, id)
+        assert b.long == 103.0 * ROW_H && b.at == 0.0
+        w.invalidate()
+        let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+        // Taken a little down the thumb, and dragged to the end.
+        let (x, y) = (b.box.x + b.box.w + b.of.off + BAR_REACH / 2.0, b.box.y + BAR_GAP + 10.0)
+        w.input_with(mut r.app, .Down { x, y }, draw, slide)
+        assert r.app.list.offset() == 0 && r.app.scrolls.held is .Some(_)
+        w.input_with(mut r.app, .Move { x, y: y + b.reach() }, draw, slide)
+        assert ui.engine.points(r.app.list.offset()) >= b.most() - 1.0
+        w.input_with(mut r.app, .Up { x, y: y + b.reach() }, draw, slide)
+        assert r.app.scrolls.held is .None && ui.engine.points(r.app.list.offset()) >= b.most() - 1.0
+        // Two songs fit.
+        r.send(.Search { text: "Song 10" })
+        r.send(.Search { text: "Cedar" })
+        w.invalidate()
+        let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+        assert r.app.measure_scrolls(mut w) && bar_of(r.app, id).long == 0.0
+    } }
+}
+
+test "a page that the window scrolls follows its bar, and the bar follows the wheel" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.ShowTab { tab: .General })
+        r.send(.Resize { w: 960.0, h: 620.0 })
+        let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+        let _ = r.app.measure_scrolls(mut w)
+        let id = ui.key("root").child("window").child("main").child("content").child("under").child("page General")
+        let b = bar_of(r.app, id)
+        assert b.most() > 40.0 && b.at == 0.0
+        w.input_with(mut r.app, .Wheel { x: 600.0, y: 300.0, dy: 30.0 }, draw, slide)
+        let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+        assert r.app.measure_scrolls(mut w)
+        assert bar_of(r.app, id).at == 30.0 && std.f32.abs(bar_of(r.app, id).long - b.long) < 0.5
+        r.send(.Bar { id, y: b.reach(), kind: .Start })
+        assert r.app.measure_scrolls(mut w) && std.f32.abs(w.scroll_of(id) - b.most()) < 0.5
+        // It can't be wheeled further than the bar says it reaches.
+        w.input_with(mut r.app, .Wheel { x: 600.0, y: 300.0, dy: 500.0 }, draw, slide)
+        assert std.f32.abs(w.scroll_of(id) - b.most()) < 0.5
+    } }
+}
+
+priv fn slide(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg { .Bar { id, y, kind } => a.drag_bar(id, y, kind), .Scroll { dy } => { let _ = a.list.scroll_by(dy) }, _ => {} }
+    cmds
+}

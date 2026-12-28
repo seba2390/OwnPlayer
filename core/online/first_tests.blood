@@ -1,0 +1,33 @@
+namespace ownplayer.online.first
+
+test "an album's year is that of its first edition, and a compilation is known as one" {
+    let groups = """
+{"release-groups":[
+      {"title":"Face Value","primary-type":"Album","first-release-date":"1981-02-09","artist-credit":[{"name":"Phil Collins"}]},
+      {"title":"Face Value","primary-type":"Album","first-release-date":"1970","artist-credit":[{"name":"Someone Else"}]},
+      {"title":"Hits","primary-type":"Album","secondary-types":["Compilation"],"first-release-date":"1998","artist-credit":[{"name":"Phil Collins"}]},
+      {"title":"Hits","primary-type":"Single","first-release-date":"1960","artist-credit":[{"name":"Phil Collins"}]}]}
+"""
+    let of = [ownplayer.online.albums.Album { artist: "Phil Collins", name: "Face Value (Deluxe Edition)" }, ownplayer.online.albums.Album { artist: "Phil Collins", name: "Hits" }, ownplayer.online.albums.Album { artist: "Nobody", name: "Nothing" }]
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([("https://musicbrainz.org/ws/2/release-group?query=", 200, groups)]) } {
+        assert albums(of)? == [Album { year: 1981 }, Album { year: 1998, compiled: true }, Album {}]
+    }
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([]) } { assert (try albums(of)) is .Err(_) }
+}
+
+test "a song's year is that of its first recording" {
+    let found = "{\"recordings\":[{\"title\":\"Just the Two of Us\",\"first-release-date\":\"2004\",\"artist-credit\":[{\"name\":\"Grover Washington, Jr.\"}]},{\"title\":\"Just the Two of Us\",\"first-release-date\":\"1980-10\",\"artist-credit\":[{\"name\":\"Grover Washington, Jr.\"},{\"name\":\"Bill Withers\"}]},{\"title\":\"Just the Two of Us\",\"artist-credit\":[{\"name\":\"Bill Withers\"}]}]}"
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([("https://musicbrainz.org/ws/2/recording?query=", 200, found)]) } {
+        assert songs([Song { id: "a", title: "Just The Two Of Us", artist: "Bill Withers" }, Song { id: "b", title: "Other", artist: "Bill Withers" }])? == [1980u64, 0]
+    }
+}
+
+test "words about the edition are no part of a title" {
+    assert plain("Face Value (Deluxe Edition) [2016 Remaster]") == "Face Value" && plain("Rumours - Remastered") == "Rumours"
+    assert plain("Live (1975)") == "Live (1975)" && plain("(Deluxe)") == "(Deluxe)" && plain("A - B") == "A - B"
+}
+
+test "a year is only corrected when it is clearly a later edition's" {
+    assert corrects(2016, 1981) && corrects(0, 2005)
+    assert !corrects(2023, 2022) && !corrects(2005, 0) && !corrects(1994, 2005)
+}

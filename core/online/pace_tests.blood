@@ -1,18 +1,20 @@
 namespace ownplayer.online.pace
 
 test "the time left follows the pace a step turns out to have" {
-    let fresh = [Leg { step: .Lyrics, total: 100 }, Leg { step: .Profiles, total: 10 }]
-    assert left_ms(fresh) == 100_000
-    // Fifty that took a second each: the other fifty are likely to as well.
-    let slow = left_ms([Leg { step: .Lyrics, total: 100, done: 50, spent_ms: 50_000 }])
-    assert slow > 40_000 && slow < 50_000
-    assert left_ms([Leg { step: .Lyrics, total: 100, done: 7, ended: true }]) == 0
+    let fresh = [Leg { step: .Facts, total: 100 }, Leg { step: .Covers, total: 100 }]
+    assert left_ms(fresh) == 80_000
+    // Artists are looked up beside the albums.
+    assert left_ms([Leg { step: .Covers, total: 100 }, Leg { step: .Profiles, total: 4 }]) == 30_000
+    // A hundred that took a second each: the other fifty are likely to as well.
+    let slow = left_ms([Leg { step: .Covers, total: 150, done: 100, spent_ms: 100_000 }])
+    assert slow > 35_000 && slow < 50_000
+    assert left_ms([Leg { step: .Covers, total: 100, done: 7, ended: true }]) == 0
 }
 
 test "the whole pass never goes back when a step ends or is skipped" {
-    let before = part([Leg { step: .Lyrics, total: 100, done: 40 }, Leg { step: .Profiles, total: 10 }])
-    let after = part([Leg { step: .Lyrics, total: 100, done: 40, ended: true }, Leg { step: .Profiles, total: 10 }])
-    assert before == 0.2 && after == 0.5 && part([]) == 1.0
+    let before = part([Leg { step: .Covers, total: 100, done: 40 }, Leg { step: .Profiles, total: 10 }])
+    let after = part([Leg { step: .Covers, total: 100, done: 40, ended: true }, Leg { step: .Profiles, total: 10 }])
+    assert before == 0.15 && after == 0.375 && part([]) == 1.0
 }
 
 test "the time left is said in round numbers" {

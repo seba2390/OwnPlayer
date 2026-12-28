@@ -5,10 +5,11 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let t: view ownplayer.themes.Theme = a.theme
     keys(a, mut v)
     v.stack("root", ui.Box.fill()) { mut v =>
-        if a.at.page is .Player { player_page(a, t, mut v); popup(a, t, mut v); similar_songs(a, t, mut v); return }
+        if a.at.page is .Player { player_page(a, t, mut v); scrollbars(a, false, t, mut v); equalizer(a, t, mut v); play_on(a, t, mut v); popup(a, t, mut v); similar_songs(a, t, mut v); scrollbars(a, true, t, mut v); return }
         if a.is_opening() {
             opening(a, t, mut v)
             v.col("content", ui.Box { w: .Fill, h: .Hug }) { mut v => notice(a, t, mut v) }
+            pass_strip(a, t, mut v)
             popup(a, t, mut v)
             return
         }
@@ -18,15 +19,21 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
                 sidebar(a, t, mut v)
                 v.col("content", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     notice(a, t, mut v)
-                    pass_strip(a, t, mut v)
-                    contents(a, t, mut v)
+                    v.stack("under", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        contents(a, t, mut v)
+                        pass_strip(a, t, mut v)
+                    }
                 }
             }
             playback(a, t, mut v)
         }
+        scrollbars(a, false, t, mut v)
+        equalizer(a, t, mut v)
+        play_on(a, t, mut v)
         popup(a, t, mut v)
         similar_songs(a, t, mut v)
         what_to_look_up(a, t, mut v)
+        scrollbars(a, true, t, mut v)
     }
 }
 

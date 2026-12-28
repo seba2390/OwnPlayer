@@ -1,18 +1,21 @@
 /// The bar at the bottom: the current song, the transport, its waveform, and the volume.
 namespace ownplayer.app
 
+/// The buttons at the right, with the volume.
+const OUTPUT_W: f32 = 294.0
+
 fn playback(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let line = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.line)) })
     v.rect("bar_rule", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
     let bar = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.bar)), pad: ui.Insets.xy(20.0, 0.0) })
     // In a very narrow window the song's name gives way, and the waveform keeps its least width.
-    let now = if a.w < 1080.0 { std.num.clamp(a.w - 40.0 - 152.0 - 252.0 - 104.0 - 18.0 * 3.0 - 16.0 - 60.0, 58.0, 190.0) } else { 236.0 }
+    let now = if a.w < 1080.0 { std.num.clamp(a.w - 40.0 - 152.0 - OUTPUT_W - 104.0 - 18.0 * 3.0 - 16.0 - 60.0, 58.0, 190.0) } else { 236.0 }
     // The transport, the buttons on the right, the times, and the gaps between them all.
-    let wave = std.num.max(a.w - 40.0 - now - 152.0 - 252.0 - 104.0 - 18.0 * 3.0 - 16.0, 60.0)
+    let wave = std.num.max(a.w - 40.0 - now - 152.0 - OUTPUT_W - 104.0 - 18.0 * 3.0 - 16.0, 60.0)
     v.row("bar", ui.Box { h: .Fixed { pt: BAR_H - 1.0 }, gap: 18.0, align: .Center, style: bar }) { mut v =>
         now_playing(a, now, t, mut v)
         transport(a, t, mut v)
-        let total = a.player.duration_ms()
+        let total = a.length_ms()
         v.row("timeline", ui.Box { w: .Hug, h: .Fixed { pt: 44.0 }, gap: 8.0, align: .Center }) { mut v =>
             time(mut v, "at", a.shown_ms(), .Right, t)
             wave_bar(mut v, "seek", a, wave, 44.0, t)
@@ -23,7 +26,7 @@ fn playback(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
 }
 
 /// The time to show: where the seek bar is held, or else where the song is.
-fn App.shown_ms(a: App) -> u64 { if a.scrub is .Some(r) { (r * a.player.duration_ms().to_f32()).to_u64() } else { a.position_ms } }
+fn App.shown_ms(a: App) -> u64 { if a.scrub is .Some(r) { (r * a.length_ms().to_f32()).to_u64() } else { a.position_ms } }
 
 /// The current song. A click opens the full-screen player.
 priv fn now_playing(a: App, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
@@ -43,7 +46,7 @@ priv fn now_playing(a: App, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Ms
             }
             v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
                 words(mut v, "title", s.title, .Fill, 14.0, ui.FACE_BOLD, t.text)
-                if a.player.loading is .Some(_) { words(mut v, "loading", t.tr("Loading"), .Fill, 13.5, ui.FACE_REGULAR, t.soft) } else { artist_link(mut v, "artist", s.artist, std.num.max(w - 81.0, 0.0), 13.5, ui.FACE_REGULAR, t.soft, t) }
+                if a.player.loading is .Some(_) && a.waves.waited > SAY_LOADING { words(mut v, "loading", t.tr("Loading"), .Fill, 13.5, ui.FACE_REGULAR, t.soft) } else { artist_link(mut v, "artist", s.artist, std.num.max(w - 81.0, 0.0), 13.5, ui.FACE_REGULAR, t.soft, t) }
             }
         } else {
             blank_cover(mut v, "cover", 58.0, 10.0, t)
@@ -70,13 +73,15 @@ priv fn transport(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
 }
 
 fn play_button(a: App, t: ownplayer.themes.Theme, size: f32, mut v: ui.View<Msg>) {
+    // A song that is about to start has been started, as far as the listener is concerned.
+    let is_on = a.player.playing || a.player.loading is .Some(_)
     v.stack("play", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
         let g = lit(mut v, "press")
         let st = feel(mut v, "press", t, ui.Style {
             corners: .Circle, bg: .Some(ownplayer.themes.ink(t.accent)), font: unseen(), scale: 1.0 + 0.05 * g
         })
-        v.button_box("press", if a.player.playing { t.tr("Pause") } else { t.tr("Play") }, .Fill, .Fill, st, .Toggle)
-        centered_icon(mut v, if a.player.playing { .Pause } else { .Play }, size * 0.42, t.on_accent)
+        v.button_box("press", if is_on { t.tr("Pause") } else { t.tr("Play") }, .Fill, .Fill, st, .Toggle)
+        centered_icon(mut v, if is_on { .Pause } else { .Play }, size * 0.42, t.on_accent)
     }
 }
 
@@ -87,13 +92,15 @@ fn time(mut v: ui.View<Msg>, key: str, ms: u64, align: ui.TextAlign, t: ownplaye
 
 priv fn output(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let q: view ownplayer.queue.Queue = a.player.queue
-    v.row("output", ui.Box { w: .Fixed { pt: 252.0 }, h: .Fixed { pt: 44.0 }, gap: 3.0, align: .Center, justify: .End }) { mut v =>
+    v.row("output", ui.Box { w: .Fixed { pt: OUTPUT_W }, h: .Fixed { pt: 44.0 }, gap: 3.0, align: .Center, justify: .End }) { mut v =>
         icon_button(mut v, "shuffle", if q.shuffle { t.tr("Shuffle on") } else { t.tr("Shuffle off") }, .Shuffle, 18.0, if q.shuffle { t.accent_text } else { t.soft }, t, .Shuffle)
         let (mark, label) = match q.repeat { .Off => (Icon.Repeat, t.tr("Repeat off")), .All => (Icon.Repeat, t.tr("Repeat all")), .One => (Icon.RepeatOne, t.tr("Repeat one")) }
         icon_button(mut v, "repeat", label, mark, 18.0, if q.repeat is .Off { t.soft } else { t.accent_text }, t, .Repeat)
         icon_button(mut v, "queue", t.tr("Queue"), .Queue, 18.0, if a.at.page is .Queue { t.accent_text } else { t.text }, t, .Show { page: .Queue })
-        icon_button(mut v, "equalizer", t.tr("Equalizer"), .Equalizer, 18.0, if a.presets.now.is_flat() { t.text } else { t.accent_text }, t, .ShowTab { tab: .Sound })
+        icon_button(mut v, "equalizer", t.tr("Equalizer"), .Equalizer, 18.0, if a.presets.now.is_flat() && !a.equalizing { t.text } else { t.accent_text }, t, .Equalize { step: .Show { on: !a.equalizing } })
         icon_button(mut v, "mute", if a.player.muted { t.tr("Unmute") } else { t.tr("Mute") }, if a.player.muted { .Muted } else { .Speaker }, 18.0, t.text, t, .Mute)
         slider(mut v, "volume", t.tr("Volume"), if a.player.muted { 0.0 } else { a.player.volume }, 0.05, 74.0, t, |r: f32, done: bool| -> Msg { .Volume { ratio: r, done } })
+        v.spacer("before_device", .Fixed { pt: 3.0 }, .Fill)
+        device_button(a, t, mut v)
     }
 }

@@ -12,14 +12,25 @@ extern service Native {
     fn flush() -> i32 = "op_audio_flush"
     fn find(silent: u32) -> u32 = "op_audio_find"
     fn name(at: u32, mut out: [u8]) -> u64 = "op_audio_name"
+    fn traits(at: u32) -> u32 = "op_audio_traits"
+    fn current(mut out: [u8]) -> u64 = "op_audio_current"
     fn choose(name: [u8]) = "op_audio_choose"
     fn lost() -> u32 = "op_audio_lost"
+    fn moved() -> u32 = "op_audio_moved"
+    fn settle() = "op_audio_settle"
     fn close() = "op_audio_close"
 }
 
 priv fn check(code: i32) fails { Error } {
     if code == -2 || code == -4 { fail .NoDevice }
     if code != 0 { fail .Failed { code } }
+}
+
+/// What the bits in native/audio_out.h say about a device.
+fn described(name: str, traits: u32) -> Output {
+    let way: Way = match traits & 15 { 1 => .BuiltIn, 2 => .Usb, 3 => .Bluetooth, 4 => .Screen, 5 => .AirPlay, _ => .Unknown }
+    let said: Option<bool> = if traits & 16 != 0 { .Some(true) } else if traits & 32 != 0 { .Some(false) } else { .None }
+    Output { name: name.clone(), way, worn: is_worn(name, way, said), usual: traits & 64 != 0 }
 }
 
 /// `silent` keeps time without a sound card, for tests and machines with no audio.
@@ -37,16 +48,25 @@ pub layer AudioOut.Miniaudio(move silent: bool): AudioOut needs { Native } {
         let code = Native.flush()
         if code != 0 { fail .Failed { code } }
     }
-    fn outputs() -> Vec<str> {
-        let names: Vec<str> = []
+    fn outputs() -> Vec<Output> {
+        let all: Vec<Output> = []
         for i in 0..Native.find(if silent { 1 } else { 0 }) {
             let text: Vec<u8> = Vec.filled(256, 0)
             let len = Native.name(i, mut text)
-            if (try std.text.from_utf8_slice(text.view_of()[0..len])) is .Ok(name) { if !names.contains(name) { names.push(name.clone()) } }
+            let .Ok(name) = try std.text.from_utf8_slice(text.view_of()[0..len]) else { continue }
+            if all.find_index({ o => o.name == name }) is .Some(_) { continue }
+            all.push(described(name, Native.traits(i)))
         }
-        names
+        all
     }
     fn choose(name: str) { Native.choose(std.bytes.of_str(name)) }
+    fn current() -> str {
+        let text: Vec<u8> = Vec.filled(256, 0)
+        let len = Native.current(mut text)
+        std.text.from_utf8_lossy(text[0..len])
+    }
     fn lost() -> bool { Native.lost() != 0 }
+    fn moved() -> bool { Native.moved() != 0 }
+    fn settle() { Native.settle() }
     fn close() { Native.close() }
 }

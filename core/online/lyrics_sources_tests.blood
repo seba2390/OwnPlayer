@@ -14,13 +14,13 @@ priv fn song() -> Song { Song { title: "Karma Police", artist: "Radiohead", albu
 priv fn pages(first: [(str, u64, str)]) -> Vec<(str, u64, str)> {
     let all: Vec<(str, u64, str)> = []
     for p in first { all.push(p.clone()) }
-    for p in [(GET, 404u64, "{}"), (SEARCH, 200, "[]"), (NETEASE, 200, "{\"result\":{}}"), (QQ, 200, "{}"), (OVH, 404, "{}")] { all.push((p.0.clone(), p.1, p.2.clone())) }
+    for p in [(GET, 404u64, "{}"), (SEARCH, 200, "[]"), (NETEASE, 200, "{\"result\":{}}"), (UNISON_API, 404, "{}"), (AMLL_FILES, 404, ""), (QQ, 200, "{}"), (OVH, 404, "{}")] { all.push((p.0.clone(), p.1, p.2.clone())) }
     all
 }
 
 test "an exact match with times ends the search" {
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([(GET, 200, "{\"duration\":264.0,\"instrumental\":false,\"plainLyrics\":\"one\",\"syncedLyrics\":\"[00:26.74]one\"}")]) } {
-        assert find(song())? == .Some(Words { plain: "one", synced: "[00:26.74]one" })
+        assert find(song(), SITES)?.words == .Some(Words { plain: "one", synced: "[00:26.74]one" })
     }
 }
 
@@ -32,7 +32,15 @@ test "a search takes the right song, and times only from a recording as long as 
       {"trackName":"Karma Police (Remastered)","artistName":"Radiohead","duration":265,"syncedLyrics":"[00:01]right"}]
 """
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages([(SEARCH, 200, hits)])) } {
-        assert find(song())? == .Some(Words { plain: "right", synced: "[00:01]right" })
+        assert find(song(), SITES)?.words == .Some(Words { plain: "right", synced: "[00:01]right" })
+    }
+}
+
+test "a site out of reach leaves the answer open, unless every word has its time" {
+    let plain: [(str, u64, str); 2] = [(GET, 200, "{\"plainLyrics\":\"one\"}"), (SEARCH, 200, "[]")]
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([(p.0.clone(), p.1, p.2.clone()) for p in plain]) } {
+        assert find(song(), SITES)? == Looked { words: .Some(Words { plain: "one" }), partly: true }
+        assert find(song(), [.Lrclib])? == Looked { words: .Some(Words { plain: "one" }) }
     }
 }
 
@@ -41,7 +49,7 @@ test "plain words wait for a source with times" {
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages([
         (GET, 200, "{\"plainLyrics\":\"plain\"}"), (NETEASE, 200, songs), (NETEASE_LYRIC, 200, "{\"lrc\":{\"lyric\":\"[00:02.00]timed\"}}")
     ])) } {
-        assert find(song())? == .Some(Words { plain: "plain", synced: "[00:02.00]timed" })
+        assert find(song(), SITES)?.words == .Some(Words { plain: "plain", synced: "[00:02.00]timed" })
     }
 }
 
@@ -49,9 +57,9 @@ test "an instrumental gets no words, whatever is filed under its title" {
     let songs = "{\"result\":{\"songs\":[{\"id\":7,\"name\":\"Karma Police\",\"duration\":264066,\"artists\":[{\"name\":\"Radiohead\"}]}]}}"
     let lyric = "{\"lrc\":{\"lyric\":\"[00:00.00]作曲 : Someone\\n[00:05.00]纯音乐，请欣赏\"}}"
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages([(GET, 200, "{\"plainLyrics\":\"wrong\"}"), (NETEASE, 200, songs), (NETEASE_LYRIC, 200, lyric)])) } {
-        assert find(song())? is .None
+        assert find(song(), SITES)?.words is .None
         // The sung version is another recording.
-        assert find(Song { title: "Karma Police (Live)", ..song() })? == .Some(Words { plain: "wrong" })
+        assert find(Song { title: "Karma Police (Live)", ..song() }, SITES)?.words == .Some(Words { plain: "wrong" })
     }
 }
 
@@ -60,15 +68,15 @@ test "QQ Music's words are decoded" {
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages([
         (QQ, 200, songs), (QQ_LYRIC, 200, "{\"lyric\":\"&#91;00:02.00&#93;don&apos;t\"}")
     ])) } {
-        assert find(song())?.is_some()
+        assert find(song(), SITES)?.words.is_some()
     }
 }
 
 test "a song nobody knows is not the same as nobody answering" {
-    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages([])) } { assert find(song())? is .None }
-    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([]) } { assert (try find(song())) is .Err(_) }
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages([])) } { assert find(song(), SITES)?.words is .None }
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([]) } { assert (try find(song(), SITES)) is .Err(_) }
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([(OVH, 200, "{\"lyrics\":\"plain\"}")]) } {
-        assert find(song())? == .Some(Words { plain: "plain" })
+        assert find(song(), SITES)?.words == .Some(Words { plain: "plain" })
     }
 }
 
@@ -90,11 +98,11 @@ test "times from a recording of the same length beat closer names, and drifting 
     let far = "{\"duration\":268.0,\"plainLyrics\":\"far\",\"syncedLyrics\":\"[00:01]far\"}"
     let near = "[{\"trackName\":\"Karma Police\",\"artistName\":\"Radiohead\",\"duration\":264,\"syncedLyrics\":\"[00:01]near\"}]"
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages([(GET, 200, far.clone()), (SEARCH, 200, near)])) } {
-        let .Some(w) = find(song())? else { assert false; return }
+        let .Some(w) = find(song(), SITES)?.words else { assert false; return }
         assert w.synced == "[00:01]near"
     }
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages([(GET, 200, far)])) } {
-        let .Some(w) = find(song())? else { assert false; return }
+        let .Some(w) = find(song(), SITES)?.words else { assert false; return }
         assert w.synced == "[00:01]far" && !w.loose
     }
 }
@@ -104,10 +112,44 @@ test "word times are taken from LRCLIB, else from NetEase, before settling for l
     let worded = "{\"trackName\":\"Karma Police\",\"artistName\":\"Radiohead\",\"duration\":264,\"hasWordSync\":true,\"syncedLyrics\":\"[00:01]a b\",\"lyricsfile\":\"lines:\\n- text: a b\\n  start_ms: 1000\\n  words:\\n  - text: 'a '\\n    start_ms: 1000\\n  - text: b\\n    start_ms: 1500\"}]"
     let exact = "{\"duration\":264.0,\"plainLyrics\":\"a b\",\"syncedLyrics\":\"[00:01]a b\"}"
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages([(GET, 200, exact.clone()), (SEARCH, 200, "$lines$worded")])) } {
-        assert find(song())? == .Some(Words { plain: "a b", synced: "[00:01.000]<00:01.000>a <00:01.500>b" })
+        assert find(song(), SITES)?.words == .Some(Words { plain: "a b", synced: "[00:01.000]<00:01.000>a <00:01.500>b" })
     }
     let songs = "{\"result\":{\"songs\":[{\"id\":7,\"name\":\"Karma Police\",\"duration\":264066,\"artists\":[{\"name\":\"Radiohead\"}]}]}}"
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages([(GET, 200, exact), (NETEASE, 200, songs), (NETEASE_LYRIC, 200, "{\"lrc\":{\"lyric\":\"[00:01.10]a b\"},\"yrc\":{\"lyric\":\"[1100,900](1100,400,0)a (1500,500,0)b\"}}")])) } {
-        assert find(song())? == .Some(Words { plain: "a b", synced: "[00:01.100]<00:01.100>a <00:01.500>b<00:02.000>" })
+        assert find(song(), SITES)?.words == .Some(Words { plain: "a b", synced: "[00:01.100]<00:01.100>a <00:01.500>b<00:02.000>" })
+    }
+}
+
+const UNISON_API: str = "https://unison.betterlyrics.org/lyrics"
+const AMLL_FILES: str = "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/ncm-lyrics/7.ttml"
+const TTML: str = "<tt><body><p begin=\\\"1.0\\\" end=\\\"2.0\\\"><span begin=\\\"1.0\\\" end=\\\"1.4\\\">a</span> <span begin=\\\"1.5\\\" end=\\\"2.0\\\">b</span></p></body></tt>"
+
+priv fn unison_says(title: str, format: str, text: str) -> str {
+    "{\"success\":true,\"data\":{\"videoId\":\"v/1\",\"song\":\"$title\",\"artist\":\"Radiohead\",\"lyrics\":\"$text\",\"format\":\"$format\",\"submitter\":{\"keyId\":\"k1\",\"displayName\":\"Bo\"}}}"
+}
+
+test "Unison's words come with their times, and with who to name" {
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages([(UNISON_API, 200, unison_says("Karma Police", "ttml", TTML)), (GET, 200, "{\"plainLyrics\":\"A, b!\"}")])) } {
+        let .Some(w) = find(song(), SITES)?.words else { assert false; return }
+        assert w.plain == "a b" && is_worded(w.synced) && parse(w.synced)[0].words[1].at_ms == 1_500
+        assert w.credit == [("Unison", "https://unison.betterlyrics.org/song/v%2F1"), ("Bo", "https://unison.betterlyrics.org/curator/k1")]
+        // With Unison switched off nobody else has times.
+        assert find(song(), [.Lrclib, .Ovh])?.words == .Some(Words { plain: "A, b!" })
+    }
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages([(UNISON_API, 200, unison_says("Karma Chameleon", "ttml", TTML))])) } { assert find(song(), SITES)?.words is .None }
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages([(UNISON_API, 200, unison_says("Karma Police", "lrc", "[00:01.00]hi"))])) } {
+        assert (find(song(), SITES)?.words ?? Words {}).synced == "[00:01.00]hi"
+    }
+}
+
+test "AMLL TTML DB is asked by NetEase's number, for this very song only" {
+    let songs = "{\"result\":{\"songs\":[{\"id\":7,\"name\":\"Karma Police\",\"duration\":264066,\"artists\":[{\"name\":\"Radiohead\"}]}]}}"
+    let file = TTML.replace("\\\"", "\"")
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages([(NETEASE, 200, songs), (AMLL_FILES, 200, file)])) } {
+        let .Some(w) = find(song(), SITES)?.words else { assert false; return }
+        assert is_worded(w.synced) && w.credit.is_empty()
+        assert find(song(), [.Lrclib])?.words is .None
+        assert amll(Number { id: "7", hit: Hit { title: "Karma Police", artist: "Radiohead", seconds: 280.0 } }, song())?.is_empty()
+        assert amll(Number { id: "7", hit: Hit { title: "Karma", artist: "Radiohead", seconds: 264.0 } }, song())?.is_empty()
     }
 }

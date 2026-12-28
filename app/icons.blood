@@ -4,7 +4,7 @@ namespace ownplayer.app
 @derive(Copy, Eq)
 pub enum Icon {
     Play, Pause, Next, Previous, Shuffle, Repeat, RepeatOne, Heart, HeartFull, Speaker, Muted, Plus, Close, Restore
-    Home, Note, Person, Disc, Bars, Search, Sliders, Equalizer, Down, Up, Back, Forward, Grid, Lines, AddToList, Queue, Folder, Check, Pencil, Map, Expand, Gear
+    Home, Note, Person, Disc, Bars, Search, Sliders, Equalizer, Down, Up, Back, Forward, Grid, Lines, AddToList, Queue, Folder, Check, Pencil, Map, Expand, Gear, Skip, Stop, Headphones, Loudspeaker, Screen
 }
 
 /// Each icon is laid out on a 20 by 20 grid and scaled to `size`.
@@ -103,6 +103,18 @@ pub fn icon(mut v: ui.View<Msg>, key: str, which: Icon, size: f32, ink: ui.Color
                     c.line(pt(k, x, y), pt(k, x + by * 5.4, y - by * 5.4), pen)
                 }
             }
+            .Skip => for x in [4.5f32, 10.5] { c.line(pt(k, x, 4.5), pt(k, x + 5.5, 10.0), pen); c.line(pt(k, x + 5.5, 10.0), pt(k, x, 15.5), pen) }
+            .Stop => c.line(pt(k, 5.5, 10.0), pt(k, 14.5, 10.0), ui.canvas.StrokeStyle { width: 9.0 * k, ink })
+            .Headphones => {
+                c.arc(pt(k, 10.0, 11.0), 6.6 * k, 3.1416, 6.2832, pen)
+                for x in [4.6f32, 15.4] { c.line(pt(k, x, 12.2), pt(k, x, 15.6), ui.canvas.StrokeStyle { width: 3.8 * k, ink, caps: ui.CAP_ROUND }) }
+            }
+            .Loudspeaker => {
+                frame(mut c, k, (5.0, 2.8), (15.0, 17.2), pen)
+                c.arc(pt(k, 10.0, 12.2), 2.6 * k, 0.0, 6.2832, pen)
+                c.line(pt(k, 10.0, 6.3), pt(k, 10.0, 6.3), ui.canvas.StrokeStyle { width: 2.6 * k, ink, caps: ui.CAP_ROUND })
+            }
+            .Screen => { frame(mut c, k, (2.6, 4.0), (17.4, 13.6), pen); c.line(pt(k, 6.6, 16.8), pt(k, 13.4, 16.8), pen) }
             .Close => { c.line(pt(k, 5.5, 5.5), pt(k, 14.5, 14.5), pen); c.line(pt(k, 14.5, 5.5), pt(k, 5.5, 14.5), pen) }
         }
     }
@@ -116,5 +128,17 @@ const GEAR: [(f32, f32); 32] = [
     (11.42, 15.93), (11.17, 18.22), (8.83, 18.22), (8.58, 15.93), (6.81, 15.2), (5.02, 16.64), (3.36, 14.98), (4.8, 13.19)
     (4.07, 11.42), (1.78, 11.17), (1.78, 8.83), (4.07, 8.58), (4.8, 6.81), (3.36, 5.02), (5.02, 3.36), (6.81, 4.8)
 ]
+
+/// A box between two corners, its own corners a little rounded.
+priv fn frame(mut c: ui.canvas.Ctx, k: f32, from: (f32, f32), to: (f32, f32), pen: ui.canvas.StrokeStyle) {
+    let round = ui.canvas.StrokeStyle { caps: ui.CAP_ROUND, ..pen }
+    let r: f32 = 1.4
+    c.line(pt(k, from.0 + r, from.1), pt(k, to.0 - r, from.1), round); c.line(pt(k, from.0 + r, to.1), pt(k, to.0 - r, to.1), round)
+    c.line(pt(k, from.0, from.1 + r), pt(k, from.0, to.1 - r), round); c.line(pt(k, to.0, from.1 + r), pt(k, to.0, to.1 - r), round)
+    c.quad_bezier(pt(k, from.0, from.1 + r), pt(k, from.0, from.1), pt(k, from.0 + r, from.1), round)
+    c.quad_bezier(pt(k, to.0 - r, from.1), pt(k, to.0, from.1), pt(k, to.0, from.1 + r), round)
+    c.quad_bezier(pt(k, from.0, to.1 - r), pt(k, from.0, to.1), pt(k, from.0 + r, to.1), round)
+    c.quad_bezier(pt(k, to.0 - r, to.1), pt(k, to.0, to.1), pt(k, to.0, to.1 - r), round)
+}
 
 priv fn pt(k: f32, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * k, y * k) }

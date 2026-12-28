@@ -25,4 +25,14 @@ pub layer System.Computer: System needs { Native, std.sys.Env, std.sys.Process }
         let out: Option<std.sys.Output> = try std.sys.Process.run(cmd)
         match out { .Some(o) => is_dark_scheme(o.stdout), .None => .None }
     }
+    fn pair() -> bool {
+        let words: Vec<str> = if std.os.target() is .MacOs { ["open", "x-apple.systempreferences:com.apple.BluetoothSettings"] } else { ["sh", "-c", BLUETOOTH_PAGES] }
+        let cmd = std.sys.argv_command(words)
+        cmd.timeout_ns = 5_000_000_000
+        let out: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+        out is .Some(_)
+    }
 }
+
+/// Opens the first of the Bluetooth pages that Linux desktops have, and leaves it running.
+const BLUETOOTH_PAGES: str = "for p in 'gnome-control-center bluetooth' 'systemsettings kcm_bluetooth' 'cinnamon-settings blueberry' blueman-manager; do set -- $$p; if command -v $$1 >/dev/null; then setsid $$p >/dev/null 2>&1 & exit 0; fi; done; exit 1"

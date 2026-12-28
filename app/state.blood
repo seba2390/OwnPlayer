@@ -53,6 +53,8 @@ pub enum Msg {
     /// Covers side by side, or a plain list.
     Tiles { on: bool }
     Scroll { dy: f32 }
+    /// The bar beside `id` is dragged, `y` down from its top.
+    Bar { id: ui.Id, y: f32, kind: ui.DragKind }
     /// A click on a row; a second one soon after plays it.
     Pick { row: u64 }
     PlayRow { row: u64 }
@@ -91,9 +93,11 @@ pub enum Msg {
     Equalize { step: Tuning }
     List { step: ListStep }
     Online { step: OnlineStep }
+    Timing { step: TimingStep }
     Dismiss
     /// Plays through the device with this name, or through the system's default.
     Output { name: str }
+    Device { step: DeviceStep }
     /// Brings in the library of the first OwnPlayer. `main` reads it.
     BringIn
     Dance { style: Dance }
@@ -134,6 +138,7 @@ pub struct App {
     /// On a shelf, indexes into `albums` or `artists`, in the order shown.
     pub cards: Vec<u64> = []
     pub list: ui.VList = rows_of(0, 0.0, ROW_H)
+    pub scrolls: Scrolls = Scrolls {}
     pub selected: Option<u64> = .None
     pub theme: ownplayer.themes.Theme = ownplayer.themes.find("")
     pub w: f32 = 1280.0
@@ -160,8 +165,13 @@ pub struct App {
     pub position_ms: u64 = 0
     /// How loud each part of the loaded song is, from 0 to 1.
     pub wave: Vec<f32> = []
+    pub waves: Waves = Waves {}
     pub presets: ownplayer.presets.Presets = ownplayer.presets.Presets {}
-    /// The name being typed for a new preset.
+    /// Whether the equalizer is open.
+    pub equalizing: bool = false
+    /// How long a pass through the library has had no news.
+    quiet: Quiet = Quiet {}
+    /// The name being typed for a new profile.
     pub naming: Option<str> = .None
     /// The time in seconds since 1970, as of the last tick.
     pub now: u64 = 0
@@ -170,10 +180,8 @@ pub struct App {
     /// Ticks to go before an idle window slows down.
     awake: u64 = AWAKE
     pub online: Online = Online {}
-    /// The devices there are, looked up while they show, and the chosen one. "" is the system's default.
-    pub outputs: Vec<str> = []
-    pub output: str = ""
-    looked: u64 = 0
+    pub timing: Timing = Timing {}
+    pub devices: Devices = Devices {}
     /// The databases of the first OwnPlayer on this computer, and what was brought in from them.
     pub earlier: Vec<str> = []
     pub brought: str = ""
@@ -207,8 +215,9 @@ pub fn App.open() -> App needs { sql.Db, ownplayer.output.AudioOut } fails { sql
     a.player.volume = std.num.clamp(number("volume", 0.8)?, 0.0, 1.0)
     a.player.balance = std.num.clamp(number("balance", 0.0)?, -1.0, 1.0)
     a.presets = ownplayer.presets.load()?
-    a.output = ownplayer.store.setting("output")? ?? ""
-    ownplayer.output.AudioOut.choose(a.output)
+    a.waves.known = ownplayer.waves.load()?
+    a.devices.chosen = ownplayer.store.setting("output")? ?? ""
+    ownplayer.output.AudioOut.choose(a.devices.chosen)
     a.last_dance = match dance_from(ownplayer.store.setting("visualizer")? ?? "") { .Off => .Halo, d => d }
     a.player.equalizer = a.presets.now
     a.lists.all = ownplayer.playlists.load()?
@@ -240,7 +249,7 @@ const AWAKE: u64 = 8
 /// Milliseconds until the next look at the player and at finished work. Every look draws the window, so an
 /// idle one hardly looks.
 pub fn App.tempo(a: App) -> i64 {
-    if a.is_flowing() || (a.is_opening() && !a.ripples.is_alone()) { 16 } else if a.is_opening() { 33 } else if a.is_dancing() { 30 } else if a.player.playing { 50 } else if a.awake > 0 || a.is_busy() || !a.covers.asked.is_empty() { 120 } else { 1_000 }
+    if a.is_starting() || a.is_flowing() || (a.is_opening() && !a.ripples.is_alone()) { 16 } else if a.is_opening() { 33 } else if a.is_dancing() { 30 } else if a.player.playing { 50 } else if a.awake > 0 || a.is_busy() || a.timing.fetching is .Some(_) || !a.covers.asked.is_empty() { 120 } else { 1_000 }
 }
 
 /// Whether a worker still has something to do.

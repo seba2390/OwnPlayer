@@ -18,6 +18,7 @@ docs=$tree/usr/share/doc/ownplayer
 mkdir -p "$docs"
 toolchain=$(dirname "$(command -v blood)")/../default
 cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md assets/CLMR-LICENSE.txt "$docs/"
+cp vendor/onnxruntime/LICENSE "$docs/onnxruntime-LICENSE.txt"
 tail -n 60 vendor/miniaudio/miniaudio.h > "$docs/miniaudio-LICENSE.txt"
 for text in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do cp "$toolchain/$text" "$docs/blood-$text"; done
 cp package/licenses/wgpu-native.txt "$docs/"
@@ -34,8 +35,8 @@ Architecture: amd64
 Maintainer: OwnPlayer <noreply@users.noreply.github.com>
 Section: sound
 Priority: optional
-Depends: libc6, libwayland-client0, libxkbcommon0, libxcb1, libxcb-randr0, libharfbuzz0b, libfontconfig1, libfreetype6, libvulkan1
-Recommends: ffmpeg, curl, mesa-vulkan-drivers
+Depends: libc6, libwayland-client0, libxkbcommon0, libxcb1, libxcb-randr0, libharfbuzz0b, libfontconfig1, libfreetype6, libstdc++6, libvulkan1
+Recommends: ffmpeg, curl, bzip2, mesa-vulkan-drivers
 Description: A player for the music you own
  Scans your folders, fills in covers, lyrics and biographies, and plays, with an
  equalizer, smart playlists and a map of which songs sound alike.

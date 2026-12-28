@@ -61,6 +61,14 @@ pub fn vorbis_comments(b: [u8], mut tags: ownplayer.track.Tags) {
     }
 }
 
+/// What taggers call the date a song first came out, `TDOR` and `TORY` being how MP3s do.
+const FIRST_YEAR: [str; 7] = ["originaldate", "originalyear", "original date", "original year", "original_year", "tdor", "tory"]
+
+priv fn is_first_year(key: str) -> bool {
+    for name in FIRST_YEAR { if name == key { return true } }
+    false
+}
+
 /// Fills one field from a tag name, keeping the first value of a repeated tag.
 /// The names are the ones ffprobe prints.
 pub fn set(mut tags: ownplayer.track.Tags, name: str, value: str) {
@@ -75,8 +83,10 @@ pub fn set(mut tags: ownplayer.track.Tags, name: str, value: str) {
         if tags.album.is_empty() { tags.album = move v }
     } else if key == "genre" {
         if tags.genre.is_empty() { tags.genre = move v }
-    } else if key == "date" || key == "year" || key == "originaldate" {
+    } else if key == "date" || key == "year" {
         if tags.year == 0 { tags.year = ownplayer.track.parse_year(v) }
+    } else if is_first_year(key) {
+        if tags.first_year == 0 { tags.first_year = ownplayer.track.parse_year(v) }
     } else if key == "track" || key == "tracknumber" {
         if tags.number == 0 { tags.number = ownplayer.track.parse_position(v) }
     }

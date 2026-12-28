@@ -14,9 +14,9 @@ cask "ownplayer" do
     strategy :github_latest
   end
 
-  depends_on macos: :sequoia
   depends_on arch: :arm64
   depends_on formula: "ffmpeg"
+  depends_on macos: :sequoia
 
   app "OwnPlayer.app"
 

@@ -6,3 +6,8 @@ test "a tall line starts higher up, so that all of it can be read" {
     // As tall as a line can be: it starts at the top and still ends before the foot.
     assert stand_of(560.0 - FOOT - EDGE_SPACE, 560.0) == 0.0 && stand_of(900.0, 560.0) == 0.0
 }
+
+test "the line being sung always shows, and a sung one is gone soon after it reaches the top" {
+    assert edge_of(0.0, 0.0, 1.0, false) == 1.0 && edge_of(-5.0, 300.0, 0.0, false) == 0.0
+    assert edge_of(0.0, 300.0, 0.9, true) == 0.9 && edge_of(-40.0, 300.0, 0.9, true) == 0.5 && edge_of(-80.0, 300.0, 0.8, true) == 0.0
+}

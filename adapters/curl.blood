@@ -17,7 +17,8 @@ pub layer OldTls.Curl: OldTls needs { std.sys.Process } {
         cmd.timeout_ns = (seconds + 2) * 1_000_000_000
         let out = try { std.sys.Process.run(cmd)?.stdout } catch {
             std.sys.IoError { kind, .. } => fail Unreachable { why: "curl did not run: $kind", gone: true }
-            std.sys.Nonzero { .. } => fail Unreachable { why: "curl could not reach ${host_of(ask.url)}" }
+            // 28 is its word for running out of time. It says nothing else about why, so nobody asks again.
+            std.sys.Nonzero { output } => fail Unreachable { why: "curl could not reach ${host_of(ask.url)}", gone: true, late: output.status is .Code { code: 28 } }
         }
         Answer { status: 200, body: std.bytes.of_str(out) }
     }

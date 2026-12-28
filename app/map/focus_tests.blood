@@ -1,0 +1,107 @@
+/// What stands out on the map while the pointer is on a song, and how long it takes to draw.
+namespace ownplayer.app
+
+/// Songs of 40 groups on a map, each linked to the five after it in its group.
+priv fn Rig.spread(mut r: Rig) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
+    let count = r.app.tracks.len()
+    let nodes: Vec<ownplayer.graph.Node> = []
+    let edges: Vec<ownplayer.graph.Edge> = []
+    for i in 0..count {
+        let (group, turn, out) = (i % 40, i.to_f32() * 2.4, std.f32.sqrt(i.to_f32()) * 3.0)
+        let (x, y) = ((group % 8).to_f32() * 420.0, (group / 8).to_f32() * 420.0)
+        nodes.push(ownplayer.graph.Node { id: r.app.tracks[i].id.clone(), x: x + out * std.f32.cos(turn), y: y + out * std.f32.sin(turn), group, degree: 10 })
+        for k in 1..6u64 { if i + 40 * k < count { edges.push(ownplayer.graph.Edge { a: i, b: i + 40 * k, similarity: 0.6, reasons: [] }) } }
+    }
+    let groups: Vec<ownplayer.graph.Group> = [ownplayer.graph.Group { size: count / 40, label: "Group $g" } for g in 0..40]
+    r.send(.Show { page: .Map })
+    let stamp = r.app.map.stamp
+    let _ = r.news.send(.Sound { news: .Arranged { stamp, graph: ownplayer.graph.Graph { nodes, edges, groups } } })
+    r.send(.Tick)
+}
+
+test "the song under the pointer and those linked to it are in focus, and nothing else" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        ownplayer.store.save([song("Song $i", "Ann") for i in 0..400])?
+        let r = rig()?
+        defer r.close()
+        r.spread()
+        let still = r.app.map.focus_at(1.0, .None)
+        // Before the pointer was on any song, everything is as it is.
+        assert still.haze == 0.0 && still.glow == 0.0 && still.haze_on(3) == 0.0 && still.is_near(3)
+        r.app.map.point_at(.Some(0))
+        let first = r.app.map.focus_at(0.0, .None)
+        // Its links are bright before the rest has begun to fade.
+        assert first.glow == 1.0 && first.haze_on(1) == 0.0
+        let f = r.app.map.focus_at(1.0, .Some(1))
+        for i in [0u64, 40, 80, 120, 160, 200] { assert f.haze_on(i) == 0.0 && f.is_near(i) }
+        // The chosen song and what it leads to are out of focus too.
+        for i in [1u64, 41, 240, 399] { assert f.haze_on(i) == 1.0 }
+        // Off the song, it stays while the rest comes back.
+        r.app.map.point_at(.None)
+        let going = r.app.map.focus_at(0.5, .Some(1))
+        assert going.pointed == .Some(0) && going.glow == 0.5 && going.haze_on(0) == 0.0 && going.haze_on(1) == 0.5
+        let gone = r.app.map.focus_at(0.0, .Some(1))
+        assert gone.is_near(41) && !gone.is_near(40)
+        // A new arrangement has other songs in those places.
+        let _ = r.news.send(.Sound { news: .Arranged { stamp: 0, graph: ownplayer.graph.Graph {} } })
+        r.send(.Tick)
+        assert r.app.map.focus_at(1.0, .None).haze == 0.0
+    } }
+}
+
+test "discs on top of each other fade in from the edge, and make a whole dot when nothing is out of focus" {
+    for close in [false, true] {
+        for dark in [false, true] {
+            let soft = blur(800, 1.0, close, dark)
+            let through: f32 = 1.0
+            let last: f32 = 0.0
+            for d in soft.discs {
+                assert d > 0.0 && d < 1.0
+                through *= 1.0 - d
+                assert 1.0 - through > last
+                last = 1.0 - through
+            }
+            assert last > 0.3 && last < 0.7 && soft.spread * (1.0 - 1.0 / soft.discs.len().to_f32()) < 1.0
+            let sharp = blur(800, 0.0, close, dark)
+            assert sharp.spread == 0.0 && sharp.discs[0] == 1.0
+        }
+    }
+}
+
+test "a cover's color from afar is the mean of its pixels" {
+    let pixels: Vec<u8> = []
+    for i in 0..4_000u64 { for c in [if i % 2 == 0 { 200u8 } else { 100 }, 40, 0, 255] { pixels.push(c) } }
+    let tone = tone_of(pixels)
+    assert (tone >> 16) > 140 && (tone >> 16) < 160 && (tone & 0xffff) == 0x2800 && tone_of([]) == 0
+}
+
+/// The longest a picture may take while pointing at the songs of a large map, in tests, which are slow. A screen has
+/// 16.7 ms for one.
+const MAP_LIMIT: u64 = 16_000_000
+
+test "pointing at songs on a map of 5,000 is drawn in time, near and far" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        ownplayer.store.save([song("Song $i", "Ann ${i % 300}") for i in 0..5_000])?
+        let r = rig()?
+        defer r.close()
+        r.spread()
+        // Without movement, the rest is all out of focus at once.
+        r.app.theme.calm = true
+        let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+        let shell = ui.FakeShell {}
+        for close in [false, true] {
+            if close { r.map(.ZoomBy { by: 1.0 / r.app.map.camera.scale }) }
+            let times: Vec<u64> = []
+            for i in 0..12u64 {
+                let start = std.sys.Clock.now()
+                r.app.map.point_at(.Some(i))
+                w.invalidate()
+                let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+                times.push(std.sys.Clock.now() - start)
+            }
+            assert quickest(times) < MAP_LIMIT
+        }
+    } }
+}

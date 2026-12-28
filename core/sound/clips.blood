@@ -39,6 +39,29 @@ priv fn native(path: str, rate: u32, samples: u64) -> Option<Vec<f32>> needs { s
     .Some(cut(mut tape, plan(rate, samples, tape.frames * 1000 / tape.rate.to_u64()))?)
 }
 
+/// How much of a song is read at once, in seconds.
+const STRETCH_S: u64 = 30
+
+/// The whole song, mono.
+pub fn whole(path: str, rate: u32, duration_ms: u64) -> Vec<f32> needs { std.sys.Fs, ForeignClips } fails { ownplayer.media.Error } {
+    let own = try { whole_native(path, rate)? } catch { e => fail .Unreadable { detail: "$e" } }
+    if move own is .Some(out) { return out }
+    ForeignClips.read(path, Plan { rate, samples: duration_ms * rate.to_u64() / 1_000, starts: [0.0] })?
+}
+
+priv fn whole_native(path: str, rate: u32) -> Option<Vec<f32>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(tape) = move ownplayer.tape.open(path)? else { return .None }
+    let out: Vec<f32> = []
+    let total = tape.frames * rate.to_u64() / tape.rate.to_u64()
+    let at: u64 = 0
+    while at * rate.to_u64() < total {
+        for x in cut(mut tape, Plan { rate, samples: STRETCH_S * rate.to_u64(), starts: [at.to_f64()] })? { out.push(x) }
+        at += STRETCH_S
+    }
+    out.truncate(total)
+    .Some(out)
+}
+
 /// Zero crossings of the low-pass filter on each side.
 const LOBES: f64 = 16.0
 

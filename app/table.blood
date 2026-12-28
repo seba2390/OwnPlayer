@@ -14,7 +14,7 @@ fn widths(a: App) -> (f32, f32, f32) {
 }
 
 fn table(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: TOP, right: PAD, bottom: 0.0 } }) { mut v =>
+    v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: a.top(), right: PAD, bottom: 0.0 } }) { mut v =>
         if a.has_hero() { hero(a, t, mut v) } else {
             let total: u64 = 0
             for i in a.shown { total += a.tracks[i].duration_ms }
@@ -95,6 +95,7 @@ fn message(mut v: ui.View<Msg>, big: str, small: str, t: ownplayer.themes.Theme)
 
 priv fn songs(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let at = a.list.shown()
+    a.scrolls.note(Scroller { id: v.scope_id().child("songs"), keeper: .Rows, off: if a.has_beside() { 4.0 } else { LIST_BAR } })
     v.list("songs", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
         for r in at.first..std.num.min(at.end, a.shown.len()) { song_row(a, r, t, mut v) }
     }

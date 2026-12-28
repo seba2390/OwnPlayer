@@ -20,6 +20,79 @@ fn online(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         if fills { pill(mut v, "fill_now", t.tr("Look for what is missing"), .Some(.Search), false, 42.0, t, .Online { step: .Fill }) }
         words(mut v, "note", t.tr("OwnPlayer only goes online for what is on here."), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
     }
+    if a.online.is_on(.Fixes) && !a.online.fixed.is_empty() { fixed_card(a, t, mut v) }
+    if a.online.is_on(.Lyrics) { sites_card(a, t, mut v) }
+    timing_card(a, t, mut v)
+}
+
+/// How many corrections are listed until the listener asks for all.
+const FEW_FIXED: u64 = 5
+
+/// What was corrected, each with a way back.
+priv fn fixed_card(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let all: [Fixed] = a.online.fixed
+    let shown = if a.online.all_fixed { all.len() } else { std.num.min(all.len(), FEW_FIXED) }
+    card_title(mut v, "fixed_title", t.tr("Corrected song details"), t)
+    plate(mut v, "fixed", t) { mut v =>
+        for i in 0..shown {
+            let f: view Fixed = all[i]
+            let of = if f.of.is_empty() { t.count(f.ids.len(), "song") } else { f.of.clone() }
+            setting(mut v, "fixed$i", "${t.tr(f.fix.field.label())}: ${f.fix.now}", t.put("Was {1}. {2}", [f.fix.was.clone(), of]), i + 1 < shown || all.len() > FEW_FIXED, t) { mut v =>
+                plain_button(mut v, "undo", t.tr("Undo"), t, .Online { step: .UndoFix { nth: i } })
+            }
+        }
+        if all.len() > FEW_FIXED {
+            setting(mut v, "more", t.count(all.len(), "correction"), "", false, t) { mut v =>
+                plain_button(mut v, "all", if a.online.all_fixed { t.tr("Show fewer") } else { t.tr("Show all") }, t, .Online { step: .AllFixed { on: !a.online.all_fixed } })
+            }
+        }
+    }
+}
+
+/// Where lyrics are looked for.
+priv fn sites_card(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    card_title(mut v, "sites_title", t.tr("Where lyrics come from"), t)
+    plate(mut v, "sites", t) { mut v =>
+        for i in 0..ownplayer.online.lyrics.SITES.len() {
+            let s = ownplayer.online.lyrics.SITES[i]
+            let on = a.online.asks(s)
+            switch_line(mut v, site_key(s), s.name(), t.tr(site_note(s)), on, i + 1 < ownplayer.online.lyrics.SITES.len(), t, .Online { step: .Site { site: s, on: !on } })
+        }
+    }
+}
+
+priv fn site_note(s: ownplayer.online.lyrics.Site) -> str {
+    match s {
+        .Lrclib => "The largest open collection."
+        .Unison => "Open and made by listeners, mostly timed word by word."
+        .Amll => "Open and checked by hand, timed word by word. Songs are found through NetEase."
+        .Netease => "A Chinese streaming service that knows much music from everywhere."
+        .Qq => "Another one, asked when nobody else has times."
+        .Ovh => "Words without times, asked last."
+    }
+}
+
+/// Timing the lyrics on this computer, where it can.
+priv fn timing_card(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let .Some(size) = a.timing.size else { return }
+    card_title(mut v, "timing_title", t.tr("Exact timing"), t)
+    plate(mut v, "timing", t) { mut v =>
+        setting(mut v, "words", t.tr("Time every word on this computer"), a.timing_note(size), false, t) { mut v =>
+            if a.timing.trouble is .Some(_) { plain_button(mut v, "again", t.tr("Try again"), t, .Timing { step: .Again }) }
+            if !a.timing.on && a.timing.here { plain_button(mut v, "remove", t.tr("Remove the download"), t, .Timing { step: .Remove }) }
+            toggle(mut v, "switch", t.tr("Time every word on this computer"), a.timing.on, t, .Timing { step: .Switch { on: !a.timing.on } })
+        }
+    }
+}
+
+priv fn App.timing_note(a: App, size: u64) -> str {
+    let t: view ownplayer.themes.Theme = a.theme
+    if a.timing.trouble is .Some(why) { return if a.timing.here { t.put("Your songs can't be listened to: {1}", [why.clone()]) } else { t.put("The download broke off: {1}", [why.clone()]) } }
+    if a.timing.fetching is .Some(f) { return if f.0 >= f.1 { t.tr("Unpacking") } else { t.put("Downloading {1} of {2}. You can keep listening.", [t.size(f.0), t.size(f.1)]) } }
+    if !a.timing.here { return t.put("A small model listens to your songs and finds when each word is sung. It works on lyrics you have, and needs one download of {1}.", [t.size(size)]) }
+    if !a.timing.on { return t.tr("Off, so lyrics keep the times they came with.") }
+    let (done, all) = a.timing_count()
+    if done == all { t.put("Done for {1} with lyrics.", [t.count(all, "song")]) } else { t.put("{1} of {2} with lyrics done, the one that is playing first.", [t.number(done), t.count(all, "song")]) }
 }
 
 /// What a source is called here, with a line about it.
@@ -30,7 +103,7 @@ priv fn Source.title(s: Source) -> str {
 priv fn Source.note(s: Source) -> str {
     match s {
         .Lyrics => "Timed to the music, word by word where possible.", .Covers => "For albums that have none in their files.", .Photos => "For the artist pages."
-        .Bios => "A few lines about each artist.", .Facts => "For songs that don't say.", .Details => "Fetched when you open an artist's biography."
+        .Bios => "A few lines about each artist.", .Facts => "For songs that don't say.", .Fixes => "Misspelled names and the years of reissues. They are corrected here, and your files stay as they are.", .Details => "Fetched when you open an artist's biography."
     }
 }
 
@@ -43,10 +116,8 @@ priv fn pass_steps(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         }
         if running { orders(a, t.tr("Skip this step"), t, mut v) }
     }
-    let current = true
     for s in a.online.steps {
-        let on = running && !s.ended && current
-        if !s.ended { current = false }
+        let on = running && s.began > 0 && !s.ended
         step_line(s, on, std.num.max(a.settings_w() - 530.0, 60.0), t, mut v)
     }
 }

@@ -29,7 +29,7 @@ fn opening(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             v.spacer("space_3", .Fill, .Fixed { pt: 8.0 })
             words(mut v, "note", t.tr("Choose the folder where your songs live. Your files stay where they are."), .Hug, 16.0, ui.FACE_REGULAR, t.soft)
             v.spacer("space_4", .Fill, .Fixed { pt: 30.0 })
-            if a.scanning is .Some(p) { reading(p, t, mut v) } else {
+            if a.scanning is .None {
                 v.row("buttons", ui.Box { w: .Hug, h: .Fixed { pt: 48.0 }, gap: 10.0 }) { mut v =>
                     pill(mut v, "choose", t.tr("Add music"), .Some(.Plus), true, 48.0, t, .AddFolder)
                     if !a.earlier.is_empty() { pill(mut v, "bring", t.tr("Bring in my earlier OwnPlayer"), .None, false, 48.0, t, .BringIn) }
@@ -45,20 +45,6 @@ fn opening(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             _ => .Pass
         }
     })
-}
-
-const READING_W: f32 = 320.0
-
-/// How far the reading of a folder is.
-priv fn reading(p: (u64, u64), t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    v.col("reading", ui.Box { w: .Hug, h: .Fixed { pt: 48.0 }, gap: 10.0, align: .Center }) { mut v =>
-        words(mut v, "text", if p.1 == 0 { t.tr("Looking for music") } else { t.put("Reading song {1} of {2}", ["${p.0}", "${p.1}"]) }, .Hug, 16.0, ui.FACE_SEMIBOLD, t.accent_text)
-        let track = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.line)), clip_children: true })
-        v.row("track", ui.Box { w: .Fixed { pt: READING_W }, h: .Fixed { pt: 6.0 }, style: track }) { mut v =>
-            let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.accent)) })
-            v.rect("fill", ui.Box { w: .Fixed { pt: if p.1 == 0 { 0.0 } else { READING_W * p.0.to_f32() / p.1.to_f32() } }, h: .Fill, style: fill })
-        }
-    }
 }
 
 priv fn field_of_dots(a: App, t: ownplayer.themes.Theme, top: f32, mut v: ui.View<Msg>) {

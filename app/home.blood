@@ -2,7 +2,7 @@
 namespace ownplayer.app
 
 fn home(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    v.scroll("page", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets { left: PAD, top: TOP, right: PAD, bottom: PAD } }) { mut v =>
+    scroller(a, mut v, "page", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets { left: PAD, top: a.top(), right: PAD, bottom: PAD } }, BAR_INSIDE, false) { mut v =>
         feature(a, t, mut v)
         v.spacer("space_1", .Fill, .Fixed { pt: 6.0 })
         heading(mut v, "added", t.tr("Recently added"), .Added, t)

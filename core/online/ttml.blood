@@ -1,0 +1,92 @@
+/// Reading TTML, the XML that some sources write timed lyrics in. Only what they use of it is read: a `p` for
+/// each line and a `span` for each word or syllable.
+namespace ownplayer.online.lyrics
+
+/// The lines as an LRC file, or "" when there are none with times. Translations, spellings in other letters
+/// and voices in the background are left out.
+pub fn from_ttml(xml: str) -> str {
+    let out: Vec<str> = []
+    let row: Option<Row> = .None
+    // Spans open inside one that is left out, that one included.
+    let hidden: u64 = 0
+    // Whether a span with a time is open.
+    let sung = false
+    let i: u64 = 0
+    while i < xml.len() {
+        let start = i
+        if xml.byte(i) != '<' {
+            while i < xml.len() && xml.byte(i) != '<' { i += 1 }
+            if hidden == 0 && row is .Some(r) { row = .Some(plus(r, xml[start..i], sung)) }
+            continue
+        }
+        while i < xml.len() && xml.byte(i) != '>' { i += 1 }
+        i += 1
+        if i > xml.len() { break }
+        let tag = xml[start + 1..i - 1].trim()
+        let empty = tag.ends_with("/")
+        match name_of(tag) {
+            "p" => if !empty { row = if when(tag, "begin") is .Some(at) { .Some(Row { at, end: when(tag, "end") ?? 0 }) } else { .None }; hidden = 0; sung = false }
+            "/p" => { if row is .Some(r) { if !r.text.trim().is_empty() { out.push(closed(r).written()) } }; row = .None }
+            "span" => if !empty {
+                if hidden > 0 || !attribute(tag, "ttm:role").is_empty() { hidden += 1; continue }
+                if row is .Some(r) && when(tag, "begin") is .Some(at) { let next = r.clone(); next.words.push((at, "")); next.end = when(tag, "end") ?? next.end; row = .Some(next); sung = true }
+            }
+            "/span" => if hidden > 0 { hidden -= 1 } else { sung = false }
+            "br" => if hidden == 0 && row is .Some(r) { row = .Some(plus(r, " ", false)) }
+            _ => {}
+        }
+    }
+    std.text.join(out, "\n")
+}
+
+/// Text between two words belongs to the first of them, as a rule its space.
+priv fn plus(r: Row, raw: str, sung: bool) -> Row {
+    let next = r.clone()
+    let whole = ownplayer.online.text.unescape(raw)
+    // However far in the file's next line starts, it is one space.
+    let text = ownplayer.online.text.squeeze(whole)
+    if !text.is_empty() && ownplayer.online.text.is_blank(whole.byte(0)) { text = " $text" }
+    if !text.is_empty() && ownplayer.online.text.is_blank(whole.byte(whole.len() - 1)) { text.push(" ") }
+    if !sung && !next.words.is_empty() && !text.trim().is_empty() { text = " ${text.trim()} " }
+    if text.trim().is_empty() { if next.text.is_empty() || next.text.ends_with(" ") { return next }; text = " " }
+    next.text.push(text)
+    if !next.words.is_empty() { next.words[next.words.len() - 1].1.push(text) }
+    next
+}
+
+priv fn closed(r: Row) -> Row {
+    let next = r.clone()
+    next.text = r.text.trim()
+    if !next.words.is_empty() { let last = next.words.len() - 1; next.words[last].1 = next.words[last].1.trim_end() }
+    next
+}
+
+priv fn name_of(tag: str) -> str {
+    let n: u64 = 0
+    while n < tag.len() && !ownplayer.online.text.is_blank(tag.byte(n)) && (n == 0 || tag.byte(n) != '/') { n += 1 }
+    // Some files name the format before each tag, as in `tt:p`.
+    let name = tag[0..n].clone()
+    if (try name.find(":")) is .Ok(colon) { "${if name.starts_with("/") { "/" } else { "" }}${name[colon + 1..name.len()]}" } else { name }
+}
+
+priv fn attribute(tag: str, name: str) -> str {
+    let .Ok(at) = try tag.find(" $name=") else { return "" }
+    let from = at + name.len() + 3
+    if from > tag.len() { return "" }
+    let mark = tag[from - 1..from].clone()
+    match try tag.find_from(mark, from) { .Ok(end) => tag[from..end].clone(), .Err(_) => "" }
+}
+
+/// `12.345`, `12.345s`, `1:02.345` or `00:01:02.345` in milliseconds.
+priv fn when(tag: str, name: str) -> Option<u64> {
+    let text = attribute(tag, name)
+    if text.ends_with("s") { text = text[0..text.len() - 1].clone() }
+    let sum: f64 = 0.0
+    for part in text.split(":") {
+        let n: Option<f64> = try std.num.parse_f64(part)
+        let .Some(x) = n else { return .None }
+        if !(x >= 0.0 && x < 100_000.0) { return .None }
+        sum = sum * 60.0 + x
+    }
+    .Some(std.f64.round(sum * 1_000.0).to_u64())
+}

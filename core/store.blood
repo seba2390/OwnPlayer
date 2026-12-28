@@ -39,6 +39,18 @@ CREATE TABLE playlist_rules (playlist_id INTEGER PRIMARY KEY, rules TEXT NOT NUL
 """
         },
         sql.Migration { version: 5, name: "online and edits", up: ownplayer.online.store.SCHEMA },
+        sql.Migration { version: 6, name: "timed lyrics", up: ownplayer.timing.store.SCHEMA },
+        sql.Migration { version: 7, name: "lyrics credits", up: ownplayer.online.store.CREDITS },
+        sql.Migration { version: 8, name: "waveforms", up: ownplayer.waves.TABLE },
+        sql.Migration {
+            version: 9
+            name: "first years"
+            up: """
+ALTER TABLE tracks ADD COLUMN original INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tracks ADD COLUMN reader INTEGER NOT NULL DEFAULT 0;
+"""
+        },
+        sql.Migration { version: 10, name: "corrections", up: ownplayer.online.store.FIXES },
     ]
 }
 
@@ -61,6 +73,8 @@ priv struct Row {
     is_favorite: bool
     added_at: u64
     last_played_at: u64
+    original: bool
+    reader: u64
 }
 
 pub fn tracks() -> Vec<ownplayer.track.Track> needs { sql.Db } fails { sql.Error } {
@@ -71,7 +85,7 @@ pub fn tracks() -> Vec<ownplayer.track.Track> needs { sql.Db } fails { sql.Error
             id: r.id, path: r.file_path, format: r.format, size: r.file_size
             title: r.title, artist: r.artist, album: r.album, genre: r.genre
             year: r.year, number: r.track_number, duration_ms: r.duration_ms
-            play_count: r.play_count, favorite: r.is_favorite, added: r.added_at, played: r.last_played_at
+            play_count: r.play_count, favorite: r.is_favorite, added: r.added_at, played: r.last_played_at, original: r.original, reader: r.reader
         })
     }
     out.sort_by(ownplayer.track.compare_title)
@@ -83,11 +97,12 @@ pub fn save(tracks: [ownplayer.track.Track]) needs { sql.Db } fails { sql.Error 
     sql.tx_write { mut tx =>
         for t in tracks {
             let _ = tx.exec(sql"""
-INSERT INTO tracks(id, file_path, file_size, format, title, artist, album, genre, year, track_number, duration_ms, added_at)
-VALUES(${t.id}, ${t.path}, ${t.size}, ${t.format}, ${t.title}, ${t.artist}, ${t.album}, ${t.genre}, ${t.year}, ${t.number}, ${t.duration_ms}, ${t.added})
+INSERT INTO tracks(id, file_path, file_size, format, title, artist, album, genre, year, track_number, duration_ms, added_at, original, reader)
+VALUES(${t.id}, ${t.path}, ${t.size}, ${t.format}, ${t.title}, ${t.artist}, ${t.album}, ${t.genre}, ${t.year}, ${t.number}, ${t.duration_ms}, ${t.added}, ${t.original}, ${t.reader})
 ON CONFLICT(id) DO UPDATE SET file_size = excluded.file_size, title = excluded.title, artist = excluded.artist,
   album = excluded.album, genre = excluded.genre, year = excluded.year,
-  track_number = excluded.track_number, duration_ms = excluded.duration_ms
+  track_number = excluded.track_number, duration_ms = excluded.duration_ms,
+  original = excluded.original, reader = excluded.reader
 """)?
         }
     }?
@@ -104,7 +119,10 @@ pub fn save_listening(tracks: [ownplayer.track.Track]) needs { sql.Db } fails { 
 
 pub fn remove(ids: [str]) needs { sql.Db } fails { sql.Error } {
     sql.tx_write { mut tx =>
-        for id in ids { let _ = tx.exec(sql"DELETE FROM tracks WHERE id = $id")? }
+        for id in ids {
+            let _ = tx.exec(sql"DELETE FROM tracks WHERE id = $id")?
+            let _ = tx.exec(sql"DELETE FROM waveforms WHERE track_id = $id")?
+        }
     }?
 }
 

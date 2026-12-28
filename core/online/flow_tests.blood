@@ -14,3 +14,9 @@ test "the words of a line follow one another, and long silences become breaks" {
 test "the part that has passed stays between none and all" {
     assert passed(100, 200, 50) == 0.0 && passed(100, 200, 150) == 0.5 && passed(100, 200, 900) == 1.0 && passed(100, 100, 100) == 1.0
 }
+
+test "one word at a time has the eye, also between two and for a while after the last" {
+    let s = steps(ownplayer.online.lyrics.parse("[00:01.00]<00:01.00>Down <00:01.40>the <00:02.00>river<00:02.60>"), 9_000)[0].clone()
+    assert [word_at(s, t) for t in [900u64, 1_000, 1_399, 1_400, 1_990, 2_000, 2_900]] == [Option<u64>.None, .Some(0), .Some(0), .Some(1), .Some(1), .Some(2), .Some(2)]
+    assert word_at(s, 3_200) == .Some(3)
+}

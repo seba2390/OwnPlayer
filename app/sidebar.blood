@@ -11,11 +11,10 @@ fn sidebar(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         field(mut v, "search", t.tr("Search your music"), a.query, .Fill, t, |move text: str| -> Msg { .Search { text } })
         v.spacer("after_search", .Fill, .Fixed { pt: 6.0 })
         // In a low window the pages and the playlists scroll together, so that the playlists aren't squeezed out.
-        if a.h < 760.0 { v.scroll("both", ui.Box { w: .Fill, h: .Fill, gap: if a.h < LOW { 1.0 } else { 2.0 } }) { mut v => pages(a, t, mut v); lists(a, t, mut v) } } else {
+        if a.h < 760.0 { scroller(a, mut v, "both", ui.Box { w: .Fill, h: .Fill, gap: if a.h < LOW { 1.0 } else { 2.0 } }, 0.0, false) { mut v => pages(a, t, mut v); lists(a, t, mut v) } } else {
             pages(a, t, mut v)
-            v.scroll("lists", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v => lists(a, t, mut v) }
+            scroller(a, mut v, "lists", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }, 0.0, false) { mut v => lists(a, t, mut v) }
         }
-        progress(a, t, mut v)
         v.row("foot", ui.Box { h: .Fixed { pt: 42.0 }, gap: 8.0 }) { mut v =>
             let add = feel(mut v, "add", t, ui.Style {
                 corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.page))
@@ -103,7 +102,7 @@ fn nav(mut v: ui.View<Msg>, high: f32, key: str, label: str, mark: Icon, note: s
 }
 
 priv fn line_style(key: str, on: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) -> ui.StyleId {
-    feel(mut v, key, t, ui.Style {
+    feel_line(mut v, key, t, ui.Style {
         radius: 10.0, pad: ui.Insets.xy(10.0, 0.0)
         bg: .Some(if on { ownplayer.themes.ink(t.selected) } else { ui.Color.clear() })
     })
@@ -134,12 +133,4 @@ fn App.present(a: App, p: ownplayer.playlists.Playlist) -> Vec<u64> {
 fn blank_cover(mut v: ui.View<Msg>, key: str, size: f32, radius: f32, t: ownplayer.themes.Theme) {
     let st = v.style(ui.Style { radius, bg: .Some(ownplayer.themes.ink(t.line)) })
     v.row(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, align: .Center, justify: .Center, style: st }) { mut v => icon(mut v, "note", .Note, size * 0.5, ownplayer.themes.ink(t.soft)) }
-}
-
-/// How far a scan is.
-priv fn progress(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    let .Some(p) = a.scanning else { return }
-    v.row("progress", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-        words(mut v, "text", if p.1 == 0 { t.tr("Looking for music") } else { t.put("Reading {1} of {2}", [t.number(p.0), t.number(p.1)]) }, .Fill, 13.0, ui.FACE_REGULAR, t.soft)
-    }
 }

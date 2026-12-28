@@ -120,11 +120,10 @@ test "starting over puts the settings back and leaves the music, folders, playli
         assert kept.prefs.lyrics is .Large && !kept.prefs.by_word && !kept.prefs.scan && kept.prefs.listen && kept.theme.calm
         r.set(.Ask { what: .Settings })
         r.set(.Clear)
-        for a in [App.open()?] {
-            assert a.theme.key == "mistral" && !a.theme.calm && a.prefs.lyrics is .Medium && a.prefs.by_word && a.prefs.scan && !a.prefs.listen && a.prefs.tongue is .None
-            assert a.presets.now.is_flat() && a.presets.is_custom("user:mine") && a.player.volume == 0.3
-            assert a.folders == ["/m"] && a.tracks.len() == 3
-        }
+        let a = App.open()?
+        assert a.theme.key == "mistral" && !a.theme.calm && a.prefs.lyrics is .Medium && a.prefs.by_word && a.prefs.scan && !a.prefs.listen && a.prefs.tongue is .None
+        assert a.presets.now.is_flat() && a.presets.is_custom("user:mine") && a.player.volume == 0.3
+        assert a.folders == ["/m"] && a.tracks.len() == 3
         assert r.app.theme.key == "mistral" && r.app.tracks[0].favorite && !r.app.map.listening
     } }
 }
@@ -176,7 +175,7 @@ test "the settings open with their shortcut, and the arrow keys move a choice" {
         w.input_with(mut a, .Key { key: .Char { ch: 0x2c }, mods: main }, draw, press)
         assert a.at.page is .Settings
         let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw)
-        let choice = ui.key("root").child("window").child("main").child("content").child("page ${a.tab.label()}").child("open").child("app").child("start").child("control").child("choice")
+        let choice = ui.key("root").child("window").child("main").child("content").child("under").child("page ${a.tab.label()}").child("open").child("app").child("start").child("control").child("choice")
         w.input_with(mut a, .Focus { id: choice.child("part0") }, draw, press)
         w.input_with(mut a, .Key { key: .Right }, draw, press)
         assert a.prefs.last_page

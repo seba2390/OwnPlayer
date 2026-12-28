@@ -295,3 +295,27 @@ test "several listeners get different songs, and the time left is told" {
         assert r.app.map.hearing.is_empty() && r.app.map.heard.len() == 3
     } }
 }
+
+test "a double click on a song beside the map plays it, although the first click has already gone to it" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+        r.send(.Show { page: .Map })
+        let _ = r.work()
+        r.map(.Choose { id: id_of("Birch") })
+        r.app.map.tapped = 0
+        // The songs closest to it are listed in the card at the right. Goes down it until a click chooses one.
+        let y: f32 = 300.0
+        while r.chosen() == "Birch" && y < r.app.h {
+            y += 20.0
+            r.point(mut w, .Move { x: 1100.0, y })
+            r.point(mut w, .Down { x: 1100.0, y })
+            r.point(mut w, .Up { x: 1100.0, y })
+        }
+        assert r.app.playing_id() is .None
+        r.point(mut w, .Down { x: 1100.0, y })
+        r.point(mut w, .Up { x: 1100.0, y })
+        assert r.chosen() != "Birch" && r.chosen() != "" && r.app.playing_id() == .Some(id_of(r.chosen()))
+    } }
+}

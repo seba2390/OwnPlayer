@@ -1,0 +1,109 @@
+/// Times lyrics in the background, one song at a time, and fetches or removes what that needs. A new job
+/// cuts short the one that is running.
+namespace ownplayer.timing.worker
+
+pub enum Job {
+    /// `lines` have their downloaded times when `timed`.
+    Time { id: str, path: str, duration_ms: u64, lines: Vec<ownplayer.online.lyrics.Line>, timed: bool, print: str }
+    Fetch
+    Remove
+    /// Gives up what is running.
+    Halt
+}
+
+pub enum News {
+    /// `timed` is written like an LRC file, or "" when the song could not be followed.
+    Timed { id: str, print: str, timed: str }
+    /// Another job came first.
+    Cut { id: str }
+    /// The song's file couldn't be read.
+    Unread { id: str }
+    /// Nothing can be heard.
+    Deaf { why: str }
+    Fetching { done: u64, all: u64 }
+    /// Everything needed is here.
+    Ready
+    Unfetched { why: str }
+    Removed
+}
+
+/// How long the model stays loaded with nothing to hear.
+const IDLE_NS: u64 = 20_000_000_000
+
+/// Runs until `jobs` closes. What it downloads goes to `folder`.
+pub fn worker(folder: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) needs {
+    std.sys.Fs, std.sys.Clock, ownplayer.clips.ForeignClips, ownplayer.listener.Listener, ownplayer.online.web.Web, ownplayer.timing.download.Unpacker
+} {
+    let open = false
+    defer ownplayer.listener.Listener.close()
+    loop {
+        if open {
+            match move jobs.recv_timeout(IDLE_NS) {
+                .Ok(job) => work(move job, folder, mut open, jobs, news)
+                .Err(e) => { if e is .Closed { return }; ownplayer.listener.Listener.close(); open = false }
+            }
+        } else {
+            let .Ok(job) = try jobs.recv() else { return }
+            work(move job, folder, mut open, jobs, news)
+        }
+    }
+}
+
+/// `open` says whether the model is loaded.
+priv fn work(move job: Job, folder: str, mut open: bool, jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) needs {
+    std.sys.Fs, std.sys.Clock, ownplayer.clips.ForeignClips, ownplayer.listener.Listener, ownplayer.online.web.Web, ownplayer.timing.download.Unpacker
+} {
+    match move job {
+        .Halt => {}
+        .Time { id, path, duration_ms, lines, timed, print } => {
+            if !open {
+                if (try ownplayer.listener.Listener.open()) is .Err(e) { tell(news, .Deaf { why: e.why.clone() }); return }
+                open = true
+            }
+            tell(news, time(id, path, duration_ms, lines, timed, print, jobs))
+        }
+        .Fetch => tell(news, fetch(folder, jobs, news))
+        .Remove => {
+            ownplayer.listener.Listener.close()
+            open = false
+            let _ = try std.sys.Fs.remove_tree(folder)
+            tell(news, .Removed)
+        }
+    }
+}
+
+priv fn tell(news: std.sync.Channel<ownplayer.worker.News>, move item: News) { let _ = news.send(.Timing { news: move item }) }
+
+priv fn is_wanted(jobs: std.sync.Channel<Job>) -> bool { !jobs.is_closed() && jobs.len() == 0 }
+
+priv fn time(id: str, path: str, duration_ms: u64, lines: [ownplayer.online.lyrics.Line], timed: bool, print: str, jobs: std.sync.Channel<Job>) -> News needs {
+    std.sys.Fs, ownplayer.clips.ForeignClips, ownplayer.listener.Listener
+} {
+    let m = ownplayer.listener.Listener.model()
+    let texts: Vec<str> = [l.text.clone() for l in lines]
+    let letters = ownplayer.timing.letters_of(texts)
+    let row: Option<Vec<f32>> = try {
+        ownplayer.listener.whole(ownplayer.clips.whole(path, m.rate, duration_ms)?, letters, || -> bool { is_wanted(jobs) })?
+    } catch {
+        ownplayer.listener.Unavailable { why } => return .Deaf { why }
+        ownplayer.media.Error.Unreadable { .. } | ownplayer.media.Error.Unsupported { .. } => return .Unread { id: id.clone() }
+    }
+    let .Some(rows) = move row else { return .Cut { id: id.clone() } }
+    let heard = ownplayer.timing.Heard { width: letters.len() + 2, rows }
+    let found: Option<Vec<ownplayer.online.lyrics.Line>> = if timed { ownplayer.timing.timed(lines, heard, letters, m) } else { .None }
+    // Times made for another recording are no better than none.
+    if found is .None { found = ownplayer.timing.timed_alone([t.clone() for t in texts if !t.is_empty()], heard, letters, m) }
+    .Timed { id: id.clone(), print: print.clone(), timed: if found is .Some(l) { ownplayer.online.lyrics.written(l) } else { "" } }
+}
+
+priv fn fetch(folder: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) -> News needs {
+    std.sys.Fs, std.sys.Clock, ownplayer.online.web.Web, ownplayer.timing.download.Unpacker
+} {
+    let .Some(all) = ownplayer.timing.download.here() else { return .Unfetched { why: "this kind of computer isn't supported" } }
+    let whole = ownplayer.timing.download.size(all)
+    match try ownplayer.timing.download.fetch(all, folder, |done: u64| -> bool { tell(news, .Fetching { done, all: whole }); is_wanted(jobs) }) {
+        .Ok(true) => .Ready
+        .Ok(false) => .Unfetched { why: "" }
+        .Err(e) => .Unfetched { why: e.why.clone() }
+    }
+}

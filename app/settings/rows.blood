@@ -55,7 +55,12 @@ priv fn wrapped(mut v: ui.View<Msg>, key: str, text: str, pt: f32, weight: u8, r
 
 /// A setting that is on or off.
 fn switch_row(mut v: ui.View<Msg>, key: str, label: str, note: str, on: bool, rule: bool, t: ownplayer.themes.Theme, step: SettingStep) {
-    setting(mut v, key, label, note, rule, t) { mut v => toggle(mut v, "switch", label, on, t, setting_msg(step)) }
+    switch_line(mut v, key, label, note, on, rule, t, setting_msg(step))
+}
+
+/// The same for a switch that isn't among the settings themselves.
+fn switch_line(mut v: ui.View<Msg>, key: str, label: str, note: str, on: bool, rule: bool, t: ownplayer.themes.Theme, move msg: Msg) {
+    setting(mut v, key, label, note, rule, t) { mut v => toggle(mut v, "switch", label, on, t, msg.clone()) }
 }
 
 /// A choice of a few, side by side. The arrow keys move it.

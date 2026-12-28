@@ -2,7 +2,7 @@
 namespace ownplayer.app
 
 fn map_page(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: TOP, right: PAD, bottom: 0.0 } }) { mut v =>
+    v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: a.top(), right: PAD, bottom: 0.0 } }) { mut v =>
         title_row(mut v, t.tr("Sound map"), a.map_status(), t) { mut v =>
             pill(mut v, "fit", t.tr("Fit map"), .None, false, 42.0, t, .Map { msg: .Fit })
             if a.playing_node() is .Some(_) { pill(mut v, "playing", t.tr("Now playing"), .None, false, 42.0, t, .Map { msg: .GoToPlaying }) }
@@ -10,7 +10,13 @@ fn map_page(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         heard_so_far(a, t, mut v)
         v.row("body", ui.Box { w: .Fill, h: .Fill, gap: MAP_GAP }) { mut v =>
             map_canvas(a, t, mut v)
-            song_card(a, t, mut v)
+            v.stack("side", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                song_card(a, t, mut v)
+                if a.map.tapped > 0 {
+                    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: unseen() })
+                    v.button_box("again", t.tr("Play"), .Fill, .Fill, clear, .Map { msg: .PlayChosen })
+                }
+            }
         }
     }
 }
@@ -79,7 +85,7 @@ priv fn song_card(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             if h >= LOW_CARD { tags(a, song, room, t, mut v) }
             words(mut v, "closest", t.tr("Closest in the map"), .Fill, 14.0, ui.FACE_BOLD, t.text)
         }
-        v.scroll("inside", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 18.0, top: 4.0, right: 18.0, bottom: 0.0 }, gap: 4.0 }) { mut v => neighbor_list(a, song.id, t, mut v) }
+        scroller(a, mut v, "inside", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 18.0, top: 4.0, right: 18.0, bottom: 0.0 }, gap: 4.0 }, BAR_INSIDE, false) { mut v => neighbor_list(a, song.id, t, mut v) }
         v.spacer("foot", .Fill, .Fixed { pt: 14.0 })
     }
 }
@@ -113,7 +119,7 @@ priv fn tags(a: App, song: ownplayer.track.Track, w: f32, t: ownplayer.themes.Th
     v.spacer("under_tags", .Fill, .Fixed { pt: 8.0 })
 }
 
-/// The songs closest to `id`. A click chooses one on the map.
+/// The songs closest to `id`. A click chooses one on the map, and a double click plays it.
 priv fn neighbor_list(a: App, id: str, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let near = a.neighbors(id)
     if near.is_empty() {
@@ -160,7 +166,7 @@ fn similar_songs(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             icon_button(mut v, "close", t.tr("Close"), .Close, 15.0, t.soft, t, .Map { msg: .CloseSimilar })
         }
         if near.is_empty() { no_match(a, id, h, t, mut v) } else {
-            v.scroll("matches", ui.Box { w: .Fill, h: .Fixed { pt: h }, gap: 0.0 }) { mut v =>
+            scroller(a, mut v, "matches", ui.Box { w: .Fill, h: .Fixed { pt: h }, gap: 0.0 }, BAR_BESIDE, true) { mut v =>
                 for k in 0..near.len() { match_line(a, near[k], k, t, mut v) }
             }
         }

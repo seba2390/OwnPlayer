@@ -45,9 +45,12 @@ layer FakeCard: Card, ownplayer.output.AudioOut {
     fn set_mix(_mix: ownplayer.output.Mix) {}
     fn set_running(running: bool) fails { ownplayer.output.Error } { state.with { mut s => s.running = running } }
     fn flush() fails { ownplayer.output.Error } { state.with { mut s => s.queued = 0; s.played = 0 } }
-    fn outputs() -> Vec<str> { [] }
+    fn outputs() -> Vec<ownplayer.output.Output> { [] }
+    fn current() -> str { "" }
     fn choose(_name: str) {}
     fn lost() -> bool { state.with { mut s => s.lost } }
+    fn moved() -> bool { false }
+    fn settle() {}
     fn close() {}
 }
 

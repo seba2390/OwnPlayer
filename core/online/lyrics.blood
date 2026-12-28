@@ -10,10 +10,31 @@ pub struct Words {
     pub instrumental: bool = false
     /// The times were made for a recording a few seconds longer or shorter.
     pub loose: bool = false
+    /// Who asks to be named under these words: a text and the page it leads to.
+    pub credit: Vec<(str, str)> = []
 }
 
 /// Words written down in a file, with times or without.
 pub fn of(text: str) -> Words { if is_synced(text) { Words { plain: strip_times(text), synced: text.clone() } } else { Words { plain: text.clone(), synced: "" } } }
+
+/// Whether two texts are the words of one song. One may have headings, or a verse more.
+pub fn is_same_text(a: str, b: str) -> bool {
+    let (x, y) = (words_in(a), words_in(b))
+    let least = std.num.min(x.len(), y.len())
+    if least == 0 { return false }
+    let both: u64 = 0
+    let theirs: Set<str> = Set.new()
+    for w in y { let _ = theirs.insert(w.clone()) }
+    for w in x { if theirs.contains(w) { both += 1 } }
+    both * 10 >= least * 7
+}
+
+priv fn words_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for w in text.split_whitespace() { let k = ownplayer.online.text.key(w); if !k.is_empty() && seen.insert(k.clone()) { out.push(k) } }
+    out
+}
 
 pub fn Words.is_empty(w: Words) -> bool { w.plain.is_empty() && w.synced.is_empty() }
 
@@ -99,8 +120,10 @@ const MOST_OFFSET_MS: i64 = 30_000
 pub fn moved(at: u64, by: i64) -> u64 { std.num.max(at.to_i64() - by, 0).to_u64() }
 
 /// `lines` with every time made `by` milliseconds earlier.
-pub fn earlier(lines: [Line], by: i64) -> Vec<Line> {
-    [Line { at_ms: moved(l.at_ms, by), text: l.text.clone(), words: [Word { at_ms: moved(w.at_ms, by), end_ms: moved(w.end_ms, by), text: w.text.clone() } for w in l.words] } for l in lines]
+pub fn earlier(lines: [Line], by: i64) -> Vec<Line> { [l.earlier(by) for l in lines] }
+
+pub fn Line.earlier(l: Line, by: i64) -> Line {
+    Line { at_ms: moved(l.at_ms, by), text: l.text.clone(), words: [Word { at_ms: moved(w.at_ms, by), end_ms: moved(w.end_ms, by), text: w.text.clone() } for w in l.words] }
 }
 
 /// The words of `line` by its `marks`, each a time and the byte it is for. A mark inside a word is for one of

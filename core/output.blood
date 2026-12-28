@@ -9,6 +9,30 @@ pub enum Error { NoDevice, Failed { code: i32 } }
 @derive(Copy, Eq, Show)
 pub struct Mix { pub ll: f32 = 1.0, pub rl: f32 = 0.0, pub lr: f32 = 0.0, pub rr: f32 = 1.0 }
 
+/// How a device is connected, as far as the system tells.
+@derive(Copy, Eq, Show)
+pub enum Way { Unknown, BuiltIn, Usb, Bluetooth, Screen, AirPlay }
+
+/// A device that sound can go to.
+@derive(Eq, Show)
+pub struct Output {
+    pub name: str
+    pub way: Way = .Unknown
+    /// Whether it is worn rather than heard by everyone.
+    pub worn: bool = false
+    /// Whether the system plays through it when nothing else is chosen.
+    pub usual: bool = false
+}
+
+/// Whether a device is headphones. `said` is what the system knows. Otherwise its name decides, and what is
+/// connected with Bluetooth is mostly worn.
+pub fn is_worn(name: str, way: Way, said: Option<bool>) -> bool {
+    let low = std.text.lower(name)
+    for word in ["headphone", "headset", "earphone", "airpods", "buds", "hovedtelefon"] { if low.contains(word) { return true } }
+    for word in ["speaker", "soundbar", "højttaler", "boombox"] { if low.contains(word) { return false } }
+    said ?? (way is .Bluetooth)
+}
+
 /// Interleaved stereo `f32` out to one device. No operation waits for sound to play.
 pub service AudioOut {
     /// Opens the device at `rate`, paused, closing any earlier one.
@@ -23,12 +47,18 @@ pub service AudioOut {
     fn set_running(running: bool) fails { Error }
     /// Drops queued frames and restarts the `played` count.
     fn flush() fails { Error }
-    /// The names of the devices that can be chosen now.
-    fn outputs() -> Vec<str>
+    /// The devices that can be chosen now.
+    fn outputs() -> Vec<Output>
+    /// The name of the open device, or "" where that isn't known.
+    fn current() -> str
     /// Picks the device for the next `open`. "" and a device that is gone mean the system's default.
     fn choose(name: str)
     /// Whether the device stopped by itself, for example because it was unplugged.
     fn lost() -> bool
+    /// Whether the system took the sound to another device by itself. It is silent there until `settle`, so that
+    /// music from headphones doesn't suddenly fill the room.
+    fn moved() -> bool
+    fn settle()
     fn close()
 }
 

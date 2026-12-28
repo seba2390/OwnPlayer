@@ -1,0 +1,115 @@
+/// What stands out on the map: the song under the pointer and those it is linked to, while the rest goes out of
+/// focus. The window can only blur a whole layer at once, and only on the Mac, so the canvas draws the blur itself.
+/// Once Blood can blur a part of the window anywhere, `hazy_dot` and `hazy_name` are what it replaces.
+namespace ownplayer.app
+
+/// How far the edge of a dot out of focus fades to either side, as a part of its size.
+/// A cover is large, so less of it is enough.
+const HAZE: f32 = 1.05
+const COVER_HAZE: f32 = 0.85
+/// How much wider a link gets, in points.
+const HAZY_WIDTH: f32 = 3.5
+/// How far the copies that make up a name out of focus lie from its place, and how many there are.
+const HAZY_NAME: f32 = 4.5
+const HAZY_COPIES: u64 = 12
+/// Links drawn out of focus, strongest first. More of them would only be a wash of grey.
+const MOST_HAZY_LINKS: u64 = 4000
+/// Discs that make up a dot and a cover out of focus, and how many a whole map may take. Windows draws only so many
+/// strokes, and elsewhere so large a map has tiny dots.
+const DOT_DISCS: u64 = 4
+const COVER_DISCS: u64 = 9
+const MOST_DISCS: u64 = 8000
+const MOST_DISCS_ON_WINDOWS: u64 = 2400
+
+struct Focus {
+    /// The song under the pointer, or the one that was until a moment ago while the rest comes back.
+    pointed: Option<u64> = .None
+    chosen: Option<u64> = .None
+    /// How far everything else is out of focus, from 0 to 1.
+    haze: f32 = 0.0
+    /// How bright the links of the song under the pointer are: at once, and going out with the haze.
+    glow: f32 = 0.0
+    /// For each song, whether it is linked to the one under the pointer, or is that one.
+    linked: Vec<bool> = []
+    /// The same for the chosen song. True for all while there is none.
+    near: Vec<bool> = []
+}
+
+fn App.focus(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) -> Focus {
+    let to: f32 = if a.map.hovered is .Some(_) { 1.0 } else { 0.0 }
+    let haze = if t.calm { to } else { v.spring("haze", to, motion.LEAD) }
+    a.map.focus_at(haze, a.chosen_node())
+}
+
+fn SoundMap.focus_at(m: SoundMap, haze: f32, chosen: Option<u64>) -> Focus {
+    let pointed = m.pointed
+    let gone = if pointed is .None { 0.0f32 } else { ui.clamp01(haze) }
+    Focus { pointed, chosen, haze: gone, glow: if m.hovered is .Some(_) { 1.0 } else { gone }, linked: m.around(pointed), near: m.around(chosen) }
+}
+
+/// Moves the pointer to a song, or off all of them. The last song stays in focus until the rest is back.
+fn SoundMap.point_at(mut m: SoundMap, node: Option<u64>) {
+    m.hovered = node
+    if node is .Some(_) { m.pointed = node }
+}
+
+/// For each song, whether it is linked to `node`, or is it.
+priv fn SoundMap.around(m: SoundMap, node: Option<u64>) -> Vec<bool> {
+    let out: Vec<bool> = Vec.filled(m.graph.nodes.len(), node is .None)
+    if node is .Some(n) {
+        out[n] = true
+        for (other, _) in m.graph.neighbors(n) { out[other] = true }
+    }
+    out
+}
+
+/// How far a song is out of focus.
+fn Focus.haze_on(f: Focus, i: u64) -> f32 { if f.pointed is .None || f.linked[i] { 0.0 } else { f.haze } }
+
+/// Whether a song in focus is drawn in full color: all are, but for those not linked to a chosen song.
+fn Focus.is_near(f: Focus, i: u64) -> bool { f.near[i] || f.glow > 0.0 && f.linked[i] }
+
+/// How things look out of focus on a map of so many songs. Light on dark shows more, so there it is fainter.
+struct Blur {
+    /// How far the edge of a dot fades to either side, as a part of its size.
+    spread: f32
+    /// How strong each of its discs is, from the largest to the smallest.
+    discs: Vec<f32>
+}
+
+/// `close` is for a map near enough to show covers.
+fn blur(songs: u64, haze: f32, close: bool, dark: bool) -> Blur {
+    // Up close few songs are in sight.
+    let most = if std.os.target() is .Windows { MOST_DISCS_ON_WINDOWS } else { MOST_DISCS }
+    let count = if close { COVER_DISCS } else { std.num.clamp(most / std.num.max(songs, 1), 1, DOT_DISCS) }
+    let strength: f32 = if close { 0.6 } else if dark { 0.35 } else { 0.55 }
+    Blur { spread: haze * if close { COVER_HAZE } else { HAZE }, discs: hazy_discs(count, strength, haze, dark) }
+}
+
+/// Discs that fade in smoothly when they lie on top of each other, and come to `strength` in the middle.
+priv fn hazy_discs(count: u64, strength: f32, haze: f32, dark: bool) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let below: f32 = 0.0
+    for i in 0..count {
+        let at = (i.to_f32() + 1.0) / count.to_f32()
+        let smooth = at * at * (3.0 - 2.0 * at)
+        let sum = blend(1.0, strength * if dark { smooth * smooth } else { smooth }, haze)
+        out.push(if below >= 1.0 { 0.0 } else { 1.0 - (1.0 - sum) / (1.0 - below) })
+        below = sum
+    }
+    out
+}
+
+fn hazy_link(dark: bool) -> f32 { if dark { 0.007 } else { 0.05 } }
+
+/// How strong the copies of a name are together.
+fn hazy_name_ink(dark: bool) -> f32 { if dark { 0.11 } else { 0.6 } }
+
+/// From `a` to `b` as `by` goes from 0 to 1.
+fn blend(a: f32, b: f32, by: f32) -> f32 { a + (b - a) * by }
+
+/// What the cover of a song on the map comes to when its colors run together.
+fn App.tone_at(a: App, node: u64) -> Option<ui.Color> {
+    let .Some(song) = a.place_of(a.map.graph.nodes[node].id) else { return .None }
+    .Some(ownplayer.themes.ink(a.cover_tone(song)))
+}

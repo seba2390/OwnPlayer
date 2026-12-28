@@ -28,8 +28,9 @@ of memory while playing (measured on an M1 Pro), however long the song.
   ffmpeg.
 - **Sound map.** See which songs sound alike, worked out on your computer by a small neural network.
 - **Playlists**, including smart ones that fill themselves by rules.
-- **Equalizer** with ten bands, presets and your own settings.
-- **Full-screen player** with lyrics that follow the singing, and visualizers.
+- **Equalizer** with ten bands, presets and your own profiles.
+- **Full-screen player** with lyrics that follow the singing word by word, and visualizers. If you
+  turn it on, a speech model on your computer times every word.
 - **Ten themes** that can follow your computer's light and dark mode.
 - **English and Danish.**
 

@@ -33,6 +33,15 @@ pub fn artist(id: str) -> Found needs { ownplayer.online.web.Web, std.sys.Clock 
         occupations: named(n, claims, ["P106"], names)
         labels: named(n, claims, ["P264"], names)
     }
+    // A person has no parts.
+    if ownplayer.online.json.text(n, "$claims.P31.0.mainsnak.datavalue.value.id") != "Q5" {
+        for i in 0..ownplayer.online.json.count(n, "$claims.P527") {
+            let at = "$claims.P527.$i"
+            if (try names.get(ownplayer.online.json.text(n, "$at.mainsnak.datavalue.value.id"))) is .Ok(name) {
+                part.members.push(ownplayer.online.profile.Member { name, role: "", now: !ownplayer.online.json.has(n, "$at.qualifiers.P582") })
+            }
+        }
+    }
     if ownplayer.online.links.tidy(value(n, claims, "P856")) is .Some(url) { part.links.push(ownplayer.online.profile.Link { label: "Official website", url }) }
     Found { part, mbid: ownplayer.online.musicbrainz.id_of(value(n, claims, "P434")), picture: photo(value(n, claims, "P18")) }
 }
@@ -42,7 +51,7 @@ priv fn first(list: [str]) -> str { if list.is_empty() { "" } else { list[0].clo
 /// The statement's own text.
 priv fn value(n: std.json.DocNode, claims: str, property: str) -> str { ownplayer.online.json.text(n, "$claims.$property.0.mainsnak.datavalue.value") }
 
-const NAMED: [str; 7] = ["P740", "P19", "P495", "P27", "P136", "P106", "P264"]
+const NAMED: [str; 8] = ["P527", "P740", "P19", "P495", "P27", "P136", "P106", "P264"]
 
 /// The names of the entries the artist's statements point at.
 priv fn labels(n: std.json.DocNode, claims: str) -> Map<str, str> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {

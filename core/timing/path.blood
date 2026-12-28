@@ -1,0 +1,65 @@
+/// Finds the most likely moment for every letter of a text in what a `Listener` heard. The letters have to
+/// come in order, with silence or music between them.
+namespace ownplayer.timing
+
+/// A letter to find: its column in a row of `Heard`, and the steps it may lie between.
+@derive(Copy, Eq, Show)
+priv struct Letter { column: u64, from: u64, to: u64 }
+
+/// What a listener heard: `width` numbers for each step. See `Listener.hear`.
+pub struct Heard { pub width: u64, pub rows: Vec<f32> }
+
+pub fn Heard.steps(h: Heard) -> u64 { h.rows.len() / h.width }
+
+const NEVER: f32 = -1.0e9
+/// What a letter costs outside the steps it may lie in. Dear, but a way through always remains.
+const OUTSIDE: f32 = -10_000.0
+
+/// The first and last step of each letter on the best way through, by dynamic programming. State 2i is the
+/// pause before letter i, state 2i + 1 the letter itself, and the last state the pause after them all.
+priv fn best_path(h: Heard, letters: [Letter]) -> Vec<(u64, u64)> {
+    let (steps, states) = (h.steps(), letters.len() * 2 + 1)
+    if letters.is_empty() || steps == 0 { return [] }
+    // How the best way into each state came: from itself, the one before, or the letter before that.
+    let came: Vec<u8> = Vec.filled(steps * states, 0u8)
+    let score: Vec<f32> = Vec.filled(states, NEVER)
+    score[0] = h.rows[0]
+    score[1] = cost(h, letters[0], 0)
+    for t in 1..steps {
+        let silence = h.rows[t * h.width]
+        // Going down through the states, the ones before still hold the last step's scores.
+        let s = states
+        while s > 0 {
+            s -= 1
+            let best = score[s]
+            let how: u8 = 0
+            if s >= 1 && score[s - 1] > best { best = score[s - 1]; how = 1 }
+            // The pause between two letters can be left out, unless they are the same.
+            if s >= 3 && s % 2 == 1 && letters[s / 2].column != letters[s / 2 - 1].column && score[s - 2] > best { best = score[s - 2]; how = 2 }
+            score[s] = best + (if s % 2 == 1 { cost(h, letters[s / 2], t) } else { silence })
+            came[t * states + s] = how
+        }
+    }
+    let out: Vec<(u64, u64)> = Vec.filled(letters.len(), (steps, 0u64))
+    let s = if score[states - 1] >= score[states - 2] { states - 1 } else { states - 2 }
+    let t = steps
+    while t > 0 {
+        t -= 1
+        if s % 2 == 1 {
+            let (first, last) = out[s / 2]
+            out[s / 2] = (t, if first == steps { t } else { last })
+        }
+        s -= std.num.min(came[t * states + s].to_u64(), s)
+    }
+    out
+}
+
+priv fn cost(h: Heard, l: Letter, t: u64) -> f32 { if t < l.from || t > l.to { OUTSIDE } else { h.rows[t * h.width + l.column] } }
+
+/// How sure the listener is of a letter it was led to: its strongest step there against the strongest letter
+/// of that step. 0 is as sure as can be.
+priv fn sureness(h: Heard, l: Letter, steps: (u64, u64)) -> f32 {
+    let best = NEVER
+    if steps.0 < h.steps() { for t in steps.0..(steps.1 + 1) { best = std.num.max(best, h.rows[t * h.width + l.column] - h.rows[(t + 1) * h.width - 1]) } }
+    best
+}

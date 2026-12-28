@@ -16,10 +16,11 @@ docs=$app/Contents/Resources/licenses
 mkdir -p "$docs"
 toolchain=$(dirname "$(command -v blood)")/../default
 cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md assets/CLMR-LICENSE.txt "$docs/"
+cp vendor/onnxruntime/LICENSE "$docs/onnxruntime-LICENSE.txt"
 tail -n 60 vendor/miniaudio/miniaudio.h > "$docs/miniaudio-LICENSE.txt"
 for text in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do cp "$toolchain/$text" "$docs/blood-$text"; done
 if [ -n "${SIGN:-}" ]; then
-    codesign --force --options runtime --timestamp --sign "$SIGN" "$app"
+    codesign --force --options runtime --entitlements "$(dirname "$0")/mac.entitlements" --timestamp --sign "$SIGN" "$app"
 else
     codesign --force --sign - "$app"
 fi

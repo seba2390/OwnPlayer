@@ -1,0 +1,68 @@
+namespace ownplayer.timing
+
+const M: ownplayer.listener.Model = ownplayer.listener.Model { provider: "test", version: "1", rate: 1_000, step_ms: 100 }
+
+/// What a perfect listener hears: silence, but for each word's letters one step apart from its time on.
+priv fn hearing(words: [(u64, str)], letters: [str], steps: u64) -> Heard {
+    let width = letters.len() + 2
+    let rows: Vec<f32> = Vec.filled(steps * width, -12.0f32)
+    for s in 0..steps { rows[s * width] = 0.0; rows[s * width + width - 1] = 0.0 }
+    for w in words {
+        for k in 0..w.1.len() {
+            let s = w.0 / 100 + k * 2
+            for i in 0..letters.len() { if letters[i] == w.1[k..k + 1] { rows[s * width] = -12.0; rows[s * width + 1 + i] = 0.0 } }
+        }
+    }
+    Heard { width, rows }
+}
+
+const SONG: [(u64, str); 7] = [(3_000, "red"), (4_000, "sun"), (8_000, "blue"), (9_500, "moon"), (13_000, "pale"), (14_000, "grey"), (15_000, "sky")]
+
+priv fn line(at_ms: u64, text: str) -> ownplayer.online.lyrics.Line { ownplayer.online.lyrics.Line { at_ms, text: text.clone() } }
+
+priv fn starts(l: ownplayer.online.lyrics.Line) -> Vec<u64> { [w.at_ms for w in l.words] }
+
+test "words get the time they are heard at, also when the whole song is off" {
+    let lines = [line(4_500, "Red sun"), line(9_500, "Blue, moon!"), line(14_500, "Pale grey sky")]
+    let letters = letters_of([l.text.clone() for l in lines])
+    let .Some(out) = timed(lines, hearing(SONG, letters, 200), letters, M) else { assert false; return }
+    assert starts(out[0]) == [3_000u64, 4_000] && starts(out[1]) == [8_000u64, 9_500] && starts(out[2]) == [13_000u64, 14_000, 15_000]
+    assert out[1].text == "Blue, moon!" && out[1].words[1].text == "moon!" && out[2].at_ms == 13_000
+    // Written down and read again it is the same.
+    let again = ownplayer.online.lyrics.parse(ownplayer.online.lyrics.written(out))
+    assert [starts(l) for l in again] == [starts(l) for l in out]
+}
+
+test "a line that isn't heard keeps its time, moved along with the song" {
+    let own = ownplayer.online.lyrics.Word { at_ms: 11_500, end_ms: 11_900, text: "Xyz" }
+    let lines = [line(4_000, "Red sun"), line(9_000, "Blue moon"), ownplayer.online.lyrics.Line { at_ms: 11_500, text: "Xyz", words: [own] }, line(14_000, "Pale grey sky")]
+    let letters = letters_of([l.text.clone() for l in lines])
+    let .Some(out) = timed(lines, hearing(SONG, letters, 200), letters, M) else { assert false; return }
+    assert out[2].at_ms == 10_500 && starts(out[2]) == [10_500u64] && starts(out[3])[0] == 13_000
+}
+
+test "words that aren't in the song get no times" {
+    let lines = [line(3_000, "What else"), line(8_000, "Is it"), line(13_000, "To be")]
+    let letters = letters_of([l.text.clone() for l in lines])
+    let heard = hearing(SONG, letters, 200)
+    assert timed(lines, heard, letters, M) is .None && timed_alone([l.text.clone() for l in lines], heard, letters, M) is .None
+    assert timed([], heard, letters, M) is .None
+}
+
+test "lyrics without times get them" {
+    let texts = ["Red sun", "Blue moon", "Pale grey sky"]
+    let letters = letters_of(texts)
+    let .Some(out) = timed_alone(texts, hearing(SONG, letters, 200), letters, M) else { assert false; return }
+    assert [l.at_ms for l in out] == [3_000u64, 8_000, 13_000]
+}
+
+test "letters are small, foreign ones too, and figures aren't spelled" {
+    assert letters_of(["Å 7 don't", "'n'"]) == [" ", "å", "d", "o", "n", "'", "t"]
+}
+
+test "the same words have the same print whatever their times" {
+    let a = ownplayer.online.lyrics.Words { synced: "[00:01.00]La\n[00:02.00]Li" }
+    let b = ownplayer.online.lyrics.Words { plain: "La\n\nLi" }
+    assert print_of(a) == print_of(b) && print_of(a) != print_of(ownplayer.online.lyrics.Words { plain: "La" })
+    assert sheet(a, 500).0[0].at_ms == 500 && sheet(a, 0).1 && !sheet(b, 0).1 && sheet(b, 0).0.len() == 2
+}

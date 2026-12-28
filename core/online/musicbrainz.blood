@@ -31,7 +31,7 @@ pub fn find(names: [str]) -> str needs { ownplayer.online.web.Web, std.sys.Clock
 }
 
 /// Quotes and backslashes would end the search phrase early.
-priv fn quoted(s: str) -> str { s.replace("\\", " ").replace("\"", " ") }
+pub fn quoted(s: str) -> str { s.replace("\\", " ").replace("\"", " ") }
 
 priv fn choose(n: std.json.DocNode, name: str) -> str {
     let want = ownplayer.online.text.join_initials(ownplayer.online.text.key(name))
@@ -196,7 +196,7 @@ pub fn recordings(title: str, artist: str, album: str, duration_ms: u64) -> Vec<
 }
 
 /// "A" and " & " and "B" as "A & B".
-priv fn credit(n: std.json.DocNode, at: str) -> str {
+pub fn credit(n: std.json.DocNode, at: str) -> str {
     let out = ""
     for i in 0..ownplayer.online.json.count(n, at) {
         out.push(ownplayer.online.json.text(n, "$at.$i.name"))

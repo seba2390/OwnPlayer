@@ -3,7 +3,7 @@ namespace ownplayer.app
 
 fn shelf(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let albums = a.at.page is .Albums
-    v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: TOP, right: PAD, bottom: 0.0 } }) { mut v =>
+    v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: a.top(), right: PAD, bottom: 0.0 } }) { mut v =>
         title_row(mut v, if albums { t.tr("Albums") } else { t.tr("Artists") }, t.count(a.cards.len(), if albums { "album" } else { "artist" }), t) { mut v =>
             if albums {
                 let by = match a.album_sort { .Title => t.tr("Title"), .Artist => t.tr("Artist"), .Newest => t.tr("Newest first"), .Added => t.tr("Recently added") }
@@ -17,6 +17,7 @@ fn shelf(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         }
         if a.cards.is_empty() { message(mut v, t.tr("Nothing matches"), t.put(if albums { "No album has \"{1}\" in its name." } else { "No artist has \"{1}\" in its name." }, [a.query.clone()]), t); return }
         let at = a.list.shown()
+        a.scrolls.note(Scroller { id: v.scope_id().child("cards"), keeper: .Rows, off: LIST_BAR })
         v.list("cards", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
             for r in at.first..std.num.min(at.end, a.rows()) {
                 if !a.tiles { line(a, r, t, mut v); continue }
@@ -151,7 +152,7 @@ fn beside(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let .Some(artist) = a.opened() else { return }
     v.col("beside", ui.Box { w: .Fixed { pt: BESIDE_W }, h: .Fill, gap: 10.0 }) { mut v =>
         section(mut v, "title", t.tr("Albums"), t)
-        v.scroll("albums", ui.Box { w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
+        scroller(a, mut v, "albums", ui.Box { w: .Fill, h: .Fill, gap: 16.0 }, LIST_BAR, false) { mut v =>
             let mine: Vec<u64> = []
             for k in 0..a.albums.len() { for i in artist.songs { if a.albums[k].songs.contains(i) { mine.push(k); break } } }
             let row: u64 = 0
@@ -171,7 +172,7 @@ const GENRE_H: f32 = 136.0
 const GENRE_GAP: f32 = 14.0
 
 fn explore(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    v.scroll("page", ui.Box { w: .Fill, h: .Fill, gap: GENRE_GAP, pad: ui.Insets { left: PAD, top: TOP, right: PAD, bottom: PAD } }) { mut v =>
+    scroller(a, mut v, "page", ui.Box { w: .Fill, h: .Fill, gap: GENRE_GAP, pad: ui.Insets { left: PAD, top: a.top(), right: PAD, bottom: PAD } }, BAR_INSIDE, false) { mut v =>
         words(mut v, "years", t.tr("Years"), .Fill, 32.0, ui.FACE_BOLD, t.text)
         years(a, t, mut v)
         v.spacer("space", .Fill, .Fixed { pt: 14.0 })

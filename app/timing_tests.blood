@@ -1,0 +1,96 @@
+namespace ownplayer.app
+
+priv fn say_back(mut r: Rig, move news: ownplayer.timing.worker.News) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
+    let _ = r.news.send(.Timing { news: move news })
+    r.send(.Tick)
+}
+
+/// The song the worker was last asked to time.
+priv fn asked(mut r: Rig) -> (str, str) {
+    let out = ("", "")
+    for j in move r.app.timing.take_jobs() { if move j is .Time { id, print, .. } { out = (id, print) } }
+    out
+}
+
+const M: ownplayer.listener.Model = ownplayer.listener.Model { provider: "test", version: "1", rate: 16_000, step_ms: 20 }
+
+test "the playing song is timed first, and what was found is shown at once" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let words = ownplayer.online.lyrics.Words { plain: "La\nLi", synced: "[00:01.00]La\n[00:02.00]Li" }
+        for name in ["Aspen", "Birch", "Cedar"] { ownplayer.online.store.save_lyrics(at(name), words)? }
+        r.app = App.open()?
+        r.app.go(.Songs, "")
+        r.app.open_timing(M, true)?
+        r.send(.Tick)
+        assert asked(mut r).0.is_empty()
+        ownplayer.store.set_favorite(at("Cedar"), true)?
+        r.app.tracks[r.app.place_of(at("Cedar")) ?? 0].favorite = true
+        r.send(.Timing { step: .Switch { on: true } })
+        r.send(.Tick)
+        assert asked(mut r).0 == at("Cedar")
+        r.send(.PlayRow { row: 0 })
+        r.send(.Online { step: .Shift { song: at("Aspen"), by_ms: 250 } })
+        r.send(.Tick)
+        let (id, print) = asked(mut r)
+        assert id == at("Aspen") && print == ownplayer.timing.print_of(words)
+        say_back(mut r, .Cut { id: at("Cedar") })
+        assert r.app.timing.busy == .Some(at("Aspen"))
+        say_back(mut r, .Timed { id, print, timed: "[00:01.100]<00:01.100>La<00:01.300>\n[00:02.200]<00:02.200>Li<00:02.400>" })
+        let sung = [s.at_ms for s in r.app.online.singing.steps if !s.words.is_empty()]
+        // The shift was made for the downloaded times.
+        assert sung == [1_100u64, 2_200] && r.app.online.singing.shift_ms == 0
+        assert r.app.timing_count() == (1u64, 3u64) && App.open()?.timing.done.is_empty()
+        r.send(.Timing { step: .Switch { on: false } })
+        assert r.app.online.singing.steps[0].at_ms == 750 && r.app.online.singing.shift_ms == 250 && r.app.timing.busy is .None
+        r.send(.Timing { step: .Switch { on: true } })
+        assert r.app.online.singing.steps[0].at_ms == 1_100
+    } }
+}
+
+test "new words are listened for again, and the same ones aren't" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        ownplayer.online.store.save_lyrics(at("Birch"), ownplayer.online.lyrics.Words { plain: "La" })?
+        r.app = App.open()?
+        r.app.open_timing(M, true)?
+        r.send(.Timing { step: .Switch { on: true } })
+        r.send(.Tick)
+        let (id, print) = asked(mut r)
+        say_back(mut r, .Timed { id, print, timed: "" })
+        r.app.words_changed(at("Birch"))
+        r.send(.Tick)
+        assert asked(mut r).0.is_empty() && r.app.timing.done.contains(at("Birch"))
+        ownplayer.online.store.save_lyrics(at("Birch"), ownplayer.online.lyrics.Words { plain: "Lo" })?
+        r.app.words_changed(at("Birch"))
+        r.send(.Tick)
+        assert asked(mut r).0 == at("Birch")
+        say_back(mut r, .Deaf { why: "broken" })
+        r.send(.Tick)
+        assert asked(mut r).0.is_empty() && r.app.timing.trouble == .Some("broken")
+    } }
+}
+
+test "switching it on downloads what is missing, and off stops that" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.open_timing(M, false)?
+        r.app.timing.size = .Some(100)
+        r.send(.Timing { step: .Switch { on: true } })
+        assert r.app.timing.jobs.len() == 1 && r.app.timing.jobs[0] is .Fetch
+        say_back(mut r, .Fetching { done: 40, all: 100 })
+        assert r.app.timing.fetching == .Some((40u64, 100u64)) && r.app.timing.is_busy()
+        r.send(.Timing { step: .Switch { on: false } })
+        say_back(mut r, .Unfetched { why: "" })
+        assert !r.app.timing.is_busy() && r.app.timing.trouble is .None && r.app.timing.jobs[1] is .Halt
+        r.send(.Timing { step: .Switch { on: true } })
+        say_back(mut r, .Unfetched { why: "no line" })
+        assert r.app.timing.trouble == .Some("no line")
+        r.send(.Timing { step: .Again })
+        say_back(mut r, .Ready)
+        assert r.app.timing.here && r.app.timing.trouble is .None
+    } }
+}

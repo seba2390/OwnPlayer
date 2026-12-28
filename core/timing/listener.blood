@@ -1,0 +1,91 @@
+/// Hears which letters are sung when. This is the place to swap the model: write another layer for
+/// `Listener` and name it in main.blood.
+namespace ownplayer.listener
+
+/// Which model it is and what it wants to hear. Timed lyrics are stored under both names, so a better model
+/// times them again.
+@derive(Eq, Show)
+pub struct Model {
+    pub provider: str
+    pub version: str
+    pub rate: u32
+    /// How much time one step of its answer covers.
+    pub step_ms: u64
+    /// How much later than a person it says that a word begins, on average.
+    pub late_ms: u64 = 0
+}
+
+/// The name timed lyrics are stored under.
+pub fn Model.name(m: Model) -> str { "${m.provider} ${m.version}" }
+
+@derive(Eq, Show)
+pub struct Unavailable { pub why: str }
+
+pub shareable service Listener {
+    fn model() -> Model
+    /// Whether everything it needs is on this computer.
+    fn is_here() -> bool
+    /// Loads the model. It takes much memory, so close it when there is nothing more to hear.
+    fn open() fails { Unavailable }
+    /// One row for each step of time: how sure it is of silence, of each of `letters`, and of the strongest
+    /// letter there is, as natural logarithms. A letter the model doesn't know is never heard. " " parts words.
+    fn hear(samples: [f32], letters: [str]) -> Vec<f32> fails { Unavailable }
+    fn close()
+}
+
+/// What its files are called in the folder they are downloaded to.
+pub const LIBRARY: str = "onnxruntime"
+pub const NETWORK: str = "model.int8.onnx"
+pub const TOKENS: str = "tokens.txt"
+
+/// Hears nothing. For tests, and for computers that no model runs on.
+pub layer Listener.Missing: Listener {
+    fn model() -> Model { Model { provider: "none", version: "none", rate: 16_000, step_ms: 20 } }
+    fn is_here() -> bool { false }
+    fn open() fails { Unavailable } { fail Unavailable { why: "there is no model" } }
+    fn hear(_samples: [f32], _letters: [str]) -> Vec<f32> fails { Unavailable } { fail Unavailable { why: "there is no model" } }
+    fn close() {}
+}
+
+/// How much is heard at once, in seconds, and how much of that at each end only gives the rest its context.
+const PIECE_S: u64 = 16
+const CONTEXT_S: u64 = 2
+
+/// Hears a whole song piece by piece, so the memory it takes doesn't grow with the song. `go_on` is asked
+/// before each piece; None when it says no.
+pub fn whole(sound: [f32], letters: [str], go_on: || -> bool) -> Option<Vec<f32>> needs { Listener } fails { Unavailable } {
+    let m = Listener.model()
+    let width = letters.len() + 2
+    let out: Vec<f32> = []
+    let rate = m.rate.to_u64()
+    let steps_a_second = 1_000 / m.step_ms
+    let hop = PIECE_S - 2 * CONTEXT_S
+    let at: u64 = 0
+    while at * rate < sound.len() {
+        if !go_on() { return .None }
+        let from = at.saturating_sub(CONTEXT_S)
+        let until = std.num.min((at + hop + CONTEXT_S) * rate, sound.len())
+        let row = Listener.hear(evened(sound[(from * rate)..until], rate), letters)?
+        let last = (at + hop) * rate >= sound.len()
+        let first = (at - from) * steps_a_second * width
+        let end = if last { row.len() } else { std.num.min(first + hop * steps_a_second * width, row.len()) }
+        for i in std.num.min(first, end)..end { out.push(row[i]) }
+        at += hop
+    }
+    .Some(out)
+}
+
+/// The same loudness for every piece, as the model learned it. A piece shorter than a second gets silence behind it.
+priv fn evened(x: [f32], rate: u64) -> Vec<f32> {
+    let n = std.num.max(x.len(), 1).to_f64()
+    let sum: f64 = 0.0
+    for v in x { sum += v.to_f64() }
+    let mean = sum / n
+    let spread: f64 = 0.0
+    for v in x { spread += (v.to_f64() - mean) * (v.to_f64() - mean) }
+    let by = 1.0 / std.f64.sqrt(spread / n + 0.00001)
+    let out: Vec<f32> = Vec.with_capacity(std.num.max(x.len(), rate))
+    for v in x { out.push(((v.to_f64() - mean) * by).to_f32()) }
+    while out.len() < rate { out.push(0.0) }
+    out
+}

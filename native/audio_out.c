@@ -29,13 +29,24 @@ static ma_pcm_rb ring;
 static int is_open;
 static int is_running;
 static _Atomic uint32_t stopped;
+// The system took the sound to another device by itself. Until the program has decided what to do, nothing is played there.
+static _Atomic uint32_t moved;
+#if defined(MA_APPLE_DESKTOP)
+static _Atomic uint32_t home;
+#endif
 static _Atomic uint64_t played;
 static _Atomic float mix[4] = {1.0f, 0.0f, 0.0f, 1.0f};
 
 // Runs on the device's thread: no locks, no allocation, no Blood code.
 static void on_audio(ma_device *dev, void *out, const void *in, ma_uint32 frames) {
-    (void)dev;
     (void)in;
+#if defined(MA_APPLE_DESKTOP)
+    // miniaudio tells of a move only once the new device plays, which is too late for loudspeakers to stay quiet.
+    if (dev->pContext->backend == ma_backend_coreaudio && dev->coreaudio.deviceObjectIDPlayback != atomic_load_explicit(&home, memory_order_relaxed)) atomic_store(&moved, 1);
+#else
+    (void)dev;
+#endif
+    if (atomic_load(&moved)) return;
     float *dst = out;  // miniaudio has already filled it with silence
     const float ll = atomic_load_explicit(&mix[0], memory_order_relaxed);
     const float rl = atomic_load_explicit(&mix[1], memory_order_relaxed);
@@ -61,6 +72,9 @@ static void on_audio(ma_device *dev, void *out, const void *in, ma_uint32 frames
 
 static void on_notice(const ma_device_notification *notice) {
     if (notice->type == ma_device_notification_type_stopped) atomic_store(&stopped, 1);
+#if !defined(MA_APPLE_DESKTOP)
+    if (notice->type == ma_device_notification_type_rerouted) atomic_store(&moved, 1);
+#endif
 }
 
 static ma_result open_context(ma_context *c, uint32_t silent) {
@@ -69,12 +83,77 @@ static ma_result open_context(ma_context *c, uint32_t silent) {
     return ma_context_init(silent ? &null_backend : NULL, silent ? 1 : 0, &cc, c);
 }
 
+#if defined(MA_APPLE_DESKTOP)
+// One number that the system keeps about a device or a stream, or 0.
+static UInt32 number_of(ma_context *c, AudioObjectID object, AudioObjectPropertySelector what, AudioObjectPropertyScope scope) {
+    const AudioObjectPropertyAddress at = {what, scope, 0};
+    UInt32 value = 0, size = sizeof value;
+    const OSStatus s = ((ma_AudioObjectGetPropertyData_proc)c->coreaudio.AudioObjectGetPropertyData)(object, &at, 0, NULL, &size, &value);
+    return s == noErr ? value : 0;
+}
+
+// The first way out of a device, or 0.
+static AudioObjectID stream_of(ma_context *c, AudioObjectID id) {
+    const AudioObjectPropertyAddress streams = {kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, 0};
+    AudioObjectID stream[8] = {0};
+    UInt32 size = sizeof stream;
+    const OSStatus s = ((ma_AudioObjectGetPropertyData_proc)c->coreaudio.AudioObjectGetPropertyData)(id, &streams, 0, NULL, &size, stream);
+    return s == noErr && size >= sizeof stream[0] ? stream[0] : 0;
+}
+
+static uint32_t traits_of(const ma_device_info *d) {
+    AudioObjectID id = 0;
+    if (finder.backend != ma_backend_coreaudio || ma_find_AudioObjectID(&finder, ma_device_type_playback, &d->id, &id) != MA_SUCCESS) return 0;
+    uint32_t way = 0;
+    switch (number_of(&finder, id, kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal)) {
+        case kAudioDeviceTransportTypeBuiltIn: way = OP_BUILT_IN; break;
+        case kAudioDeviceTransportTypeUSB: way = OP_USB; break;
+        case kAudioDeviceTransportTypeBluetooth:
+        case kAudioDeviceTransportTypeBluetoothLE: way = OP_BLUETOOTH; break;
+        case kAudioDeviceTransportTypeHDMI:
+        case kAudioDeviceTransportTypeDisplayPort: way = OP_SCREEN; break;
+        case kAudioDeviceTransportTypeAirPlay: way = OP_AIRPLAY; break;
+    }
+    const AudioObjectID stream = stream_of(&finder, id);
+    const UInt32 end = stream ? number_of(&finder, stream, kAudioStreamPropertyTerminalType, kAudioObjectPropertyScopeGlobal) : 0;
+    // Older Macs have one device for the speakers and the socket, which says what is plugged in.
+    const UInt32 source = way == OP_BUILT_IN ? number_of(&finder, id, kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeOutput) : 0;
+    if (end == kAudioStreamTerminalTypeHeadphones || source == 'hdpn') way |= OP_HEADPHONES;
+    if (end == kAudioStreamTerminalTypeSpeaker || source == 'ispk') way |= OP_LOUDSPEAKER;
+    return way;
+}
+#elif defined(__linux__)
+// PulseAudio and PipeWire name a device after what it hangs on, such as "bluez_output.AA_BB" or "alsa_output.usb-Maker".
+static uint32_t traits_of(const ma_device_info *d) {
+    if (finder.backend != ma_backend_pulseaudio) return 0;
+    const char *id = d->id.pulse;
+    if (strncmp(id, "bluez", 5) == 0) return OP_BLUETOOTH;
+    if (strstr(id, "hdmi")) return OP_SCREEN;
+    if (strstr(id, ".usb-")) return OP_USB;
+    if (strstr(id, "raop")) return OP_AIRPLAY;
+    return strstr(id, ".pci-") || strstr(id, ".platform-") ? OP_BUILT_IN : 0;
+}
+#else
+static uint32_t traits_of(const ma_device_info *d) { (void)d; return 0; }
+#endif
+
+uint32_t op_audio_traits(uint32_t at) { return at >= found_count ? 0 : traits_of(&found[at]) | (found[at].isDefault ? OP_DEFAULT : 0); }
+
 uint32_t op_audio_find(uint32_t silent) {
     found_count = 0;
     if (!has_finder && open_context(&finder, silent) != MA_SUCCESS) return 0;
     has_finder = 1;
     if (!silent && finder.backend == ma_backend_null) return 0;
     if (ma_context_get_devices(&finder, &found, &found_count, NULL, NULL) != MA_SUCCESS) found_count = 0;
+#if defined(__linux__)
+    // Besides the sound cards ALSA lists its own converters, whose names have no card in them.
+    if (finder.backend == ma_backend_alsa) {
+        ma_uint32 kept = 0;
+        for (ma_uint32 i = 0; i < found_count; i++)
+            if (strchr(found[i].id.alsa, ':')) found[kept++] = found[i];
+        found_count = kept;
+    }
+#endif
     return found_count;
 }
 
@@ -92,7 +171,43 @@ void op_audio_choose(const char *name, size_t len) {
     chosen[len] = 0;
 }
 
-uint32_t op_audio_lost(void) { return is_open && is_running && atomic_load(&stopped); }
+uint32_t op_audio_lost(void) {
+    if (!is_open) return 0;
+#if defined(MA_APPLE_DESKTOP)
+    // A device that was chosen by name just falls silent when it goes away.
+    if (context.backend == ma_backend_coreaudio && chosen[0] && !number_of(&context, device.coreaudio.deviceObjectIDPlayback, kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal)) return 1;
+#elif defined(__linux__)
+    // PulseAudio ends the stream to a device that was chosen by name, and miniaudio doesn't say so.
+    if (context.backend == ma_backend_pulseaudio && ((ma_pa_stream_get_state_proc)context.pulse.pa_stream_get_state)((ma_pa_stream *)device.pulse.pStreamPlayback) != MA_PA_STREAM_READY) return 1;
+#endif
+    return is_running && atomic_load(&stopped);
+}
+
+uint32_t op_audio_moved(void) { return is_open && atomic_load(&moved); }
+
+void op_audio_settle(void) {
+#if defined(MA_APPLE_DESKTOP)
+    if (is_open && context.backend == ma_backend_coreaudio) atomic_store(&home, device.coreaudio.deviceObjectIDPlayback);
+#endif
+    atomic_store(&moved, 0);
+}
+
+size_t op_audio_current(char *out, size_t cap) {
+    if (!is_open) return 0;
+    char name[MA_MAX_DEVICE_NAME_LENGTH + 1] = {0};
+#if defined(MA_APPLE_DESKTOP)
+    if (context.backend == ma_backend_coreaudio) ma_get_AudioObject_name(&context, device.coreaudio.deviceObjectIDPlayback, sizeof name, name);
+#elif defined(__linux__)
+    if (context.backend == ma_backend_pulseaudio) {
+        const char *id = ((ma_pa_stream_get_device_name_proc)context.pulse.pa_stream_get_device_name)((ma_pa_stream *)device.pulse.pStreamPlayback);
+        for (ma_uint32 i = 0; id && i < found_count; i++)
+            if (strcmp(found[i].id.pulse, id) == 0) memcpy(name, found[i].name, sizeof found[i].name);
+    }
+#endif
+    const size_t len = strlen(name), n = len < cap ? len : cap;
+    memcpy(out, name, n);
+    return n;
+}
 
 // The chosen device's id in `context`, or NULL for the default one.
 static const ma_device_id *chosen_id(ma_device_id *into) {
@@ -133,8 +248,10 @@ int32_t op_audio_open(uint32_t rate, uint32_t silent) {
         return -4;
     }
     atomic_store(&played, 0);
+    atomic_store(&stopped, 0);
     is_open = 1;
     is_running = 0;
+    op_audio_settle();
     return 0;
 }
 
@@ -157,26 +274,15 @@ uint64_t op_audio_write(const float *samples, size_t count) {
 uint64_t op_audio_played(void) { return atomic_load_explicit(&played, memory_order_acquire); }
 
 #if defined(MA_APPLE_DESKTOP)
-// One number that the system keeps about a device or a stream, or 0.
-static UInt32 number_of(AudioObjectID object, AudioObjectPropertySelector what, AudioObjectPropertyScope scope) {
-    const AudioObjectPropertyAddress at = {what, scope, 0};
-    UInt32 value = 0, size = sizeof value;
-    const OSStatus s = ((ma_AudioObjectGetPropertyData_proc)context.coreaudio.AudioObjectGetPropertyData)(object, &at, 0, NULL, &size, &value);
-    return s == noErr ? value : 0;
-}
-
 static double delay_now(void) {
     const AudioObjectID id = device.coreaudio.deviceObjectIDPlayback;
     const double rate = device.playback.internalSampleRate;
     if (id == 0 || rate <= 0.0) return 0.0;
-    const AudioObjectPropertyAddress streams = {kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, 0};
-    AudioObjectID stream[8] = {0};
-    UInt32 size = sizeof stream;
     double frames = device.playback.internalPeriodSizeInFrames;
-    frames += number_of(id, kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput);
-    frames += number_of(id, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput);
-    if (((ma_AudioObjectGetPropertyData_proc)context.coreaudio.AudioObjectGetPropertyData)(id, &streams, 0, NULL, &size, stream) == noErr && size >= sizeof stream[0])
-        frames += number_of(stream[0], kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal);
+    frames += number_of(&context, id, kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput);
+    frames += number_of(&context, id, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput);
+    const AudioObjectID stream = stream_of(&context, id);
+    if (stream) frames += number_of(&context, stream, kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal);
     return frames * 1000.0 / rate;
 }
 #else

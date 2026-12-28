@@ -132,7 +132,7 @@ fn App.fill_form(mut a: App, move step: FormStep) needs { sql.Db } fails { sql.E
             let song = ownplayer.online.lyrics.Song { title: a.online.form.open.get(.Title), artist: a.online.form.open.get(.Artist), album: a.online.form.open.get(.Album) }
             if a.place_of(a.online.form.open.id) is .Some(i) {
                 song.duration_ms = a.tracks[i].duration_ms
-                a.online.ask.push(.Lyrics { id: a.online.form.open.id.clone(), path: a.tracks[i].path.clone(), song, online: true })
+                a.online.ask.push(.Lyrics { id: a.online.form.open.id.clone(), path: a.tracks[i].path.clone(), song, sites: a.sites_on() })
             }
         }
         .Only { lack } => { a.online.form.only = lack; a.online.form.query = ""; a.check_info(); let _ = a.online.form.list.scroll_to(0) }
@@ -180,7 +180,7 @@ priv fn App.open_form(mut a: App, id: str) needs { sql.Db } fails { sql.Error } 
     let known = ownplayer.extras.Extras {}
     let text = in_full(words)
     a.online.form.open = Form {
-        id: id.clone(), values: ownplayer.edits.values(plain, known, edits, text), before: ownplayer.edits.values(plain, known, ownplayer.edits.Edits {}, text), changed: !edits.values.is_empty(), shift_ms: shift_of(id)?
+        id: id.clone(), values: ownplayer.edits.values(plain, known, edits, text), before: ownplayer.edits.values(plain, known, ownplayer.edits.Edits {}, text), changed: !edits.values.is_empty(), shift_ms: a.shift_of(id)?
     }
     a.online.ask.push(.Extras { id: id.clone(), path: a.tracks[i].path.clone() })
 }
@@ -257,6 +257,7 @@ priv fn App.after_edit(mut a: App, id: str) needs { sql.Db } fails { sql.Error }
     a.lay_over()
     // The words of the playing song are looked at again.
     if a.online.singing.song == id { a.online.singing.song = "" }
+    a.words_changed(id)
     a.open_form(id)?
     a.check_info()
 }

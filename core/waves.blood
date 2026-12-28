@@ -1,0 +1,25 @@
+/// The pictures of how loud songs are from start to end, kept so that one is there the moment its song starts.
+namespace ownplayer.waves
+
+pub const TABLE: str = """
+CREATE TABLE waveforms (track_id TEXT PRIMARY KEY, source_size INTEGER NOT NULL, heights BLOB NOT NULL);
+"""
+
+@derive(sql.Row)
+priv struct Row { track_id: str, heights: Vec<u8> }
+
+/// Every picture there is, by song id: a byte for each part. One whose file changed since is left out.
+pub fn load() -> Map<str, Vec<u8>> needs { sql.Db } fails { sql.Error } {
+    let out: Map<str, Vec<u8>> = Map.new()
+    let rows = sql"SELECT w.track_id, w.heights FROM waveforms w JOIN tracks t ON t.id = w.track_id WHERE w.source_size = t.file_size".query_as<Row>()?
+    for r in move rows { let _ = out.insert(r.track_id, r.heights) }
+    out
+}
+
+pub fn save(track: str, size: u64, heights: Vec<u8>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO waveforms(track_id, source_size, heights) VALUES($track, $size, $heights) ON CONFLICT(track_id) DO UPDATE SET source_size = excluded.source_size, heights = excluded.heights".exec()?
+}
+
+/// Heights from 0 to 1 as bytes, and back.
+pub fn pack(parts: [f32]) -> Vec<u8> { [std.f32.round(std.num.clamp(p, 0.0, 1.0) * 255.0).to_u8() for p in parts] }
+pub fn unpack(heights: [u8]) -> Vec<f32> { [h.to_f32() / 255.0 for h in heights] }

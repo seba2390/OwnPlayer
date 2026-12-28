@@ -99,6 +99,8 @@ pub fn assemble(id: str, name: str, parts: [Part]) -> Profile {
     for o in FACTS { for part in parts {
         if part.from != o { continue }
         merge(mut p.facts, part.facts)
+        // Wikidata spells some names another way and doesn't say what they play, so it only stands in.
+        if part.from is .Wikidata && has_other_members(parts) { continue }
         for m in part.members {
             if p.members.find_index({ x => x.name == m.name && x.role == m.role }) is .None { p.members.push(m.clone()) }
         }
@@ -108,6 +110,11 @@ pub fn assemble(id: str, name: str, parts: [Part]) -> Profile {
     } }
     p.career = career(p.facts, p.releases)
     p
+}
+
+priv fn has_other_members(parts: [Part]) -> bool {
+    for part in parts { if !(part.from is .Wikidata) && !part.members.is_empty() { return true } }
+    false
 }
 
 priv fn source_name(o: Origin) -> str {

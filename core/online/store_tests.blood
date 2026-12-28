@@ -15,6 +15,9 @@ test "what was found and changed comes back, and a scan leaves it alone" {
         assert edits()?.get(song.id)? == e
         assert gaps()?.get(song.id)? == ("Rock", 1990u64)
         assert lyrics(song.id)? == .Some(ownplayer.online.lyrics.Words { plain: "La", synced: "" })
+        let named = ownplayer.online.lyrics.Words { plain: "La", credit: [("Unison", "https://u"), ("Bo", "https://b")] }
+        save_lyrics("other", named)?
+        assert lyrics("other")? == .Some(named)
         assert with_lyrics()?.contains(song.id)
         save_edits(song.id, ownplayer.edits.Edits {})?
         assert edits()?.is_empty()
@@ -44,6 +47,9 @@ test "a miss is left alone for a month" {
         miss("lyrics", "a", 100)?
         assert missed("lyrics", 100)?.contains("a") && !missed("photo", 100)?.contains("a")
         assert !missed("lyrics", 100 + MISSED)?.contains("a")
+        // Not everyone could be asked, so it is sooner.
+        miss_partly("lyrics", "a", 100)?
+        assert missed("lyrics", 100)?.contains("a") && !missed("lyrics", 100 + MISSED_PARTLY)?.contains("a")
         forget_misses()?
         assert missed("lyrics", 100)?.is_empty()
     }

@@ -3,9 +3,8 @@ namespace ownplayer.waveform
 
 pub const PARTS: u64 = 240
 
-/// A part longer than this is judged by its beginning, so a mix of an hour takes no longer than a song of
-/// about five minutes.
-const LISTEN_MS: u64 = 1_250
+/// A part longer than this is judged by its beginning, which is a beat or more, so the picture is there soon.
+const LISTEN_MS: u64 = 600
 
 /// The deepest tones hold most of the energy and little of what is heard as loud, so those below this count less.
 const DEEP_HZ: f32 = 200.0
@@ -16,23 +15,42 @@ pub fn loudness(mut t: ownplayer.tape.Tape, k: u64) -> f32 needs { std.sys.Fs } 
     let (from, to) = (t.frames * k / PARTS, t.frames * (k + 1) / PARTS)
     t.seek(from)?
     let left = std.num.min(to - from, LISTEN_MS * t.rate.to_u64() / 1000)
-    let follow = std.num.min(6.2832 * DEEP_HZ / t.rate.to_f32(), 1.0)
     let deep = [0.0f32, 0.0]
     let sum: f64 = 0.0
     let n: u64 = 0
     while left > 0 {
         let some = t.read(std.num.min(left, 8192))?
         if some.is_empty() { break }
-        for i in 0..some.len() {
-            let side = i % 2
-            deep[side] += (some[i] - deep[side]) * follow
-            let heard = some[i] - deep[side] * 0.7
-            sum += (heard * heard).to_f64()
-        }
+        sum += power(some, 2, t.rate, mut deep)
         n += some.len()
         left -= some.len() / 2
     }
     if n == 0 { 0.0 } else { std.f64.sqrt(sum / n.to_f64()).to_f32() }
+}
+
+/// The same for every part of a whole song in one channel.
+pub fn of_samples(all: [f32], rate: u32) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(PARTS)
+    for k in 0..PARTS {
+        let (from, to) = (all.len() * k / PARTS, all.len() * (k + 1) / PARTS)
+        let end = std.num.min(to, from + LISTEN_MS * rate.to_u64() / 1000)
+        let deep = [0.0f32, 0.0]
+        out.push(if end == from { 0.0 } else { std.f64.sqrt(power(all[from..end], 1, rate, mut deep) / (end - from).to_f64()).to_f32() })
+    }
+    out
+}
+
+/// The sum of the squares of `some`, with the deepest tones taken down. `deep` holds those of each channel.
+priv fn power(some: [f32], channels: u64, rate: u32, mut deep: [f32; 2]) -> f64 {
+    let follow = std.num.min(6.2832 * DEEP_HZ / rate.to_f32(), 1.0)
+    let sum: f64 = 0.0
+    for i in 0..some.len() {
+        let side = i % channels
+        deep[side] += (some[i] - deep[side]) * follow
+        let heard = some[i] - deep[side] * 0.7
+        sum += (heard * heard).to_f64()
+    }
+    sum
 }
 
 /// Songs that change less than this from their quiet to their loud places are drawn as even as they sound.

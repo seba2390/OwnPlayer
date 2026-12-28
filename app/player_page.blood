@@ -54,8 +54,10 @@ priv fn top_bar(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             icon_button(mut v, "favorite", if s.favorite { t.tr("Remove from favorites") } else { t.tr("Add to favorites") }, if s.favorite { .HeartFull } else { .Heart }, 18.0, if s.favorite { t.accent_text } else { t.text }, t, .Favorite { id: id.clone() })
             icon_button(mut v, "similar", t.tr("Show on the sound map"), .Map, 18.0, t.text, t, .Map { msg: .Visit { id: id.clone() } })
         }
+        icon_button(mut v, "equalizer", t.tr("Equalizer"), .Equalizer, 18.0, if a.presets.now.is_flat() && !a.equalizing { t.text } else { t.accent_text }, t, .Equalize { step: .Show { on: !a.equalizing } })
         icon_button(mut v, "mute", if a.player.muted { t.tr("Unmute") } else { t.tr("Mute") }, if a.player.muted { .Muted } else { .Speaker }, 18.0, t.text, t, .Mute)
         slider(mut v, "volume", t.tr("Volume"), if a.player.muted { 0.0 } else { a.player.volume }, 0.05, 90.0, t, |r: f32, done: bool| -> Msg { .Volume { ratio: r, done } })
+        device_button(a, t, mut v)
     }
 }
 
@@ -92,7 +94,7 @@ priv fn up_next(a: App, room: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg
     section(mut v, "next_title", if a.player.queue.shuffle { t.tr("Up next, shuffled") } else { t.tr("Up next") }, t)
     v.spacer("next_space", .Fill, .Fixed { pt: 8.0 })
     if coming.is_empty() { words(mut v, "none", t.tr("This is the last song in the queue."), .Fill, 14.0, ui.FACE_REGULAR, t.soft); return }
-    v.scroll("next", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+    scroller(a, mut v, "next", ui.Box { w: .Fill, h: .Fill }, BAR_BESIDE, false) { mut v =>
         for n in 0..std.num.min(coming.len(), NEXT_ROWS) {
             let at = coming[n]
             let .Some(i) = a.place_of(a.player.queue.ids[at]) else { continue }

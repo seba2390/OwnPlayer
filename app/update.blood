@@ -40,8 +40,13 @@ priv fn App.act(
             a.listen()
             if a.is_opening() && !a.prefs.calm { a.ripples.tick(std.sys.Clock.now() / 1_000_000, a.w, a.h) }
             a.now = seconds()
+            a.watch_pass(std.sys.Clock.now() / 1_000_000)
             a.watch_outputs()?
+            a.tend_waves()
+            if a.map.tapped > 0 && std.sys.Clock.now().saturating_sub(a.map.tapped) > DOUBLE_CLICK_NS { a.map.tapped = 0 }
             a.tend_map()?
+            a.tend_timing()?
+            a.ask_again()?
         }
         .Resize { w, h } => {
             a.w = w
@@ -78,12 +83,15 @@ priv fn App.act(
             let _ = a.list.scroll_to(0)
         }
         .Scroll { dy } => { let _ = a.list.scroll_by(dy) }
+        .Bar { id, y, kind } => a.drag_bar(id, y, kind)
         .Pick { row } => {
             let now = std.sys.Clock.now()
             let again = if a.last_pick is .Some(p) { p.0 == row && now.saturating_sub(p.1) < DOUBLE_CLICK_NS } else { false }
             a.selected = .Some(row)
             a.last_pick = if again { .None } else { .Some((row, now)) }
             if again { a.play_row(row, decode)? }
+            // A second click is likely to follow, and then the song starts sooner.
+            else if a.shown.get_cloned(row) is .Some(i) { let id = a.tracks[i].id.clone(); a.make_ready(id, decode) }
         }
         .PlayRow { row } => a.play_row(row, decode)?
         .Move { by } => a.move_selection(by)
@@ -154,14 +162,11 @@ priv fn App.act(
         .List { step } => a.arrange_list(move step)?
         .Equalize { step } => a.tune(move step)?
         .Online { step } => a.do_online(move step)?
+        .Timing { step } => a.do_timing(step)?
         .Paint { theme } => a.choose_theme(theme)?
         .Setting { step } => a.set(step)?
-        .Output { name } => {
-            a.output = move name
-            ownplayer.store.set_setting("output", a.output)?
-            ownplayer.output.AudioOut.choose(a.output)
-            a.player.reopen()?
-        }
+        .Output { name } => a.play_through(move name)?
+        .Device { step } => a.on_device(step)?
         .BringIn => {}
         .Dance { style } => {
             a.dance = style
@@ -180,20 +185,25 @@ priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.
     match move item {
         .Online { item: found } => a.hear_online(move found)?
         .Sound { news } => a.hear_map(move news)?
+        .Timing { news } => a.hear_timing(move news)?
         .Decoded { id, tape } => {
             if a.player.loaded(id, move tape)? {
                 a.error = .None
-                a.wave = []
+                if !a.waves.missing { a.make_next_ready(decode) }
                 let now = seconds()
                 ownplayer.store.count_play(id, now)?
                 if (try a.by_id.get(id)) is .Ok(i) { a.tracks[i].play_count += 1; a.tracks[i].played = now; a.fill_smart() }
                 a.filter()
             }
         }
-        .Wave { id, parts } => if a.playing_id() == .Some(id) { a.wave = move parts }
+        .Wave { id, parts } => {
+            a.hear_wave(id, parts)?
+            if a.playing_id() == .Some(id) { a.make_next_ready(decode) }
+        }
         .DecodeFailed { id, why } => {
             if a.player.loading != .Some(id.clone()) { return }
             a.player.failed(id)
+            a.waves.missing = false
             let name = if a.track(id) is .Some(t) { t.title.clone() } else { a.theme.tr("This track") }
             a.say(a.theme.put("{1} can't be played: {2}", ["$name", "$why"]))
             // A song the listener picked stays put with its error. The queue moves past a bad one.
@@ -210,6 +220,7 @@ priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.
             for t in move tracks {
                 if (try a.by_id.get(t.id)) is .Ok(i) {
                     let old: view ownplayer.track.Track = a.tracks[i]
+                    if old.size != t.size { a.waves.changed = true; let _ = a.waves.known.remove(t.id) }
                     let kept = (old.play_count, old.favorite, old.added, old.played)
                     a.tracks[i] = move t
                     a.tracks[i].play_count = kept.0
@@ -223,7 +234,9 @@ priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.
                     a.lay_fresh(a.tracks.len() - 1)
                 }
             }
+            let room = a.strip_h()
             a.scanning = .Some((done, total))
+            if a.strip_h() != room { a.filter() }
             let clock = std.sys.Clock.now()
             if a.arranged == 0 || clock.saturating_sub(a.arranged) > ARRANGE_EVERY_NS { a.arranged = clock; a.selected = .None; a.arrange() }
         }
@@ -243,23 +256,12 @@ priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.
                 .Suspicious { missing } => a.say(a.theme.put("{1} songs seem to be missing, so nothing was removed. Is a disk unplugged?", ["$missing"]))
             }
             a.lay_over()
+            a.timing.changed = true
+            a.waves.changed = true
             a.after_scan()?
             if found == 0 && shut.is_empty() && a.tracks.is_empty() { a.say(a.theme.tr("No music files were found there.")) }
         }
     }
-}
-
-/// How often to look for new sound devices while the list of them shows.
-const LOOK_EVERY_NS: u64 = 3_000_000_000
-
-/// Keeps the list of devices current, and goes on with another one when the device in use is gone.
-priv fn App.watch_outputs(mut a: App) needs { std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
-    if ownplayer.output.AudioOut.lost() { a.player.reopen()? }
-    if !a.player.tuning { a.looked = 0; return }
-    let now = std.sys.Clock.now()
-    if a.looked > 0 && now.saturating_sub(a.looked) < LOOK_EVERY_NS { return }
-    a.looked = std.num.max(now, 1)
-    a.outputs = ownplayer.output.AudioOut.outputs()
 }
 
 /// Now, in seconds since 1970.
@@ -302,7 +304,8 @@ priv fn App.follow(mut a: App, step: ownplayer.queue.Step, asked: bool, decode: 
 priv fn App.request(mut a: App, id: str, asked: bool, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) -> bool {
     a.asked = asked
     if a.track(id) is .Some(t) {
-        let _ = decode.send(ownplayer.worker.DecodeJob { id: id.clone(), path: t.path.clone() })
+        let _ = decode.send(ownplayer.worker.DecodeJob { id: id.clone(), path: t.path.clone(), draw: !a.waves.known.contains(id) })
+        a.show_wave(id)
         true
     } else {
         a.player.failed(id)
@@ -362,10 +365,8 @@ priv fn App.settle(mut a: App) {
     // A name in this window leads away from it.
     a.map.similar_to = .None
     a.selected = .None
-    a.naming = .None
     a.leaving = .None
     a.doomed = .None
-    a.player.tuning = a.at.page is .Settings && a.tab is .Sound
     if a.at.page is .Info { a.check_info() }
 }
 
@@ -391,10 +392,14 @@ priv fn App.remove_folder(mut a: App, path: str) needs { sql.Db } fails { sql.Er
     a.arrange()
 }
 
+/// Whether an earlier version of the app read some of the songs, and less from them than this one does.
+pub fn App.has_old_readings(a: App) -> bool { a.tracks.find_index({ t => t.reader < ownplayer.track.READER }) is .Some(_) }
+
 pub fn App.start_scan(mut a: App, scan: std.sync.Channel<ownplayer.worker.ScanJob>) {
     if a.folders.is_empty() { return }
     let known: Vec<(str, str, u64)> = []
-    for t in a.tracks { known.push((t.id.clone(), t.path.clone(), t.size)) }
+    // A song that is read anew counts as changed.
+    for t in a.tracks { known.push((t.id.clone(), t.path.clone(), if t.reader < ownplayer.track.READER { 0 } else { t.size })) }
     a.scanning = .Some((0, 0))
     let _ = scan.send(ownplayer.worker.ScanJob { folders: a.folders.clone(), known })
 }

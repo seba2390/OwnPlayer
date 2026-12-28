@@ -34,3 +34,21 @@ test "tag blocks cut off anywhere are survived" {
         assert t.artist.is_empty()
     }
 }
+
+priv fn year_of(said: [(str, str)]) -> (u64, bool) {
+    let tags = ownplayer.track.Tags {}
+    for (name, value) in said { set(mut tags, name, value) }
+    let t = ownplayer.track.from_file("/m/a.flac", 1, tags)
+    (t.year, t.original)
+}
+
+test "a song belongs to the year it first came out, whatever the edition's own year" {
+    assert year_of([("DATE", "1998"), ("ORIGINALDATE", "1974-11-01")]) == (1974, true)
+    assert year_of([("originalyear", "1982"), ("date", "1996-02")]) == (1982, true)
+    assert year_of([("TDOR", "1972-02-14")]) == (1972, true)
+    assert year_of([("date", "2016")]) == (2016, false)
+    // A first year just before the other one is mostly wrong.
+    assert year_of([("date", "2023"), ("originaldate", "2022-12-01")]) == (2023, true)
+    // Some files have the two the wrong way round.
+    assert year_of([("date", "1999"), ("originaldate", "2003")]) == (1999, true)
+}

@@ -9,13 +9,16 @@ priv fn since(from: u64) -> str needs { std.sys.Clock } {
 priv fn ms(ns: u64) -> str { "${std.f64.round(ns.to_f64() / 10_000.0) / 100.0} ms" }
 
 /// `folder` is read anew, without keeping anything. `began` is when the library started to open.
-fn measure(app: ownplayer.app.App, folder: Option<str>, began: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, ownplayer.media.Foreign, ownplayer.output.AudioOut } {
+fn measure(mut app: ownplayer.app.App, folder: Option<str>, began: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, ownplayer.media.Foreign, ownplayer.output.AudioOut } {
     say("Opening a library of ${app.tracks.len()} songs: ${since(began)}")
     for q in ["a", "love", "the blue", "zzzz"] {
         let from = std.sys.Clock.now()
         let songs = ownplayer.search.find(app.tracks, app.artists, app.albums, q).songs.len()
         say("Searching for \"$q\", $songs songs shown: ${since(from)}")
     }
+    let took = app.picture_times()
+    say("Pointing at a song until its picture is ready: ${ms(took.hover)}, and in the side panel: ${ms(took.side_hover)}")
+    say("Going to the slowest page: ${ms(took.page)}")
     let .Some(dir) = folder else { try_songs(app.tracks); return 0 }
     let from = std.sys.Clock.now()
     let files = ownplayer.scan.discover([dir.clone()]).files

@@ -1,0 +1,21 @@
+namespace ownplayer.waves
+
+test "a picture is kept until its song's file changes" {
+    provide { std.sys.Clock.Fixed } { provide { sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        let song = ownplayer.track.from_file("/a.mp3", 5, ownplayer.track.Tags { title: "A", artist: "", duration_ms: 1000 })
+        ownplayer.store.save([song.clone()])?
+        save(song.id, 5, pack([0.0, 0.5, 1.0, 2.0]))?
+        let all = load()?
+        let .Ok(kept) = try all.get(song.id) else { assert false; return }
+        let back = unpack(kept)
+        assert back.len() == 4 && back[0] == 0.0 && std.f32.abs(back[1] - 0.5) < 0.01 && back[2] == 1.0 && back[3] == 1.0
+        song.size = 6
+        ownplayer.store.save([song.clone()])?
+        assert load()?.len() == 0
+        ownplayer.store.remove([song.id.clone()])?
+        song.size = 5
+        ownplayer.store.save([song])?
+        assert load()?.len() == 0
+    } }
+}

@@ -1,0 +1,267 @@
+/// The card that drops down at the top of the window while a music folder is read or things are looked up: what is being done, how far it is,
+/// and a bar for each step that says more under the pointer. It floats over the page, which shows through.
+namespace ownplayer.app
+
+/// The card, and the space it has around it.
+const STRIP_H: f32 = 78.0
+const STRIP_OFF: f32 = 10.0
+const STRIP_PAD: f32 = 18.0
+/// How much of the page the card hides. On a Mac the page is blurred too, so less will do.
+const STRIP_INK: f32 = 0.62
+const STRIP_INK_PLAIN: f32 = 0.86
+/// Each step's bar, the room the pointer has to find it, and how wide it is at least.
+const PART_H: f32 = 6.0
+const PART_REACH: f32 = 18.0
+const PART_GAP: f32 = 4.0
+const PART_LEAST: f32 = 24.0
+/// The round buttons.
+const ROUND: f32 = 36.0
+/// After this long without news, the card says that it is waiting for an answer.
+const LONG_WAIT_MS: u64 = 3_000
+
+/// How long nothing new has come in, so a slow site doesn't look like a standstill.
+pub struct Quiet { seen: u64 = 0, since: u64 = 0, pub ms: u64 = 0 }
+
+/// Counts the time since the pass last got further. `now` is in milliseconds.
+fn App.watch_pass(mut a: App, now: u64) {
+    if !a.online.running { a.quiet = Quiet {}; return }
+    let done: u64 = 1
+    for s in a.online.steps { done += s.done + if s.ended { 1 } else { 0 } }
+    if a.quiet.seen != done { a.quiet = Quiet { seen: done, since: now } }
+    a.quiet.ms = now.saturating_sub(a.quiet.since)
+}
+
+/// How much room the card takes from the page.
+fn App.strip_h(a: App) -> f32 { if a.shows_scan() || a.online.running || a.online.told { STRIP_H + STRIP_OFF } else { 0.0 } }
+
+/// Whether the card shows how far the reading of the music folders is. The look at every start that finds nothing new
+/// is over in a moment, and not worth a card.
+fn App.shows_scan(a: App) -> bool { a.scanning is .Some(p) && (p.0 < p.1 || a.tracks.is_empty()) }
+
+/// Where a page begins. What scrolls passes under the card.
+fn App.top(a: App) -> f32 { TOP + a.strip_h() }
+
+/// The first page has no side panel, so there the card stands in the middle, clear of the window's own buttons.
+fn App.strip_w(a: App) -> f32 { if a.is_opening() { std.num.min(a.w - corner_w() * 2.0 - STRIP_OFF * 2.0, 680.0) } else { a.w - SIDE_W - STRIP_OFF * 2.0 } }
+
+priv fn Online.legs(o: Online) -> Vec<ownplayer.online.pace.Leg> {
+    [ownplayer.online.pace.Leg { step: s.step, total: s.total, done: s.done, spent_ms: s.at - s.began, ended: s.ended } for s in o.steps]
+}
+
+fn pass_strip(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if a.strip_h() == 0.0 { return }
+    let mac = std.os.target() is .MacOs
+    v.col("strip", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: STRIP_OFF, top: STRIP_OFF, right: STRIP_OFF, bottom: 0.0 } }) { mut v =>
+        let st = v.style(ui.Style {
+            overlay: true, radius: 18.0, bg: .Some(ownplayer.themes.ink(t.bar).with_alpha(if mac { STRIP_INK } else { STRIP_INK_PLAIN })), frost: 1.0
+            border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line).with_alpha(0.8)), pad: ui.Insets.xy(STRIP_PAD, 0.0)
+            shadow_blur: 22.0, shadow_dy: 6.0, shadow_alpha: 0.14, fade_enter: true, fade_exit: true, enter_dy: if t.calm { 0.0 } else { -24.0 }
+        })
+        v.stack("card", ui.Box { w: .Fixed { pt: a.strip_w() }, h: .Fixed { pt: STRIP_H }, style: st }) { mut v =>
+            v.col("inside", ui.Box { w: .Fill, h: .Fill, gap: 5.0, justify: .Center }) { mut v =>
+                if a.shows_scan() { reading(a, t, mut v) } else if a.online.running { under_way(a, t, mut v) } else { summing_up(a, t, mut v) }
+            }
+            hints(a, t, mut v)
+        }
+    }
+}
+
+/// Says what is under the pointer, if it is one of the bars or buttons.
+priv fn hints(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let inside = v.scope_id().child("inside")
+    let room = a.strip_w() - STRIP_PAD * 2.0
+    if a.shows_scan() {
+        if v.hover_within(inside.child(FOLDERS).child("whole")) { hint(mut v, t.tr(FOLDERS), a.read_so_far(), room / 2.0, STRIP_H - 6.0, room, t) }
+        return
+    }
+    if a.online.running {
+        let x: f32 = 0.0
+        let wide = part_widths(a.online.legs(), room)
+        for i in 0..wide.len() {
+            let s: view StepLine = a.online.steps[i]
+            if v.hover_within(inside.child("parts").child(s.step.name()).child("whole")) { hint(mut v, t.tr(s.step.name()), said_of(s, a.runs(i), t), x + wide[i] / 2.0, STRIP_H - 6.0, room, t) }
+            x += wide[i] + PART_GAP
+        }
+    }
+    let orders = inside.child("line").child("orders")
+    if v.hover_within(orders.child("skip").child("press")) { hint(mut v, t.tr("Skip this step"), "", room - ROUND * 1.5 - 8.0, 58.0, room, t) }
+    if v.hover_within(orders.child("stop").child("press")) { hint(mut v, t.tr("Stop looking things up"), "", room - ROUND / 2.0, 58.0, room, t) }
+}
+
+const FOLDERS: str = "Music folders"
+
+/// The reading of the music folders.
+priv fn reading(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let (done, total) = a.scanning ?? (0, 0)
+    let part_done = if total == 0 { 0.0 } else { done.to_f32() / total.to_f32() }
+    v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 14.0, align: .Center }) { mut v =>
+        spinner(mut v, "busy", 24.0, t)
+        v.col("what", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            words(mut v, "step", if total == 0 { t.tr("Looking for music") } else { t.tr("Reading your music") }, .Fill, 14.0, ui.FACE_BOLD, t.text)
+            words(mut v, "now", if total == 0 { t.tr("Getting ready") } else { a.read_so_far() }, .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+        }
+        if total > 0 { words(mut v, "percent", "${(part_done * 100.0).to_u64()}%", .Hug, 14.0, ui.FACE_BOLD, t.text) }
+    }
+    part(FOLDERS, a.read_so_far(), part_done, a.strip_w() - STRIP_PAD * 2.0, true, t, mut v)
+}
+
+/// "120 of 808 songs".
+fn App.read_so_far(a: App) -> str {
+    let (done, total) = a.scanning ?? (0, 0)
+    a.theme.put("{1} of {2}", [a.theme.number(done), a.theme.count(total, "song")])
+}
+
+/// Whether step `i` is being worked on. Several can be at once.
+priv fn App.runs(a: App, i: u64) -> bool { a.online.steps[i].began > 0 && !a.online.steps[i].ended }
+
+priv fn under_way(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let legs = a.online.legs()
+    let left = ownplayer.online.pace.say(ownplayer.online.pace.left_ms(legs), t.tongue)
+    let which = a.online.current()
+    // Before the first one starts, that is the first in line.
+    let now: Option<u64> = a.online.steps.find_index({ s => if which is .Some(w) { s.step == w } else { !s.ended } })
+    v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 14.0, align: .Center }) { mut v =>
+        spinner(mut v, "busy", 24.0, t)
+        v.col("what", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            if now is .Some(i) {
+                let s: view StepLine = a.online.steps[i]
+                words(mut v, "step", if s.done == 0 { t.put("{1}, {2} to go", [t.tr(s.step.doing()), "${s.total}"]) } else { t.put("{1}, {2} of {3}", [t.tr(s.step.doing()), "${s.done}", "${s.total}"]) }, .Fill, 14.0, ui.FACE_BOLD, t.text)
+                words(mut v, "now", a.doing_now(s), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+            } else { words(mut v, "step", t.tr("Finishing"), .Fill, 14.0, ui.FACE_BOLD, t.text) }
+        }
+        v.col("when", ui.Box { w: .Hug, h: .Hug, gap: 1.0, align: .End }) { mut v =>
+            words(mut v, "percent", "${(ownplayer.online.pace.part(legs) * 100.0).to_u64()}%", .Hug, 14.0, ui.FACE_BOLD, t.text)
+            words(mut v, "left", t.put("Time left: {1}", [left]), .Hug, 13.0, ui.FACE_REGULAR, t.soft)
+        }
+        if a.online.leaving is .Some(o) {
+            words(mut v, "leaving", if o is .Stop { t.tr("Stopping…") } else { t.tr("Skipping…") }, .Hug, 14.0, ui.FACE_SEMIBOLD, t.accent_text)
+        } else {
+            v.row("orders", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                if legs.len() > 1 { round_button(mut v, "skip", t.tr("Skip this step"), .Skip, t, .Online { step: .Skip }) }
+                round_button(mut v, "stop", t.tr("Stop looking things up"), .Stop, t, .Online { step: .Stop })
+            }
+        }
+    }
+    parts(a, legs, t, mut v)
+}
+
+/// What is being looked up, and for how long already when the answer is slow to come.
+fn App.doing_now(a: App, s: StepLine) -> str {
+    let name = if s.now.is_empty() { a.theme.tr("Getting ready") } else { s.now.clone() }
+    if a.quiet.ms < LONG_WAIT_MS { name } else { a.theme.put("{1}: waiting for an answer, {2} s", [name, "${a.quiet.ms / 1000}"]) }
+}
+
+/// A ring with a piece of it going round. Where there is to be less movement, it only breathes.
+fn spinner(mut v: ui.View<Msg>, key: str, size: f32, t: ownplayer.themes.Theme) {
+    v.canvas(key, ui.Size { w: size, h: size }) { mut c, _ =>
+        let middle = ui.canvas.Pt.new(size / 2.0, size / 2.0)
+        let (r, width) = (size / 2.0 - 2.0, 3.0f32)
+        c.arc(middle, r, 0.0, 6.2832, ui.canvas.StrokeStyle { width, ink: ownplayer.themes.ink(t.line) })
+        let drift = if t.calm { ui.canvas.Drift.Breathe { period_ns: 1_600_000_000, low: 0.35 } } else { ui.canvas.Drift.Spin { rad_per_s: 5.5 } }
+        c.arc(middle, r, 0.0, 1.9, ui.canvas.StrokeStyle { width, ink: ownplayer.themes.ink(t.accent), caps: ui.CAP_ROUND, drift })
+    }
+    v.decorative()
+}
+
+/// A round button with a symbol. `hints` says what it does.
+priv fn round_button(mut v: ui.View<Msg>, key: str, label: str, which: Icon, t: ownplayer.themes.Theme, move msg: Msg) {
+    v.stack(key, ui.Box { w: .Fixed { pt: ROUND }, h: .Fixed { pt: ROUND } }) { mut v =>
+        let st = feel(mut v, "press", t, ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.page)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), font: unseen() })
+        v.button_box("press", label, .Fill, .Fill, st, move msg)
+        centered_icon(mut v, which, if which is .Close { 16.0 } else { 22.0 }, t.text)
+    }
+}
+
+/// One bar for each step, as wide as the time it is likely to take.
+priv fn parts(a: App, legs: [ownplayer.online.pace.Leg], t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let wide = part_widths(legs, a.strip_w() - STRIP_PAD * 2.0)
+    v.row("parts", ui.Box { w: .Fill, h: .Fixed { pt: PART_REACH }, gap: PART_GAP }) { mut v =>
+        for i in 0..legs.len() {
+            let s: view StepLine = a.online.steps[i]
+            part(s.step.name(), said_of(s, a.runs(i), t), if s.ended { 1.0 } else { s.done.to_f32() / std.num.max(s.total, 1).to_f32() }, wide[i], a.runs(i), t, mut v)
+        }
+    }
+}
+
+/// How wide each step's bar is, all of them together filling `room`. Even the shortest has to be seen.
+fn part_widths(legs: [ownplayer.online.pace.Leg], room: f32) -> Vec<f32> {
+    let n = legs.len().to_f32()
+    let all: f32 = 0.0
+    for l in legs { all += (l.total * ownplayer.online.pace.usual_ms(l.step)).to_f32() }
+    let free = std.num.max(room - PART_GAP * (n - 1.0) - PART_LEAST * n, 0.0)
+    [PART_LEAST + free * (l.total * ownplayer.online.pace.usual_ms(l.step)).to_f32() / std.num.max(all, 1.0) for l in legs]
+}
+
+/// One step's bar. While the step runs, light travels along it.
+priv fn part(name: str, more: str, done: f32, w: f32, runs: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.stack(name, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: PART_REACH } }) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), font: unseen() })
+        // There is nothing to press. As a button, it is found by the pointer, the Tab key and screen readers.
+        v.button_box("whole", "${t.tr(name)}. $more", .Fill, .Fill, clear, .Online { step: .Wait })
+        let on = v.hover_within(v.scope_id().child("whole"))
+        let high = if on { PART_H + 4.0 } else { PART_H }
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
+            v.decorative()
+            v.stack("bar", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: high } }) { mut v =>
+                meter(mut v, "done", done, w, high, t)
+                if runs { travelling(mut v, w, high, t) }
+            }
+        }
+    }
+}
+
+priv fn travelling(mut v: ui.View<Msg>, w: f32, h: f32, t: ownplayer.themes.Theme) {
+    v.canvas("light", ui.Size { w, h }) { mut c, _ =>
+        let drift = if t.calm { ui.canvas.Drift.Breathe { period_ns: 1_600_000_000, low: 0.2 } } else { ui.canvas.Drift.Slide { period_ns: 1_800_000_000 } }
+        c.line(ui.canvas.Pt.new(h / 2.0, h / 2.0), ui.canvas.Pt.new(std.num.max(w - h / 2.0, h), h / 2.0), ui.canvas.StrokeStyle {
+            width: h, ink: ownplayer.themes.ink(t.accent).with_alpha(0.45), s0: 0.0, s1: if t.calm { 1.0 } else { 0.3 }, tail_feather_px: 40.0, caps: ui.CAP_ROUND, drift
+        })
+    }
+}
+
+/// How a step stands: "36 of 120, 30 found".
+fn said_of(s: StepLine, runs: bool, t: ownplayer.themes.Theme) -> str {
+    if s.step is .Fixes {
+        // Most songs have nothing wrong.
+        if s.ended { return if s.note == "Done" { t.put("Done, {1} corrected", ["${s.found}"]) } else { t.tr(s.note) } }
+        if s.found > 0 { return t.put("{1} of {2}, {3} corrected", ["${s.done}", "${s.total}", "${s.found}"]) }
+    }
+    if s.ended { return if s.note == "Done" { t.put("Done, {1} of {2} found", ["${s.found}", "${s.total}"]) } else { t.tr(s.note) } }
+    if !runs && s.done == 0 { return t.put("Waiting, {1} to go", ["${s.total}"]) }
+    if s.found == 0 { t.put("{1} of {2}", ["${s.done}", "${s.total}"]) } else { t.put("{1} of {2}, {3} found", ["${s.done}", "${s.total}", "${s.found}"]) }
+}
+
+/// A few words `down` from the top of something, around `middle` but never past either end of `room`.
+fn hint(mut v: ui.View<Msg>, title: str, more: str, middle: f32, down: f32, room: f32, t: ownplayer.themes.Theme) {
+    let wide = hint_w(mut v, title, more)
+    let above = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: std.num.clamp(middle - wide / 2.0, 0.0, std.num.max(room - wide, 0.0)), top: down, right: 0.0, bottom: 0.0 } })
+    v.col("hint", ui.Box { w: .Fill, h: .Hug, style: above }) { mut v =>
+        v.decorative()
+        hint_box(mut v, title, more, wide, t)
+    }
+}
+
+fn hint_w(mut v: ui.View<Msg>, title: str, more: str) -> f32 {
+    let second = if more.is_empty() { 0.0 } else { v.measure_text(more, face(12.0, ui.FACE_REGULAR)) }
+    std.f32.ceil(std.num.max(v.measure_text(title, face(12.5, ui.FACE_SEMIBOLD)), second)) + 26.0
+}
+
+fn hint_box(mut v: ui.View<Msg>, title: str, more: str, wide: f32, t: ownplayer.themes.Theme) {
+    let st = v.style(ui.Style { radius: 9.0, bg: .Some(ownplayer.themes.ink(t.text)), pad: ui.Insets.xy(12.0, 6.0), shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.2 })
+    v.col("box", ui.Box { w: .Fixed { pt: wide }, h: .Hug, style: st }) { mut v =>
+        words(mut v, "title", title, .Fill, 12.5, ui.FACE_SEMIBOLD, t.page)
+        if !more.is_empty() { words(mut v, "more", more, .Fill, 12.0, ui.FACE_REGULAR, t.page) }
+    }
+}
+
+priv fn summing_up(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let (skipped, lost) = (a.online.steps.find_index({ s => s.note == "Skipped" }) is .Some(_), a.online.steps.find_index({ s => s.note == UNREACHED }) is .Some(_))
+    v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, gap: 14.0, align: .Center }) { mut v =>
+        icon(mut v, "mark", if lost { .Close } else { .Check }, 20.0, ownplayer.themes.ink(t.accent_text))
+        v.col("what", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            words(mut v, "step", if lost { t.tr("Some sites can't be reached") } else if skipped { t.tr("Stopped before the end") } else if a.online.cut_short > 0 { t.tr("One site was busy. The rest follows in a while") } else { t.tr("All looked up") }, .Fill, 14.0, ui.FACE_BOLD, t.text)
+            words(mut v, "found", a.finds(), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+        }
+        round_button(mut v, "close", t.tr("Close"), .Close, t, .Online { step: .CloseStrip })
+    }
+}

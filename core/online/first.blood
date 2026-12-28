@@ -1,0 +1,119 @@
+/// The year in which albums and songs first came out, from MusicBrainz. Shops give a reissue's own year. Several
+/// are asked about in one request, as MusicBrainz allows only one a second.
+namespace ownplayer.online.first
+
+/// `year` is what its file says, or 0.
+@derive(Eq, Show)
+pub struct Song { pub id: str, pub title: str, pub artist: str, pub year: u64 = 0 }
+
+/// What is known of an album: `year` is 0 when that isn't, and `compiled` says that its songs may be older.
+@derive(Copy, Eq, Show)
+pub struct Album { pub year: u64 = 0, pub compiled: bool = false }
+
+/// How many go in one request. An answer has room for a hundred matches, and a famous song has many.
+pub const ALBUMS: u64 = 8
+pub const SONGS: u64 = 4
+
+/// The first years of up to `ALBUMS` albums, in their order.
+pub fn albums(all: [ownplayer.online.albums.Album]) -> Vec<Album> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let asked: Vec<(str, str)> = [(plain(a.name), a.artist.clone()) for a in all]
+    let out: Vec<Album> = Vec.filled(all.len(), Album {})
+    let url = address("release-group", "releasegroup", asked)
+    if url.is_empty() { return out }
+    let doc = ownplayer.online.web.json(url)?
+    let n = doc.root()
+    for i in 0..ownplayer.online.json.count(n, "release-groups") {
+        let at = "release-groups.$i"
+        let year = ownplayer.track.parse_year(ownplayer.online.json.text(n, "$at.first-release-date"))
+        // A single named like the album came out before it, and is something else.
+        let kind = ownplayer.online.json.text(n, "$at.primary-type")
+        let compiled = false
+        for k in 0..ownplayer.online.json.count(n, "$at.secondary-types") {
+            let more = ownplayer.online.json.text(n, "$at.secondary-types.$k")
+            if more == "Compilation" || more == "Soundtrack" || more == "DJ-mix" { compiled = true }
+        }
+        for k in 0..asked.len() {
+            if kind == "Single" || !is_same(n, at, asked[k]) { continue }
+            if year > 0 && (out[k].year == 0 || year < out[k].year) { out[k] = Album { year, compiled } }
+        }
+    }
+    out
+}
+
+/// The first years of up to `SONGS` songs, in their order, and 0 for those it doesn't know.
+pub fn songs(all: [Song]) -> Vec<u64> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let asked: Vec<(str, str)> = [(plain(s.title), ownplayer.online.artists.without_guests(s.artist)) for s in all]
+    let out: Vec<u64> = Vec.filled(all.len(), 0)
+    let url = address("recording", "recording", asked)
+    if url.is_empty() { return out }
+    let doc = ownplayer.online.web.json(url)?
+    let n = doc.root()
+    for i in 0..ownplayer.online.json.count(n, "recordings") {
+        let year = ownplayer.track.parse_year(ownplayer.online.json.text(n, "recordings.$i.first-release-date"))
+        if year == 0 { continue }
+        for k in 0..asked.len() { if is_same(n, "recordings.$i", asked[k]) && (out[k] == 0 || year < out[k]) { out[k] = year } }
+    }
+    out
+}
+
+/// Whether `found` is to replace the year a file says. Sources differ by a year for many albums, and then neither
+/// is surely right.
+pub fn corrects(had: u64, found: u64) -> bool { found > 0 && (had == 0 || found + 1 < had) }
+
+/// Whether there are recordings with the title and artist `old`, and with those of `new`, spelled just so.
+pub fn knows(old: (str, str), new: (str, str)) -> (bool, bool) needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let doc = ownplayer.online.web.json(address("recording", "recording", [(old.0.clone(), old.1.clone()), (new.0.clone(), new.1.clone())]))?
+    let n = doc.root()
+    let found = (false, false)
+    for i in 0..ownplayer.online.json.count(n, "recordings") {
+        let title = ownplayer.online.fixes.spelled(plain(ownplayer.online.json.text(n, "recordings.$i.title")))
+        for k in 0..ownplayer.online.json.count(n, "recordings.$i.artist-credit") {
+            // Artists are credited under names of their own choosing on some records.
+            for name in [ownplayer.online.json.text(n, "recordings.$i.artist-credit.$k.name"), ownplayer.online.json.text(n, "recordings.$i.artist-credit.$k.artist.name")] {
+                let artist = ownplayer.online.fixes.spelled(name)
+                if title == ownplayer.online.fixes.spelled(old.0) && artist == ownplayer.online.fixes.spelled(old.1) { found.0 = true }
+                if title == ownplayer.online.fixes.spelled(new.0) && artist == ownplayer.online.fixes.spelled(new.1) { found.1 = true }
+            }
+        }
+    }
+    found
+}
+
+/// Words that tell one edition from another.
+const EDITIONS: str = "remaster|remastered|deluxe|edition|version|expanded|anniversary|reissue|reissued|bonus|special|explicit|mono|stereo|digital|collector's|disc|cd"
+
+/// A title without "(Deluxe Edition)", "[2011 Remaster]" and the like, however many there are.
+pub fn plain(title: str) -> str {
+    let t = title.trim()
+    loop {
+        let open = if t.ends_with(")") { "(" } else if t.ends_with("]") { "[" } else { " - " }
+        let .Ok(i) = try t.rfind(open) else { return t }
+        let end: str = t[i..t.len()].clone()
+        // "(1)" is a disc of a box, and "(1975)" is not.
+        let disc = end.len() == 3 && end.byte(1) >= '1' && end.byte(1) <= '9'
+        if i == 0 || !(disc || ownplayer.online.text.has_word(end, EDITIONS)) { return t }
+        t = t[0..i].trim()
+    }
+}
+
+/// Where to ask for everything in `asked`, each a title and an artist, or "" when there is nothing to ask.
+priv fn address(what: str, field: str, asked: [(str, str)]) -> str {
+    let parts: Vec<str> = []
+    for a in asked {
+        let (title, artist) = (ownplayer.online.musicbrainz.quoted(a.0).trim(), ownplayer.online.musicbrainz.quoted(a.1).trim())
+        if !title.is_empty() && !artist.is_empty() { parts.push("($field:\"$title\" AND artist:\"$artist\")") }
+    }
+    if parts.is_empty() { return "" }
+    ownplayer.online.text.url("https://musicbrainz.org/ws/2/$what", [("query", std.text.join(parts, " OR ")), ("fmt", "json"), ("limit", "100")])
+}
+
+/// Whether the entry at `at` has this very title, and this artist among those it is credited to.
+priv fn is_same(n: std.json.DocNode, at: str, asked: (str, str)) -> bool {
+    let title = ownplayer.online.text.key(asked.0)
+    if title.is_empty() || ownplayer.online.text.key(plain(ownplayer.online.json.text(n, "$at.title"))) != title { return false }
+    let artist = ownplayer.online.text.key(asked.1)
+    for i in 0..ownplayer.online.json.count(n, "$at.artist-credit") {
+        if ownplayer.online.text.is_same_artist(artist, ownplayer.online.text.key(ownplayer.online.json.text(n, "$at.artist-credit.$i.name"))) { return true }
+    }
+    ownplayer.online.text.is_same_artist(artist, ownplayer.online.text.key(ownplayer.online.musicbrainz.credit(n, "$at.artist-credit")))
+}

@@ -3,7 +3,7 @@ namespace ownplayer.app
 
 fn settings(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     // Each tab is scrolled by itself.
-    v.scroll("page ${a.tab.label()}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: TOP, right: PAD, bottom: PAD } }) { mut v =>
+    scroller(a, mut v, "page ${a.tab.label()}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: a.top(), right: PAD, bottom: PAD } }, BAR_INSIDE, false) { mut v =>
         words(mut v, "title", t.tr("Settings"), .Fill, 32.0, ui.FACE_BOLD, t.text)
         v.spacer("under_title", .Fill, .Fixed { pt: 12.0 })
         tabs(a, t, mut v)

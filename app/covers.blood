@@ -17,7 +17,7 @@ const DREW_SMALL: u32 = 1
 const DREW_LARGE: u32 = 2
 
 @derive(Copy)
-priv struct Hung { image: ui.ImageId, seen: u64 }
+priv struct Hung { image: ui.ImageId, seen: u64, tone: u32 = 0 }
 
 pub struct Covers {
     /// By name; no image means that there is no picture to be had.
@@ -45,6 +45,30 @@ fn App.frame_covers(mut a: App) {
 fn App.cover_of(a: App, song: u64, large: bool) -> ui.ImageId {
     let own = a.tracks[song].album == ownplayer.track.UNKNOWN_ALBUM || song >= a.on_album.len()
     a.hung_as(if own { .Song { at: song } } else { .Album { at: a.on_album[song] } }, large)
+}
+
+/// The color that a song's cover comes to from afar.
+fn App.cover_tone(a: App, song: u64) -> u32 {
+    let own = a.tracks[song].album == ownplayer.track.UNKNOWN_ALBUM || song >= a.on_album.len()
+    let of: Subject = if own { .Song { at: song } } else { .Album { at: a.on_album[song] } }
+    // As if it was drawn, so that it is fetched, and still there when it comes back into focus.
+    if a.hung_as(of, false).is_none() { return plain_tone(a.tracks[song]) }
+    match try a.covers.hung.get(a.cover_key(of)) { .Ok(h) => h.tone, .Err(_) => 0 }
+}
+
+/// The mean of a picture's colors, from a sample of its pixels.
+fn tone_of(pixels: [u8]) -> u32 {
+    let sum: [u64; 3] = [0, 0, 0]
+    let count: u64 = 0
+    let at: u64 = 0
+    while at + 3 < pixels.len() {
+        for c in 0..3u64 { sum[c] += pixels[at + c].to_u64() }
+        count += 1
+        // A prime number of pixels on, so that it doesn't walk down a column.
+        at += 4 * 211
+    }
+    if count == 0 { return 0 }
+    ((sum[0] / count) << 16 | (sum[1] / count) << 8 | sum[2] / count).to_u32()
 }
 
 /// An artist's own picture, or the cover of their first song.
@@ -156,7 +180,7 @@ pub fn App.hang(mut a: App, mut w: ui.Window, jobs: std.sync.Channel<ownplayer.a
         let key = a.cover_key(of)
         for (bit, edge, name) in [(DREW_SMALL, SMALL_PX, key.clone()), (DREW_LARGE, LARGE_PX, large_name(key))] {
             if sizes & bit == 0 { continue }
-            if (try a.covers.hung.get(name)) is .Ok(h) { let _ = a.covers.hung.insert(name.clone(), Hung { image: h.image, seen: turn }); continue }
+            if (try a.covers.hung.get(name)) is .Ok(h) { let _ = a.covers.hung.insert(name.clone(), Hung { seen: turn, ..h }); continue }
             if !a.covers.asked.insert(name.clone()) { continue }
             if of is .Genre { at } {
                 let (p, color) = ownplayer.genres.picture_for(a.genres[at].title)
@@ -167,11 +191,13 @@ pub fn App.hang(mut a: App, mut w: ui.Window, jobs: std.sync.Channel<ownplayer.a
     while move made.try_recv() is .Ok(m) {
         let _ = a.covers.asked.remove(m.key)
         let image = ui.ImageId.none()
+        let tone: u32 = 0
         if m.picture is .Some(p) {
             if !a.covers.make_room(mut w) { continue }
             image = w.upload_image(p.pixels, p.w.to_u64(), p.h.to_u64())
+            tone = tone_of(p.pixels)
         }
-        let _ = a.covers.hung.insert(m.key.clone(), Hung { image, seen: turn })
+        let _ = a.covers.hung.insert(m.key.clone(), Hung { image, seen: turn, tone })
     }
 }
 

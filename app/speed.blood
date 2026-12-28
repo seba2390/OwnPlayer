@@ -1,0 +1,62 @@
+/// How long the window takes to answer, without a window or a graphics card: what is measured is the app's own part
+/// of a picture. `--measure` prints it, and `speed_tests` holds limits against it.
+namespace ownplayer.app
+
+/// Turns taken of everything measured. Something else on the computer can hold up any one of them.
+const TURNS: u64 = 7
+
+/// In nanoseconds.
+@derive(Copy)
+pub struct PictureTimes {
+    /// From the pointer reaching a song to the picture that shows it, and the same in the side panel.
+    pub hover: u64
+    pub side_hover: u64
+    /// From going to a page to its first picture, for the slowest page.
+    pub page: u64
+}
+
+/// Leaves the app on All songs. Its window's height should have room for a few songs.
+pub fn App.picture_times(mut a: App) -> PictureTimes needs { std.sys.Clock } {
+    let w = ui.Scene.open<Msg>(64, a.w, a.h)
+    let shell = ui.FakeShell {}
+    let slowest: u64 = 0
+    for page in [Page.Home, .Artists, .Albums, .Explore, .Settings, .Player, .Songs] {
+        let turns: Vec<u64> = []
+        for _ in 0..TURNS {
+            a.go(.Queue, "")
+            w.invalidate()
+            let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw)
+            let from = std.sys.Clock.now()
+            a.go(page, "")
+            w.invalidate()
+            let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw)
+            turns.push(std.sys.Clock.now() - from)
+        }
+        slowest = std.num.max(slowest, quickest(turns))
+    }
+    let first = TOP_OF_SONGS
+    let hover = a.hover_time(mut w, 700.0, first, first + ROW_H)
+    PictureTimes { hover, side_hover: a.hover_time(mut w, 100.0, 206.0, 244.0), page: slowest }
+}
+
+/// Goes back and forth between two lines, so every move changes what is shown.
+priv fn App.hover_time(mut a: App, mut w: ui.Scene<Msg>, x: f32, one: f32, other: f32) -> u64 needs { std.sys.Clock } {
+    let shell = ui.FakeShell {}
+    let turns: Vec<u64> = []
+    for turn in 0..2 * TURNS {
+        let from = std.sys.Clock.now()
+        w.input_with(mut a, .Move { x, y: if turn % 2 == 0 { one } else { other } }, draw, |mut _a: App, move _m: Msg, move c: ui.Cmds<Msg>| -> ui.Cmds<Msg> { c })
+        let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw)
+        turns.push(std.sys.Clock.now() - from)
+    }
+    quickest(turns)
+}
+
+/// Inside the first row of All songs.
+const TOP_OF_SONGS: f32 = 180.0
+
+fn quickest(turns: [u64]) -> u64 {
+    let best = std.u64.MAX
+    for t in turns { best = std.num.min(best, t) }
+    best
+}

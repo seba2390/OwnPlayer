@@ -5,7 +5,7 @@ const LACK_H: f32 = 92.0
 const FORM_W: f32 = 430.0
 
 fn info(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    v.col("page", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets { left: PAD, top: TOP, right: PAD, bottom: 0.0 } }) { mut v => gaps(a, t, mut v) }
+    v.col("page", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets { left: PAD, top: a.top(), right: PAD, bottom: 0.0 } }) { mut v => gaps(a, t, mut v) }
 }
 
 priv fn gaps(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
@@ -24,6 +24,7 @@ priv fn gaps(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
                 message(mut v, if f.query.is_empty() { t.tr("Nothing is missing") } else { t.tr("No songs match") }, if f.query.is_empty() { t.tr("Every song has this filled in.") } else { t.put("Nothing has \"{1}\" in its title, artist or album.", ["${f.query}"]) }, t)
             } else {
                 let at = f.list.shown()
+                a.scrolls.note(Scroller { id: v.scope_id().child("songs"), keeper: .FormRows, off: BAR_BESIDE })
                 v.list("songs", ui.Box { w: .Fill, h: .Fill }, at) { mut v => for r in at.first..std.num.min(at.end, f.rows.len()) { info_row(a, r, f.rows[r], list_w, t, mut v) } }
                 v.on_input(|move ev: ui.InputEvent| -> ui.Reply<Msg> { match ev.kind { .Wheel { dy, .. } => .Send(form_msg(.Wheel { dy })), _ => .Pass } })
             }
@@ -68,8 +69,8 @@ priv fn info_row(a: App, r: u64, i: u64, room: f32, t: ownplayer.themes.Theme, m
 }
 
 priv fn form_card(a: App, f: Form, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    let st = v.style(ui.Style { radius: 18.0, bg: .Some(ownplayer.themes.ink(t.bar)), pad: ui.Insets.all(18.0) })
-    v.scroll("form", ui.Box { w: .Fixed { pt: FORM_W }, h: .Fixed { pt: a.info_h() + 38.0 }, gap: 12.0, style: st }) { mut v =>
+    let st = v.style(ui.Style { radius: 18.0, bg: .Some(ownplayer.themes.ink(t.bar)) })
+    scroller(a, mut v, "form", ui.Box { w: .Fixed { pt: FORM_W }, h: .Fixed { pt: a.info_h() + 38.0 }, gap: 12.0, pad: ui.Insets.all(18.0), style: st }, BAR_INSIDE, false) { mut v =>
         v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 58.0 }, gap: 14.0, align: .Center }) { mut v =>
             if a.place_of(f.id) is .Some(i) { cover(mut v, "cover", a, i, 58.0, 10.0) }
             v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>

@@ -41,7 +41,7 @@ priv fn choose(a: App, song: str, t: ownplayer.themes.Theme, mut v: ui.View<Msg>
     let title = if a.track(song) is .Some(s) { s.title.clone() } else { t.tr("this song") }
     section(mut v, "title", t.tr("Add to a playlist"), t)
     words(mut v, "song", title, .Fill, 14.0, ui.FACE_REGULAR, t.soft)
-    v.scroll("lists", ui.Box { w: .Fill, h: .Fixed { pt: std.num.min(a.lists.all.len().to_f32() * 46.0, 230.0) }, gap: 2.0 }) { mut v =>
+    scroller(a, mut v, "lists", ui.Box { w: .Fill, h: .Fixed { pt: std.num.min(a.lists.all.len().to_f32() * 46.0, 230.0) }, gap: 2.0 }, BAR_BESIDE, true) { mut v =>
         for p in a.lists.all {
             // Rules choose the songs of the others.
             if p.smart is .Some(_) { continue }
@@ -91,7 +91,7 @@ priv fn rules(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         section(mut v, "title", t.put("Rules for {1}", [p.name.clone()]), t)
         words(mut v, "count", t.count(a.present(p).len(), "song"), .Hug, 14.0, ui.FACE_REGULAR, t.soft)
     }
-    v.scroll("rules", ui.Box { w: .Fill, h: .Fixed { pt: std.num.min(s.rules.len().to_f32() * 48.0 + (if a.lists.picking is .Some(_) { 96.0 } else { 0.0 }), 288.0) }, gap: 8.0 }) { mut v =>
+    scroller(a, mut v, "rules", ui.Box { w: .Fill, h: .Fixed { pt: std.num.min(s.rules.len().to_f32() * 48.0 + (if a.lists.picking is .Some(_) { 96.0 } else { 0.0 }), 288.0) }, gap: 8.0 }, BAR_BESIDE, true) { mut v =>
         for i in 0..s.rules.len() {
             let r: view ownplayer.smart.Rule = s.rules[i]
             v.row_ix(i, ui.Box { h: .Fixed { pt: 40.0 }, gap: 8.0, align: .Center }) { mut v =>

@@ -16,9 +16,14 @@ pub struct Tags {
     pub album: str = ""
     pub genre: str = ""
     pub year: u64 = 0
+    /// The year the song first came out, when the file keeps that apart from its own edition's.
+    pub first_year: u64 = 0
     pub number: u64 = 0
     pub duration_ms: u64 = 0
 }
+
+/// Goes up when more is read from files, so those read before are read once more.
+pub const READER: u64 = 2
 
 @derive(Eq, Show)
 pub struct Track {
@@ -38,6 +43,10 @@ pub struct Track {
     /// When the song joined the library and when it was last played, in seconds since 1970. Zero is never.
     pub added: u64 = 0
     pub played: u64 = 0
+    /// Whether the file itself says that `year` is when the song first came out. Otherwise it may be a reissue's.
+    pub original: bool = false
+    /// The `READER` that read the file.
+    pub reader: u64 = 0
 }
 
 /// The lowercase extension of `path` without its dot, or "" when it has none.
@@ -138,6 +147,12 @@ priv fn is_word(b: u8) -> bool {
     is_digit(b) || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
 }
 
+/// The year to go by when a file has its edition's own and a first one. A year between them is mostly a mistake of
+/// the first one, such as a single's or an announcement's.
+priv fn first_of(own: u64, first: u64) -> u64 {
+    if own > 0 && first > 0 && own <= first + 1 { own } else if first > 0 { first } else { own }
+}
+
 /// A track built from its path, with `tags` laid over the file-name guesses.
 pub fn from_file(path: str, size: u64, tags: Tags) -> Track {
     let name = file_name(path)
@@ -153,7 +168,10 @@ pub fn from_file(path: str, size: u64, tags: Tags) -> Track {
         artist: or_else(clean_label(tags.artist), UNKNOWN_ARTIST)
         album: or_else(clean_label(tags.album), UNKNOWN_ALBUM)
         genre: clean_label(tags.genre)
-        year: tags.year
+        // A song belongs to the year it came out, not to that of a later edition.
+        year: first_of(tags.year, tags.first_year)
+        original: tags.first_year > 0
+        reader: READER
         number: if tags.number > 0 { tags.number } else { guess_number }
         duration_ms: tags.duration_ms
     }

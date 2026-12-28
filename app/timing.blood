@@ -1,0 +1,174 @@
+/// The times this computer finds for lyrics: which song is next, what the settings say about it, and how
+/// the found times reach the player page. The listening itself is in core/timing.
+namespace ownplayer.app
+
+pub enum TimingStep { Switch { on: bool }, Again, Remove }
+
+pub struct Timing {
+    /// Whether the listener wants it.
+    pub on: bool = false
+    /// Whether everything it needs is on this computer.
+    pub here: bool = false
+    /// How much there is to download, or None when this kind of computer has no model.
+    pub size: Option<u64> = .None
+    pub model: str = "none"
+    /// How much has been downloaded, and of how much.
+    pub fetching: Option<(u64, u64)> = .None
+    /// Why it isn't going on.
+    pub trouble: Option<str> = .None
+    /// The song being listened to.
+    pub busy: Option<str> = .None
+    /// Songs that need no more listening.
+    pub done: Set<str> = Set.new()
+    /// Still to be timed, the next one last. Made anew when `changed`.
+    waiting: Vec<str> = []
+    changed: bool = true
+    jobs: Vec<ownplayer.timing.worker.Job> = []
+}
+
+const TIMING: str = "lyrics.timing"
+
+/// Whether the worker still has something to do.
+pub fn Timing.is_busy(t: Timing) -> bool { t.busy is .Some(_) || t.fetching is .Some(_) }
+
+/// Takes the work waiting for the background.
+pub fn Timing.take_jobs(mut t: Timing) -> Vec<ownplayer.timing.worker.Job> { std.mem.take(mut t.jobs) }
+
+/// `here` says whether the model is on this computer.
+pub fn App.open_timing(mut a: App, model: ownplayer.listener.Model, here: bool) needs { sql.Db } fails { sql.Error } {
+    a.timing.model = model.name()
+    a.timing.here = here
+    a.timing.size = if ownplayer.timing.download.here() is .Some(all) { .Some(ownplayer.timing.download.size(all)) } else { .None }
+    a.timing.on = ownplayer.store.setting(TIMING)? == .Some("on")
+    a.timing.done = ownplayer.timing.store.done(a.timing.model)?
+    a.fetch_timing()
+}
+
+/// Goes on with a download that is wanted and not finished.
+priv fn App.fetch_timing(mut a: App) {
+    if !a.timing.on || a.timing.here || a.timing.fetching is .Some(_) { return }
+    let .Some(all) = a.timing.size else { return }
+    a.timing.trouble = .None
+    a.timing.fetching = .Some((0, all))
+    a.timing.jobs.push(.Fetch)
+}
+
+fn App.do_timing(mut a: App, step: TimingStep) needs { sql.Db } fails { sql.Error } {
+    match step {
+        .Switch { on } => {
+            a.timing.on = on
+            a.timing.trouble = .None
+            a.timing.changed = true
+            ownplayer.store.set_setting(TIMING, if on { "on" } else { "off" })?
+            if on { a.fetch_timing() } else { a.halt_timing() }
+            a.sing_again()?
+        }
+        .Again => { a.timing.trouble = .None; a.timing.changed = true; a.fetch_timing() }
+        .Remove => if !a.timing.on { a.timing.jobs.push(.Remove) }
+    }
+}
+
+priv fn App.halt_timing(mut a: App) {
+    if a.timing.is_busy() { a.timing.jobs.push(.Halt) }
+    a.timing.busy = .None
+    a.timing.fetching = .None
+}
+
+/// As if it was never switched on. What was downloaded stays.
+fn App.forget_timing_choice(mut a: App) needs { sql.Db } fails { sql.Error } {
+    ownplayer.store.forget_setting(TIMING)?
+    a.timing.on = false
+    a.halt_timing()
+    a.sing_again()?
+}
+
+fn App.clear_timing(mut a: App) needs { sql.Db } fails { sql.Error } {
+    ownplayer.timing.store.clear()?
+    a.timing.done = Set.new()
+    a.timing.changed = true
+}
+
+// Choosing songs
+
+/// Gives the worker its next song. The one that is playing doesn't wait for the others.
+fn App.tend_timing(mut a: App) needs { sql.Db } fails { sql.Error } {
+    if !a.timing.on || !a.timing.here || a.timing.trouble is .Some(_) || a.scanning is .Some(_) { return }
+    let playing = a.playing_id() ?? ""
+    if a.is_untimed(playing) && a.timing.busy != .Some(playing.clone()) && a.time_song(playing)? { return }
+    if a.timing.busy is .Some(_) { return }
+    let next = if a.player.queue.at is .Some(i) { a.player.queue.ids.get_cloned(i + 1) ?? "" } else { "" }
+    if a.is_untimed(next) && a.time_song(next)? { return }
+    if a.timing.waiting.is_empty() && a.timing.changed {
+        a.timing.changed = false
+        a.timing.waiting = a.untimed_songs()
+    }
+    while move (try a.timing.waiting.pop()) is .Ok(id) { if a.is_untimed(id) && a.time_song(id)? { return } }
+}
+
+/// Every song that lacks times, the favorites and the most played ones last.
+priv fn App.untimed_songs(a: App) -> Vec<str> {
+    let all: Vec<(u64, str)> = [((if t.favorite { 1_000_000u64 } else { 0 }) + t.play_count, t.id.clone()) for t in a.tracks if a.is_untimed(t.id)]
+    all.sort_by { x, y => x.0.cmp(y.0) }
+    [x.1.clone() for x in all]
+}
+
+priv fn App.is_untimed(a: App, id: str) -> bool { !id.is_empty() && !a.timing.done.contains(id) && a.has_lyrics(id) }
+
+priv fn App.has_lyrics(a: App, id: str) -> bool { a.online.with_lyrics.contains(id) || a.own_words_of(id) is .Some(_) }
+
+/// What the listener wrote.
+priv fn App.own_words_of(a: App, id: str) -> Option<str> { if (try a.online.edits.get(id)) is .Ok(e) { e.get(.Lyrics) } else { .None } }
+
+/// Asks for the times of a song, unless there is nothing to ask.
+priv fn App.time_song(mut a: App, id: str) -> bool needs { sql.Db } fails { sql.Error } {
+    let words = if a.own_words_of(id) is .Some(text) { ownplayer.online.lyrics.of(text) } else { ownplayer.online.store.lyrics(id)? ?? ownplayer.online.lyrics.Words {} }
+    let (lines, timed) = ownplayer.timing.sheet(words, a.downloaded_shift(id)?)
+    let print = ownplayer.timing.print_of(words)
+    let known = if ownplayer.timing.store.timed(id, a.timing.model)? is .Some(t) { t.print == print } else { false }
+    let .Some(i) = a.place_of(id) else { return false }
+    if lines.is_empty() || known { let _ = a.timing.done.insert(id.clone()); return false }
+    a.timing.busy = .Some(id.clone())
+    a.timing.jobs.push(.Time { id: id.clone(), path: a.tracks[i].path.clone(), duration_ms: a.tracks[i].duration_ms, lines, timed, print })
+    true
+}
+
+/// A song's words may have changed.
+fn App.words_changed(mut a: App, id: str) {
+    let _ = a.timing.done.remove(id)
+    a.timing.changed = true
+}
+
+// What comes back
+
+fn App.hear_timing(mut a: App, move news: ownplayer.timing.worker.News) needs { sql.Db } fails { sql.Error } {
+    match move news {
+        .Timed { id, print, timed } => {
+            ownplayer.timing.store.save(id, a.timing.model, ownplayer.timing.store.Timed { print, timed })?
+            let _ = a.timing.done.insert(id.clone())
+            a.timing_over(id)
+            if a.online.singing.song == id { a.sing_again()? }
+        }
+        .Cut { id } => { a.timing_over(id); a.timing.changed = true }
+        .Unread { id } => { let _ = a.timing.done.insert(id.clone()); a.timing_over(id) }
+        .Deaf { why } => { a.timing.busy = .None; a.timing.trouble = .Some(why) }
+        .Fetching { done, all } => if a.timing.fetching is .Some(_) { a.timing.fetching = .Some((done, all)) }
+        .Ready => { a.timing.here = true; a.timing.fetching = .None; a.timing.changed = true }
+        .Unfetched { why } => if a.timing.fetching is .Some(_) { a.timing.fetching = .None; if !why.is_empty() { a.timing.trouble = .Some(why) } }
+        .Removed => a.timing.here = false
+    }
+}
+
+priv fn App.timing_over(mut a: App, id: str) { if a.timing.busy == .Some(id.clone()) { a.timing.busy = .None } }
+
+/// The times found for a song, if they are wanted.
+fn App.found_times(a: App, id: str) -> ownplayer.timing.store.Timed needs { sql.Db } fails { sql.Error } {
+    if !a.timing.on { return ownplayer.timing.store.Timed {} }
+    ownplayer.timing.store.timed(id, a.timing.model)? ?? ownplayer.timing.store.Timed {}
+}
+
+/// Songs with words that have been listened to, and all of them.
+fn App.timing_count(a: App) -> (u64, u64) {
+    let (done, all): (u64, u64) = (0, 0)
+    for t in a.tracks { if a.has_lyrics(t.id) { all += 1; if a.timing.done.contains(t.id) { done += 1 } } }
+    (done, all)
+}

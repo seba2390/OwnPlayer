@@ -41,6 +41,8 @@ pub struct SoundMap {
     pub signs: Vec<Sign> = []
     pub camera: ownplayer.camera.Camera = ownplayer.camera.Camera {}
     pub hovered: Option<u64> = .None
+    /// The last song under the pointer. It stays in focus until everything else is back.
+    pointed: Option<u64> = .None
     /// By id, so it survives a new arrangement.
     pub chosen: Option<str> = .None
     /// The song whose similar songs are open.
@@ -62,6 +64,9 @@ pub struct SoundMap {
     pub model: ownplayer.embedder.Model = ownplayer.embedder.Model { provider: "none", version: "none", rate: 1, samples: 1 }
     /// Whether the chosen song is still to be brought to the middle, once it is on the map.
     awaited: bool = false
+    /// When a song in the card was clicked. The card changes with that, so until a second click can no longer
+    /// follow, the whole card stands for that song.
+    tapped: u64 = 0
     grip: Option<Grip> = .None
     /// Whether the listener moved the map, so a new arrangement leaves the view where it is.
     moved: bool = false

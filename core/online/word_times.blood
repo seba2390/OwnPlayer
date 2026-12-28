@@ -17,14 +17,28 @@ priv fn tag(ms: u64, open: str, close: str) -> str {
 }
 
 /// One line as it is being read.
-priv struct Row { at: u64 = 0, end: u64 = 0, text: str = "", words: Vec<(u64, str)> = [] }
+struct Row { at: u64 = 0, end: u64 = 0, text: str = "", words: Vec<(u64, str)> = [] }
 
-priv fn Row.written(r: Row) -> str {
+fn Row.written(r: Row) -> str {
     let out = tag(r.at, "[", "]")
     if r.words.is_empty() { out.push(r.text); return out }
     for w in r.words { out.push(tag(w.0, "<", ">")); out.push(w.1) }
     if r.end > r.words[r.words.len() - 1].0 { out.push(tag(r.end, "<", ">")) }
     out
+}
+
+/// `lines` as an LRC file, with the words' times where there are any.
+pub fn written(lines: [Line]) -> str {
+    let out: Vec<str> = []
+    for l in lines {
+        let r = Row { at: l.at_ms, text: l.text.clone() }
+        for i in 0..l.words.len() {
+            r.words.push((l.words[i].at_ms, "${l.words[i].text}${if i + 1 < l.words.len() { " " } else { "" }}"))
+            r.end = l.words[i].end_ms
+        }
+        out.push(r.written())
+    }
+    std.text.join(out, "\n")
 }
 
 /// LRCLIB's `lyricsfile`: YAML with a list of lines, each with a list of words. Only that much of YAML is read.

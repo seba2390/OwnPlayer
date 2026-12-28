@@ -1,4 +1,4 @@
-/// How everything that can be clicked answers the pointer: gently when it comes and goes, at once when it presses.
+/// How everything that can be clicked answers the pointer: at once when it comes, and gone soon after it leaves.
 namespace ownplayer.app
 
 /// How much of a picture is cut away while the pointer is on its card.
@@ -8,10 +8,14 @@ const HELD: f32 = 0.82
 /// How wide the line around such a picture is.
 const RING: f32 = 2.5
 
+/// The pointer is answered in the very next picture. Only leaving takes a moment, so buttons don't blink.
+const LEAVE: motion.Token = motion.Token { enter: motion.Spring { duration: 0.001, bounce: 0.0 }, exit: motion.Spring { duration: 0.09, bounce: 0.0 } }
+
 /// From 0 to 1 while the pointer is on the element `key`, which is about to be opened in this place.
 fn lit(mut v: ui.View<Msg>, key: str) -> f32 {
     let on = v.hover_within(v.scope_id().child(key))
-    v.spring(key, if on { 1.0 } else { 0.0 }, motion.SWIFT)
+    let left = v.spring(key, if on { 1.0 } else { 0.0 }, LEAVE)
+    if on { 1.0 } else { left }
 }
 
 /// A line just inside the edge of a card with a picture, which comes as `over` goes from 0 to 1. The card is a stack.
@@ -28,11 +32,17 @@ fn feel(mut v: ui.View<Msg>, key: str, t: ownplayer.themes.Theme, s: ui.Style) -
     felt(mut v, g, t, s)
 }
 
-/// `feel` for the row numbered `r` of a list.
+/// `feel` for a line among others, such as in the side panel. Its look goes with the pointer: lines that fade out
+/// behind a moving pointer look like it is lagging.
+fn feel_line(mut v: ui.View<Msg>, key: str, t: ownplayer.themes.Theme, s: ui.Style) -> ui.StyleId {
+    let on = v.hover_within(v.scope_id().child(key))
+    felt(mut v, if on { 1.0 } else { 0.0 }, t, s)
+}
+
+/// `feel_line` for the row numbered `r` of a list.
 fn feel_row(mut v: ui.View<Msg>, r: u64, t: ownplayer.themes.Theme, s: ui.Style) -> ui.StyleId {
     let on = v.hover_within(v.scope_id().index(r))
-    let g = v.spring("${r}", if on { 1.0 } else { 0.0 }, motion.SWIFT)
-    felt(mut v, g, t, s)
+    felt(mut v, if on { 1.0 } else { 0.0 }, t, s)
 }
 
 priv fn felt(mut v: ui.View<Msg>, g: f32, t: ownplayer.themes.Theme, s: ui.Style) -> ui.StyleId {

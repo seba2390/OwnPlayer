@@ -1,0 +1,188 @@
+/// Where the sound goes: the button beside the volume with its "Play on" menu, and what happens when a device
+/// comes or goes.
+namespace ownplayer.app
+
+const PLAY_ON_W: f32 = 320.0
+const PLAY_ON_ROW: f32 = 50.0
+/// More devices than this scroll.
+const PLAY_ON_ROWS: u64 = 5
+
+/// How often to look for devices: while a list of them shows, while the chosen one is away, and otherwise.
+const LOOK_SHOWN_NS: u64 = 2_000_000_000
+const LOOK_AWAY_NS: u64 = 4_000_000_000
+const LOOK_IDLE_NS: u64 = 15_000_000_000
+
+@derive(Copy, Eq)
+pub enum DeviceStep {
+    Show { on: bool }
+    /// Opens the computer's own Bluetooth settings. `main` does it.
+    Pair
+}
+
+/// The devices there are, and the one the sound goes to.
+pub struct Devices {
+    pub all: Vec<ownplayer.output.Output> = []
+    /// The one that was chosen, by name. "" follows the system.
+    pub chosen: str = ""
+    /// The one that plays, as of the last look. "" when that isn't known.
+    pub now: str = ""
+    /// Whether the menu is open.
+    pub open: bool = false
+    pub pair: bool = false
+    looked: u64 = 0
+}
+
+fn Devices.find(d: Devices, name: str) -> Option<ownplayer.output.Output> {
+    match d.all.find_index({ o => o.name == name }) { .Some(i) => .Some(d.all[i].clone()), .None => .None }
+}
+
+fn Devices.usual(d: Devices) -> Option<ownplayer.output.Output> {
+    match d.all.find_index({ o => o.usual }) { .Some(i) => .Some(d.all[i].clone()), .None => .None }
+}
+
+/// The device the sound goes to, or will go to when something is played.
+fn Devices.active(d: Devices) -> Option<ownplayer.output.Output> {
+    if d.find(d.now) is .Some(o) { return .Some(o) }
+    if d.find(d.chosen) is .Some(o) { .Some(o) } else { d.usual() }
+}
+
+priv fn Devices.look(mut d: Devices) needs { std.sys.Clock, ownplayer.output.AudioOut } {
+    d.looked = std.num.max(std.sys.Clock.now(), 1)
+    d.all = ownplayer.output.AudioOut.outputs()
+    d.now = ownplayer.output.AudioOut.current()
+}
+
+/// Keeps the list of devices current. When the one that played is gone the music pauses, so that it doesn't go on
+/// aloud, and when the chosen one is back it is used again.
+fn App.watch_outputs(mut a: App) needs { std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
+    let (lost, moved) = (ownplayer.output.AudioOut.lost(), ownplayer.output.AudioOut.moved())
+    if lost || moved {
+        let was = if a.devices.active() is .Some(o) { o.name } else { "" }
+        a.devices.look()
+        if a.player.playing && !was.is_empty() && a.devices.find(was) is .None {
+            let _ = a.player.toggle()?
+            a.player.playing = false
+        }
+        if lost { a.player.reopen()?; a.devices.now = ownplayer.output.AudioOut.current() }
+        ownplayer.output.AudioOut.settle()
+        return
+    }
+    let away = !a.devices.chosen.is_empty() && a.devices.find(a.devices.chosen) is .None
+    let every = if a.devices.open || (a.at.page is .Settings && a.tab is .Sound) { LOOK_SHOWN_NS } else if away { LOOK_AWAY_NS } else { LOOK_IDLE_NS }
+    if a.devices.looked > 0 && std.sys.Clock.now().saturating_sub(a.devices.looked) < every { return }
+    a.devices.look()
+    if away && a.devices.find(a.devices.chosen) is .Some(_) {
+        a.player.reopen()?
+        a.devices.now = ownplayer.output.AudioOut.current()
+    }
+}
+
+fn App.play_through(mut a: App, move name: str) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { sql.Error, ownplayer.output.Error } {
+    a.devices.chosen = move name
+    ownplayer.store.set_setting("output", a.devices.chosen)?
+    ownplayer.output.AudioOut.choose(a.devices.chosen)
+    a.player.reopen()?
+    a.devices.look()
+}
+
+fn App.on_device(mut a: App, step: DeviceStep) needs { sql.Db, ownplayer.output.AudioOut, std.sys.Fs } fails { sql.Error, ownplayer.output.Error } {
+    match step {
+        .Show { on } => {
+            // Both would stand in the same corner.
+            if on { a.tune(.Show { on: false })?; a.devices.looked = 0 }
+            a.devices.open = on
+        }
+        .Pair => { a.devices.pair = true; a.devices.open = false }
+    }
+}
+
+priv fn picture_of(o: ownplayer.output.Output) -> Icon { if o.worn { .Headphones } else if o.way is .Screen { .Screen } else { .Loudspeaker } }
+
+priv fn way_of(o: ownplayer.output.Output) -> str {
+    match o.way { .BuiltIn => "Built in", .Usb => "USB", .Bluetooth => "Bluetooth", .Screen => "In a screen", .AirPlay => "AirPlay", .Unknown => "" }
+}
+
+/// What following the system is called.
+fn like_system(t: ownplayer.themes.Theme) -> str { if std.os.target() is .MacOs { t.tr("Same as the Mac") } else { t.tr("Same as the system") } }
+
+/// The button that opens the menu. It shows what the music plays on, in the accent colour when that is worn.
+fn device_button(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let now = a.devices.active()
+    let worn = now is .Some(o) && o.worn
+    let mark = if now is .Some(o) { picture_of(o) } else { Icon.Loudspeaker }
+    icon_button(mut v, "device", t.tr("Play on"), mark, 18.0, if worn || a.devices.open { t.accent_text } else { t.text }, t, .Device { step: .Show { on: !a.devices.open } })
+}
+
+/// The device's name, while the pointer is on the button.
+priv fn device_hint(a: App, under: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let button = if under { ui.key("root").child("player").child("top") } else { ui.key("root").child("window").child("bar").child("output") }
+    if !v.hover_within(button.child("device").child("press")) { return }
+    let .Some(o) = a.devices.active() else { return }
+    let place = ui.Insets { left: 0.0, top: if under { TOP_BAR - 8.0 } else { 0.0 }, right: 12.0, bottom: if under { 0.0 } else { BAR_H - 22.0 } }
+    let above = v.style(ui.Style { overlay: true, blocks_input: false, pad: place })
+    v.col("device_hint", ui.Box { w: .Fill, h: .Fill, align: .End, justify: if under { .Start } else { .End }, style: above }) { mut v =>
+        v.decorative()
+        let title = t.put("Plays on {1}", [o.name.clone()])
+        let wide = hint_w(mut v, title, "")
+        hint_box(mut v, title, "", wide, t)
+    }
+}
+
+/// The menu over the button. A click anywhere else closes it.
+fn play_on(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let under = a.at.page is .Player
+    if !a.devices.open { device_hint(a, under, t, mut v); return }
+    v.stack("play_on", ui.Box.fill()) { mut v =>
+        let whole = v.style(ui.Style { overlay: true })
+        v.stack("over", ui.Box { w: .Fill, h: .Fill, style: whole }) { mut v =>
+            let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: unseen() })
+            v.button_box("away", t.tr("Close"), .Fill, .Fill, clear, .Device { step: .Show { on: false } })
+            v.key(.Escape, ui.Mods {}, .Device { step: .Show { on: false } })
+            let place = ui.Insets { left: 0.0, top: if under { TOP_BAR } else { 0.0 }, right: if under { EDGE } else { EQ_OFF }, bottom: if under { 0.0 } else { BAR_H + EQ_OFF } }
+            v.col("place", ui.Box { w: .Fill, h: .Fill, align: .End, justify: if under { .Start } else { .End }, pad: place }) { mut v =>
+                let st = v.style(ui.Style {
+                    radius: 20.0, bg: .Some(ownplayer.themes.ink(t.page)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), pad: ui.Insets.all(14.0)
+                    shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: 0.28
+                })
+                v.col("card", ui.Box { w: .Fixed { pt: PLAY_ON_W }, h: .Hug, gap: 4.0, style: st }) { mut v => menu(a, t, mut v) }
+            }
+        }
+    }
+}
+
+priv fn menu(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let d: view Devices = a.devices
+    v.row("title_row", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => words(mut v, "title", t.tr("Play on"), .Fill, 17.0, ui.FACE_BOLD, t.text) }
+    let away = !d.chosen.is_empty() && d.find(d.chosen) is .None
+    let rows = d.all.len() + if away { 1 } else { 0 }
+    scroller(a, mut v, "devices", ui.Box { w: .Fill, h: .Fixed { pt: std.num.min(rows, PLAY_ON_ROWS).to_f32() * PLAY_ON_ROW } }, -3.0, true) { mut v =>
+        for i in 0..d.all.len() { choice_row(mut v, "to $i", d.all[i].name, t.tr(way_of(d.all[i])), picture_of(d.all[i]), d.chosen == d.all[i].name, d.chosen == d.all[i].name, d.all[i].name, t) }
+        if away { choice_row(mut v, "away", d.chosen, t.tr("Not connected"), .Headphones, true, false, d.chosen, t) }
+    }
+    let line = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.line)) })
+    v.spacer("above", .Fill, .Fixed { pt: 2.0 })
+    v.rect("rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+    v.spacer("below", .Fill, .Fixed { pt: 2.0 })
+    choice_row(mut v, "system", like_system(t), if d.usual() is .Some(o) { o.name } else { "" }, .Sliders, d.chosen.is_empty(), d.chosen.is_empty(), "", t)
+    let st = feel(mut v, "pair", t, ui.Style { radius: 12.0, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(ui.Color.clear()) })
+    v.row("pair", ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, gap: 12.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Device { step: .Pair })
+        icon(mut v, "mark", .Plus, 18.0, ownplayer.themes.ink(t.accent_text))
+        words(mut v, "name", t.tr("Connect a Bluetooth device"), .Fill, 14.0, ui.FACE_SEMIBOLD, t.accent_text)
+    }
+}
+
+/// A device in the menu. The one that is chosen is marked, and checked when it is there to play on.
+priv fn choice_row(mut v: ui.View<Msg>, key: str, name: str, more: str, mark: Icon, on: bool, check: bool, to: str, t: ownplayer.themes.Theme) {
+    let st = feel(mut v, key, t, ui.Style { radius: 12.0, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(if on { ownplayer.themes.ink(t.selected) } else { ui.Color.clear() }) })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: PLAY_ON_ROW }, gap: 12.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Output { name: to.clone() })
+        v.describe(if on { ui.SELECTED } else { 0 }, "")
+        icon(mut v, "mark", mark, 20.0, ownplayer.themes.ink(if on { t.accent_text } else { t.soft }))
+        v.col("names", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            words(mut v, "name", name, .Fill, 14.0, ui.FACE_SEMIBOLD, if on { t.accent_text } else { t.text })
+            if !more.is_empty() { words(mut v, "more", more, .Fill, 12.5, ui.FACE_REGULAR, t.soft) }
+        }
+        if check { icon(mut v, "on", .Check, 17.0, ownplayer.themes.ink(t.accent_text)) }
+    }
+}

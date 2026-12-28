@@ -1,45 +1,8 @@
-/// Looking things up as the listener sees it: the card that asks what to look up once a folder is in, and the
-/// line at the top of the window while it runs.
+/// Looking things up as the listener sees it: the card that asks what to look up once a folder is in, and what was
+/// found in the end. `strip` is what shows while it runs.
 namespace ownplayer.app
 
-pub const STRIP_H: f32 = 84.0
 const ASK_W: f32 = 560.0
-
-/// How much room the line at the top takes.
-fn App.strip_h(a: App) -> f32 { if a.online.running || a.online.told { STRIP_H } else { 0.0 } }
-
-priv fn Online.legs(o: Online) -> Vec<ownplayer.online.pace.Leg> {
-    [ownplayer.online.pace.Leg { step: s.step, total: s.total, done: s.done, spent_ms: s.at - s.began, ended: s.ended } for s in o.steps]
-}
-
-fn pass_strip(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    if a.strip_h() == 0.0 { return }
-    let st = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.bar)), pad: ui.Insets.xy(PAD, 0.0) })
-    v.col("strip", ui.Box { w: .Fill, h: .Fixed { pt: STRIP_H }, gap: 10.0, justify: .Center, style: st }) { mut v =>
-        if a.online.running { under_way(a, t, mut v) } else { summing_up(a, t, mut v) }
-    }
-}
-
-priv fn under_way(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    let legs = a.online.legs()
-    let left = ownplayer.online.pace.say(ownplayer.online.pace.left_ms(legs), t.tongue)
-    let now: Option<u64> = a.online.steps.find_index({ s => !s.ended })
-    v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 16.0, align: .Center }) { mut v =>
-        v.col("what", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
-            if now is .Some(i) {
-                let s: view StepLine = a.online.steps[i]
-                words(mut v, "step", if s.done == 0 { t.put("{1}, {2} to go", [t.tr(s.step.doing()), "${s.total}"]) } else { t.put("{1}, {2} of {3}", [t.tr(s.step.doing()), "${s.done}", "${s.total}"]) }, .Fill, 14.0, ui.FACE_BOLD, t.text)
-                words(mut v, "now", if s.now.is_empty() { t.tr("Getting ready") } else { s.now.clone() }, .Fill, 13.0, ui.FACE_REGULAR, t.soft)
-            } else { words(mut v, "step", t.tr("Finishing"), .Fill, 14.0, ui.FACE_BOLD, t.text) }
-        }
-        v.col("when", ui.Box { w: .Hug, h: .Hug, gap: 1.0, align: .End }) { mut v =>
-            words(mut v, "percent", "${(ownplayer.online.pace.part(legs) * 100.0).to_u64()}%", .Hug, 14.0, ui.FACE_BOLD, t.text)
-            words(mut v, "left", t.put("Time left: {1}", [left]), .Hug, 13.0, ui.FACE_REGULAR, t.soft)
-        }
-        orders(a, t.tr("Skip this"), t, mut v)
-    }
-    parts(a, legs, t, mut v)
-}
 
 /// Skip and Stop, or that one of them was pressed.
 fn orders(a: App, skip: str, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
@@ -51,22 +14,6 @@ fn orders(a: App, skip: str, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     plain_button(mut v, "stop", t.tr("Stop"), t, .Online { step: .Stop })
 }
 
-/// One bar for each step, as wide as the time it is likely to take.
-priv fn parts(a: App, legs: [ownplayer.online.pace.Leg], t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    let gap: f32 = 4.0
-    let room = a.page_w() - gap * (legs.len().to_f32() - 1.0)
-    // Even the shortest step has to be seen.
-    let least: f32 = 24.0
-    let all: f32 = 0.0
-    for l in legs { all += (l.total * ownplayer.online.pace.usual_ms(l.step)).to_f32() }
-    v.row("parts", ui.Box { w: .Fill, h: .Fixed { pt: 6.0 }, gap }) { mut v =>
-        for l in legs {
-            let w = least + (room - least * legs.len().to_f32()) * (l.total * ownplayer.online.pace.usual_ms(l.step)).to_f32() / std.num.max(all, 1.0)
-            meter(mut v, l.step.name(), if l.ended { 1.0 } else { l.done.to_f32() / std.num.max(l.total, 1).to_f32() }, w, 6.0, t)
-        }
-    }
-}
-
 /// "Found lyrics for 640 songs, 210 album covers and 12 artist photos."
 fn App.finds(a: App) -> str {
     let parts: Vec<str> = []
@@ -75,25 +22,13 @@ fn App.finds(a: App) -> str {
         parts.push(match s.step {
             .Lyrics => a.theme.put("lyrics for {1}", [a.theme.count(s.found, "song")]), .Covers => a.theme.count(s.found, "album cover"), .Photos => a.theme.count(s.found, "artist photo")
             .Bios | .DeepBios => a.theme.count(s.found, "biography")
-            .Facts => a.theme.put("genres and years for {1}", [a.theme.count(s.found, "album")]), .Profiles => a.theme.put("details of {1}", [a.theme.count(s.found, "artist")])
+            .Facts => a.theme.put("genres and years for {1}", [a.theme.count(s.found, "album")]), .Fixes => a.theme.put("corrections to {1}", [a.theme.count(s.found, "song")]), .Profiles => a.theme.put("details of {1}", [a.theme.count(s.found, "artist")])
         })
     }
     if parts.is_empty() { return a.theme.tr("Nothing new was found.") }
     if parts.len() == 1 { return a.theme.put("Found {1}.", ["${parts[0]}"]) }
     let last = parts.pop() ?? ""
     a.theme.put("Found {1} and {2}.", ["${std.text.join(parts, ", ")}", "$last"])
-}
-
-priv fn summing_up(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    let (skipped, lost) = (a.online.steps.find_index({ s => s.note == "Skipped" }) is .Some(_), a.online.steps.find_index({ s => s.note == UNREACHED }) is .Some(_))
-    v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, gap: 16.0, align: .Center }) { mut v =>
-        icon(mut v, "mark", if lost { .Close } else { .Check }, 18.0, ownplayer.themes.ink(t.accent_text))
-        v.col("what", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
-            words(mut v, "step", if lost { t.tr("Some sites can't be reached") } else if skipped { t.tr("Stopped before the end") } else { t.tr("All looked up") }, .Fill, 14.0, ui.FACE_BOLD, t.text)
-            words(mut v, "found", a.finds(), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
-        }
-        icon_button(mut v, "close", t.tr("Close"), .Close, 14.0, t.soft, t, .Online { step: .CloseStrip })
-    }
 }
 
 /// The card that asks what to look up.
@@ -114,7 +49,7 @@ fn what_to_look_up(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
 }
 
 fn Source.step(s: Source) -> ownplayer.online.worker.Step {
-    match s { .Lyrics => .Lyrics, .Covers => .Covers, .Photos => .Photos, .Bios => .Bios, .Facts => .Facts, .Details => .Profiles }
+    match s { .Lyrics => .Lyrics, .Covers => .Covers, .Photos => .Photos, .Bios => .Bios, .Facts => .Facts, .Fixes => .Fixes, .Details => .Profiles }
 }
 
 priv fn ask_row(s: Source, on: bool, n: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
@@ -129,13 +64,13 @@ priv fn ask_row(s: Source, on: bool, n: u64, t: ownplayer.themes.Theme, mut v: u
             words(mut v, "name", if s is .Details { t.tr("Full biographies and discographies") } else { t.tr(s.label()) }, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
             words(mut v, "about", t.tr(s.about()), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
         }
-        words(mut v, "count", if n == 0 { t.tr("Complete") } else if s is .Lyrics { t.count(n, "song") } else if s is .Covers || s is .Facts { t.count(n, "album") } else { t.count(n, "artist") }, .Hug, 13.0, ui.FACE_REGULAR, t.soft)
+        words(mut v, "count", if n == 0 { t.tr("Complete") } else if s is .Lyrics || s is .Fixes { t.count(n, "song") } else if s is .Covers || s is .Facts { t.count(n, "album") } else { t.count(n, "artist") }, .Hug, 13.0, ui.FACE_REGULAR, t.soft)
     }
 }
 
 priv fn Source.about(s: Source) -> str {
     match s {
         .Lyrics => "Timed to the music, word by word where possible", .Covers => "For albums that have none in their files", .Photos => "For the artist pages"
-        .Bios => "A few lines about each artist", .Facts => "For songs that don't say", .Details => "Slow. Otherwise fetched when you open an artist's biography"
+        .Bios => "A few lines about each artist", .Facts => "For songs that don't say", .Fixes => "Corrected here, and not in your files", .Details => "Slow. Otherwise fetched when you open an artist's biography"
     }
 }

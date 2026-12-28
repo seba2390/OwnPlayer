@@ -1,0 +1,194 @@
+/// Gives every word of a song's lyrics the time it is sung at, going by what a `Listener` heard. The words
+/// stay as they are. A line the listener isn't sure of keeps the time it had.
+namespace ownplayer.timing
+
+/// How far from its downloaded time a line is looked for, in milliseconds: first to learn how far off the
+/// whole song is, then close around that.
+const FAR_MS: u64 = 4_000
+const NEAR_MS: u64 = 1_200
+
+/// Lines above this are right 98 times in 100, by 20 English songs timed by hand. Each second between a line
+/// and where the song's other lines put it counts against it.
+const SURE: f32 = -9.4
+const A_SECOND_OFF: f32 = 2.0
+/// Without downloaded times nothing else speaks for a line, so it has to be clearer.
+const SURE_ALONE: f32 = -6.0
+
+/// Less of a song than this and it is another recording, or a language the listener can't follow.
+const LEAST_PART: f32 = 0.4
+const LEAST_PART_ALONE: f32 = 0.5
+
+/// What the listener has to listen for: every letter of the lyrics once, and the space that parts words.
+pub fn letters_of(lines: [str]) -> Vec<str> {
+    let out: Vec<str> = [" "]
+    let seen: Set<str> = Set.new()
+    for l in lines { for w in l.split_whitespace() { for c in spelled(w) { if seen.insert(c.clone()) { out.push(c.clone()) } } } }
+    out
+}
+
+/// The letters of a word, small. Figures and signs are left out: nobody can tell how they are sung.
+priv fn spelled(word: str) -> Vec<str> {
+    let low = std.text.lower(word).replace("’", "'")
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < low.len() {
+        let c = low.decode_char(i)
+        if std.text.is_alphabetic(c.c) || (low.byte(i) == '\'' && i > 0 && i + 1 < low.len()) { out.push(low[i..i + c.len].clone()) }
+        i += c.len
+    }
+    out
+}
+
+/// One line on its way. `at_ms` is where it is thought to be; its words' times are in steps.
+priv struct Found { words: Vec<Option<(u64, u64)>>, sure: f32 }
+
+/// `lines` with a time for every word, or None when too little of them was heard. `letters` are those the
+/// listener was asked for, from `letters_of`.
+pub fn timed(lines: [ownplayer.online.lyrics.Line], h: Heard, letters: [str], m: ownplayer.listener.Model) -> Option<Vec<ownplayer.online.lyrics.Line>> {
+    if lines.is_empty() || h.steps() == 0 { return .None }
+    let texts: Vec<str> = [l.text.clone() for l in lines]
+    let at: Vec<u64> = [l.at_ms for l in lines]
+    let first = find(texts, at, FAR_MS, h, letters, m)
+    let off: Vec<i64> = []
+    for i in 0..lines.len() { if start_ms(first[i], m) is .Some(ms) && first[i].sure > SURE { off.push(ms.to_i64() - at[i].to_i64()) } }
+    if off.len() < 3 { return .None }
+    off.sort()
+    let shift = off[off.len() / 2]
+    let near: Vec<u64> = [ownplayer.online.lyrics.moved(ms, -shift) for ms in at]
+    let second = find(texts, near, NEAR_MS, h, letters, m)
+    let sure: Vec<bool> = []
+    for i in 0..lines.len() {
+        sure.push(if start_ms(second[i], m) is .Some(ms) {
+            let apart = std.num.max(ms, near[i]) - std.num.min(ms, near[i])
+            second[i].sure - A_SECOND_OFF * apart.to_f32() / 1_000.0 > SURE
+        } else { false })
+    }
+    if part(texts, sure) < LEAST_PART { return .None }
+    .Some(laid([lines[i].earlier(at[i].to_i64() - near[i].to_i64()) for i in 0..lines.len()], second, sure, m))
+}
+
+/// The same for lyrics that never had times.
+pub fn timed_alone(texts: [str], h: Heard, letters: [str], m: ownplayer.listener.Model) -> Option<Vec<ownplayer.online.lyrics.Line>> {
+    if texts.is_empty() || h.steps() == 0 { return .None }
+    let end = h.steps() * m.step_ms
+    let found = find(texts, Vec.filled(texts.len(), 0u64), end, h, letters, m)
+    let sure: Vec<bool> = [f.sure > SURE_ALONE && start_ms(f, m) is .Some(_) for f in found]
+    if part(texts, sure) < LEAST_PART_ALONE { return .None }
+    // A line that wasn't heard lies between its neighbours.
+    let at: Vec<u64> = []
+    for i in 0..texts.len() {
+        if sure[i] { at.push(start_ms(found[i], m) ?? 0); continue }
+        let next = i + 1
+        while next < texts.len() && !sure[next] { next += 1 }
+        let before = if i == 0 { 0 } else { at[i - 1] }
+        let after = if next < texts.len() { start_ms(found[next], m) ?? end } else { std.num.min(before + (next - i + 1) * 3_000, end) }
+        at.push(before + after.saturating_sub(before) / (next - i + 1))
+    }
+    .Some(laid([ownplayer.online.lyrics.Line { at_ms: at[i], text: texts[i].clone() } for i in 0..texts.len()], found, sure, m))
+}
+
+/// How many of the lines with words in them are sure.
+priv fn part(texts: [str], sure: [bool]) -> f32 {
+    let (all, good): (u64, u64) = (0, 0)
+    for i in 0..texts.len() { if !texts[i].is_empty() { all += 1; if sure[i] { good += 1 } } }
+    good.to_f32() / std.num.max(all, 1).to_f32()
+}
+
+priv fn start_ms(f: Found, m: ownplayer.listener.Model) -> Option<u64> {
+    for w in f.words { if w is .Some(steps) { return .Some((steps.0 * m.step_ms).saturating_sub(m.late_ms)) } }
+    .None
+}
+
+/// Finds each line between `reach` before its time and `reach` after the next one's.
+priv fn find(texts: [str], at: [u64], reach: u64, h: Heard, letters: [str], m: ownplayer.listener.Model) -> Vec<Found> {
+    let columns: Map<str, u64> = Map.new()
+    for i in 0..letters.len() { let _ = columns.insert(letters[i].clone(), i + 1) }
+    let all: Vec<Letter> = []
+    // The line and word of each letter. The space between two words is nobody's.
+    let own: Vec<Option<(u64, u64)>> = []
+    let out: Vec<Found> = []
+    let end = h.steps() * m.step_ms
+    for i in 0..texts.len() {
+        let next = std.num.max(if i + 1 < at.len() { at[i + 1] } else { end }, at[i] + 500)
+        let (from, to) = (at[i].saturating_sub(reach) / m.step_ms, (next + reach) / m.step_ms)
+        let words: Vec<Option<(u64, u64)>> = []
+        for w in texts[i].split_whitespace() {
+            let spelling: Vec<u64> = [columns.get(c) ?? 0 for c in spelled(w)]
+            if !spelling.is_empty() && !all.is_empty() { all.push(Letter { column: 1, from: 0, to: h.steps() }); own.push(.None) }
+            for column in spelling { all.push(Letter { column, from, to }); own.push(.Some((i, words.len()))) }
+            words.push(.None)
+        }
+        out.push(Found { words, sure: 0.0 })
+    }
+    let ways = best_path(h, all)
+    let count: Vec<u64> = Vec.filled(texts.len(), 0u64)
+    for k in 0..ways.len() {
+        let .Some((i, w)) = own[k] else { continue }
+        let (first, last) = ways[k]
+        if first >= h.steps() { continue }
+        out[i].words[w] = .Some(if out[i].words[w] is .Some(so_far) { (so_far.0, last) } else { (first, last) })
+        out[i].sure += sureness(h, all[k], ways[k])
+        count[i] += 1
+    }
+    for i in 0..out.len() { out[i].sure = if count[i] == 0 { NEVER } else { out[i].sure / count[i].to_f32() } }
+    out
+}
+
+/// A word that is followed this soon by another lasts until then; else it fades this long after its last letter.
+const JOINED_MS: u64 = 700
+const FADE_MS: u64 = 350
+
+/// `lines` with the words' times where they are sure. Any other line stays as it was, kept between its neighbours.
+priv fn laid(lines: [ownplayer.online.lyrics.Line], found: [Found], sure: [bool], m: ownplayer.listener.Model) -> Vec<ownplayer.online.lyrics.Line> {
+    let out: Vec<ownplayer.online.lyrics.Line> = []
+    for i in 0..lines.len() {
+        if !sure[i] {
+            let before = if i == 0 { 0 } else { out[i - 1].at_ms }
+            let after = lines[i].at_ms
+            for k in (i + 1)..lines.len() { if sure[k] { after = start_ms(found[k], m) ?? after; break } }
+            let to = std.num.max(before, std.num.min(lines[i].at_ms, after))
+            out.push(lines[i].earlier(lines[i].at_ms.to_i64() - to.to_i64()))
+            continue
+        }
+        let names: Vec<str> = [w.clone() for w in lines[i].text.split_whitespace()]
+        let starts = filled([if w is .Some(s) { .Some((s.0 * m.step_ms).saturating_sub(m.late_ms)) } else { Option<u64>.None } for w in found[i].words])
+        let words: Vec<ownplayer.online.lyrics.Word> = []
+        for w in 0..names.len() {
+            let last = if found[i].words[w] is .Some(s) { std.num.max(((s.1 + 1) * m.step_ms).saturating_sub(m.late_ms), starts[w]) } else { starts[w] }
+            let end = if w + 1 < names.len() && starts[w + 1] < last + JOINED_MS { std.num.max(starts[w + 1], starts[w]) } else { last + FADE_MS }
+            words.push(ownplayer.online.lyrics.Word { at_ms: starts[w], end_ms: end, text: names[w].clone() })
+        }
+        out.push(ownplayer.online.lyrics.Line { at_ms: starts[0], text: lines[i].text.clone(), words })
+    }
+    out
+}
+
+/// Words without letters, such as "7", lie evenly between the ones around them.
+priv fn filled(starts: Vec<Option<u64>>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..starts.len() {
+        if starts[i] is .Some(ms) { out.push(ms); continue }
+        let next = i + 1
+        while next < starts.len() && starts[next] is .None { next += 1 }
+        let after = if next < starts.len() { starts[next] } else { Option<u64>.None }
+        out.push(if out.is_empty() { after ?? 0 } else {
+            let before = out[out.len() - 1]
+            before + (after ?? (before + 300 * (next - i + 1))).saturating_sub(before) / (next - i + 1)
+        })
+    }
+    out
+}
+
+/// The lines of `w` to listen for, moved `by_ms` earlier when they have times, and whether they do.
+pub fn sheet(w: ownplayer.online.lyrics.Words, by_ms: i64) -> (Vec<ownplayer.online.lyrics.Line>, bool) {
+    let lines = ownplayer.online.lyrics.timed(w)
+    if !lines.is_empty() { return (ownplayer.online.lyrics.earlier(lines, by_ms), true) }
+    ([ownplayer.online.lyrics.Line { at_ms: 0, text: text.clone() } for text in ownplayer.online.lyrics.untimed(w) if !text.is_empty()], false)
+}
+
+/// Tells one set of words from another, whatever their times.
+pub fn print_of(w: ownplayer.online.lyrics.Words) -> str {
+    let h = std.crypto.Sha256.new()
+    for l in sheet(w, 0).0 { if !l.text.is_empty() { h.update(std.bytes.of_str("${l.text}\n")) } }
+    std.enc.hex_32(h.finish())[0..16].clone()
+}

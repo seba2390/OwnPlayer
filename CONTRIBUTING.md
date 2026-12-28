@@ -42,7 +42,8 @@ replaced; see [docs/COMPONENTS.md](docs/COMPONENTS.md).
 | `core/` | Library, decoding, queue, transport, storage, workers, and the services adapters implement. No window. | The standard library, and the services it declares |
 | `core/formats/` | Reading tags, finding the samples in WAV and AIFF, and playing FLAC from any place (`flac_stream`) | `core/track.blood`, `core/tape.blood` and Blood's `flac` package |
 | `core/sound/` | What a song sounds like: cutting stretches out of it (`clips`), the neural network (`onnx`, `clmr`), the stored results (`features`) and the workers (`listen`) | `core/`, its services |
-| `core/online/` | One file for each source, the order they are asked in (`gather`, `lyrics_sources`, `albums`), what is kept (`store`), and the two workers (`worker`). `web` spaces out the requests and is the only door to the network | `core/`, Blood's `http` package |
+| `core/timing/` | Timing lyrics by listening: the model's service (`listener`), finding the words in what it hears (`path`, `timing`), its download, what is kept (`store`) and the worker | `core/`, ONNX Runtime through `native/listener.c` |
+| `core/online/` | One file for each source, the order they are asked in (`gather`, `lyrics_sources`, `albums`), what is kept (`store`), the years things first came out (`first`), what files have wrong (`fixes`), and the two workers (`worker`), which look up albums, artists and lyrics side by side. `web` spaces out the requests and is the only door to the network | `core/`, Blood's `http` package |
 | `core/map/` | Which songs are alike (`graph`), their groups (`communities`), where they go (`layout`) and the view onto them (`camera`) | The standard library |
 | `app/map/` | The sound map's page and Similar songs | `core/`, `ui`, the rest of `app/` |
 | `app/settings/` | The settings: what can be chosen and how it is kept (`prefs`), and one file for each tab | `core/`, `ui`, the rest of `app/` |

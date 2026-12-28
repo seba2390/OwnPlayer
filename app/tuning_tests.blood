@@ -10,7 +10,7 @@ test "a tuned sound reaches the player at once and is back after a restart" {
     provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
-        r.send(.ShowTab { tab: .Sound })
+        r.send(.Equalize { step: .Show { on: true } })
         assert r.app.player.tuning
         r.send(.Equalize { step: .Choose { id: "rock" } })
         r.send(.Equalize { step: .Band { index: 9, ratio: 1.0, done: false } })
@@ -21,7 +21,10 @@ test "a tuned sound reaches the player at once and is back after a restart" {
         assert r.app.error is .Some(_) && r.app.naming is .Some(_)
         r.send(.Equalize { step: .Name { text: "Kitchen" } })
         r.send(.Equalize { step: .SaveAs })
+        // It stays open while the listener does something else.
         r.send(.Show { page: .Songs })
+        assert r.app.equalizing
+        r.send(.Equalize { step: .Show { on: false } })
         assert !r.app.player.tuning && r.app.naming is .None
         let again = App.open()?
         assert again.presets.selected == "user:kitchen" && again.player.equalizer == r.app.presets.now

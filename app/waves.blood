@@ -1,0 +1,106 @@
+/// The waveform of the song in the bar: there at once when it is known. Songs that have none yet get theirs in
+/// the background, and the song that is likely to be played next is made ready before it is asked for.
+namespace ownplayer.app
+
+pub struct Waves {
+    /// By song, as `ownplayer.waves` packs them.
+    pub known: Map<str, Vec<u8>> = Map.new()
+    /// Still to be drawn, the next one last. Made anew when `changed`.
+    waiting: Vec<str> = []
+    changed: bool = true
+    /// Songs that are with the worker, or that it could not read.
+    pub out: Set<str> = Set.new()
+    failed: Set<str> = Set.new()
+    jobs: Vec<ownplayer.worker.SketchJob> = []
+    /// Ticks since a song was asked for, while its sound or its waveform is still missing.
+    pub waited: u64 = 0
+    pub missing: bool = false
+}
+
+/// How many songs the worker has at once, so it isn't idle until the next tick.
+const SKETCHES: u64 = 6
+/// Longer recordings are drawn when they are played, and not made ready before that.
+const LONGEST_AHEAD_MS: u64 = 900_000
+/// Ticks of waiting before the bar says that it is loading, and before it stops looking many times a second.
+const SAY_LOADING: u64 = 45
+const GIVE_UP: u64 = 1_200
+
+pub fn Waves.take_jobs(mut w: Waves) -> Vec<ownplayer.worker.SketchJob> { std.mem.take(mut w.jobs) }
+pub fn Waves.is_busy(w: Waves) -> bool { !w.out.is_empty() }
+
+fn Waves.of(w: Waves, id: str) -> Vec<f32> { if (try w.known.get(id)) is .Ok(h) { ownplayer.waves.unpack(h) } else { [] } }
+
+/// Whether something is about to arrive for the bar.
+fn App.is_starting(a: App) -> bool { (a.player.loading is .Some(_) || a.waves.missing) && a.waves.waited < GIVE_UP }
+
+/// The length of the song in the bar. What its tag says will do until it is loaded.
+fn App.length_ms(a: App) -> u64 {
+    if a.player.loading is .Some(id) && a.track(id) is .Some(s) { return s.duration_ms }
+    a.player.duration_ms()
+}
+
+/// Shows the waveform of a song that was asked for.
+fn App.show_wave(mut a: App, id: str) {
+    a.wave = a.waves.of(id)
+    a.waves.missing = a.wave.is_empty()
+    a.waves.waited = 0
+}
+
+/// A waveform has come from one of the workers. An empty one means that the song can't be read.
+fn App.hear_wave(mut a: App, id: str, parts: [f32]) needs { sql.Db } fails { sql.Error } {
+    let _ = a.waves.out.remove(id)
+    if parts.is_empty() { let _ = a.waves.failed.insert(id.clone()); return }
+    let heights = ownplayer.waves.pack(parts)
+    if a.track(id) is .Some(s) { ownplayer.waves.save(id, s.size, heights)? }
+    let _ = a.waves.known.insert(id.clone(), heights)
+    if a.playing_id() == .Some(id.clone()) && a.waves.missing { a.show_wave(id) }
+}
+
+/// Has a song unpacked and drawn before anybody asks to hear it.
+fn App.make_ready(a: App, id: str, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) {
+    if a.playing_id() == .Some(id.clone()) || a.player.loading is .Some(_) { return }
+    let .Some(s) = a.track(id) else { return }
+    if s.duration_ms > LONGEST_AHEAD_MS { return }
+    let _ = decode.send(ownplayer.worker.DecodeJob { id: id.clone(), path: s.path.clone(), play: false, draw: !a.waves.known.contains(id) })
+}
+
+/// The song that follows when nobody chooses another.
+fn App.make_next_ready(a: App, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) {
+    if a.player.queue.at is .Some(i) && a.player.queue.ids.get_cloned(i + 1) is .Some(id) { a.make_ready(id, decode) }
+}
+
+/// Gives the worker its next songs: those in sight first, as they are the likeliest to be played, and then those
+/// played last.
+fn App.tend_waves(mut a: App) {
+    if a.is_starting() { a.waves.waited += 1; return }
+    if a.scanning is .Some(_) || a.waves.out.len() >= SKETCHES { return }
+    if a.waves.waiting.is_empty() && a.waves.changed {
+        a.waves.changed = false
+        let all: Vec<(u64, str)> = [(t.played, t.id.clone()) for t in a.tracks if a.is_undrawn(t)]
+        all.sort_by { x, y => x.0.cmp(y.0) }
+        a.waves.waiting = [x.1.clone() for x in all]
+    }
+    if !a.waves.waiting.is_empty() && a.at.is_table() {
+        let seen = a.list.shown()
+        for r in seen.first..std.num.min(seen.end, a.shown.len()) {
+            if a.waves.out.len() >= SKETCHES { return }
+            a.sketch(a.shown[r])
+        }
+    }
+    while a.waves.out.len() < SKETCHES && move (try a.waves.waiting.pop()) is .Ok(id) {
+        let .Some(i) = a.place_of(id) else { continue }
+        a.sketch(i)
+    }
+}
+
+priv fn App.sketch(mut a: App, i: u64) {
+    let s: view ownplayer.track.Track = a.tracks[i]
+    if !a.is_undrawn(s) { return }
+    let id = s.id.clone()
+    a.waves.jobs.push(ownplayer.worker.SketchJob { id: id.clone(), path: s.path.clone(), duration_ms: s.duration_ms })
+    let _ = a.waves.out.insert(id)
+}
+
+priv fn App.is_undrawn(a: App, s: ownplayer.track.Track) -> bool {
+    s.duration_ms > 0 && s.duration_ms <= LONGEST_AHEAD_MS && !a.waves.known.contains(s.id) && !a.waves.failed.contains(s.id) && !a.waves.out.contains(s.id)
+}

@@ -124,14 +124,22 @@ priv fn picture(mut v: ui.View<Msg>, key: str, a: App, image: ui.ImageId, song: 
         }
         return
     }
-    let t: view ownplayer.track.Track = a.tracks[song]
-    let name: str = if t.album == ownplayer.track.UNKNOWN_ALBUM { t.artist.clone() } else { t.album.clone() }
-    let (light, dark) = sleeve(name)
+    let (light, dark) = sleeve_of(a.tracks[song])
     let st = v.style(ui.Style { radius, gradient: .Some(ui.Gradient { from: ownplayer.themes.ink(light), to: ownplayer.themes.ink(dark), vertical: true }) })
     v.row(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, align: .Center, justify: .Center, style: st }) { mut v =>
         v.decorative()
         icon(mut v, "disc", .Disc, size * 0.5, ui.Color.from_rgb(0xffffff, 0.5))
     }
+}
+
+/// The light and the dark colour of the plain sleeve of a song's album.
+priv fn sleeve_of(t: ownplayer.track.Track) -> (u32, u32) { sleeve(if t.album == ownplayer.track.UNKNOWN_ALBUM { t.artist } else { t.album }) }
+
+/// What that sleeve comes to from afar.
+fn plain_tone(t: ownplayer.track.Track) -> u32 {
+    let (light, dark) = sleeve_of(t)
+    // Half of each, channel by channel.
+    ((light & 0xfefefe) >> 1) + ((dark & 0xfefefe) >> 1)
 }
 
 /// A light and a dark colour that a name always gets.
@@ -255,7 +263,7 @@ fn field(mut v: ui.View<Msg>, key: str, label: str, value: str, w: ui.Sizing, t:
 
 /// The song's loudness from start to end, played part in the accent. Dragging it seeks.
 fn wave_bar(mut v: ui.View<Msg>, key: str, a: App, width: f32, high: f32, t: ownplayer.themes.Theme) {
-    let total = a.player.duration_ms()
+    let total = a.length_ms()
     let at = ui.clamp01(a.scrub ?? (if total == 0 { 0.0 } else { a.position_ms.to_f32() / total.to_f32() }))
     let n = std.num.clamp((width / 5.0).to_u64(), 1, ownplayer.waveform.PARTS)
     let parts = if total == 0 { Vec.filled(n, 0.0) } else { ownplayer.waveform.bars(a.wave, n) }

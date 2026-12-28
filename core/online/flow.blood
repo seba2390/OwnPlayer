@@ -40,6 +40,15 @@ pub fn current(steps: [Step], now_ms: u64) -> u64 {
     at
 }
 
+/// The word that is being sung at `now_ms`. It stays that until the next one begins, and a while after the last.
+pub fn word_at(s: Step, now_ms: u64) -> Option<u64> {
+    let at: Option<u64> = .None
+    for k in 0..s.words.len() { if s.words[k].at_ms <= now_ms { at = .Some(k) } }
+    if at == .Some(s.words.len().saturating_sub(1)) && now_ms > s.end_ms + LINGER_MS { .Some(s.words.len()) } else { at }
+}
+
+const LINGER_MS: u64 = 500
+
 /// How much of what lies between two times has passed, from 0 to 1.
 pub fn passed(from_ms: u64, to_ms: u64, now_ms: u64) -> f32 {
     if now_ms >= to_ms { 1.0 } else if now_ms <= from_ms { 0.0 } else { (now_ms - from_ms).to_f32() / (to_ms - from_ms).to_f32() }

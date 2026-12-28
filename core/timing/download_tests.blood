@@ -1,0 +1,60 @@
+namespace ownplayer.timing.download
+
+const WHOLE: str = "a file that is longer than one part of it"
+
+/// Serves `WHOLE` by the range that is asked for, `most` bytes at a time.
+layer ownplayer.online.web.Web.Ranges(most: u64): ownplayer.online.web.Web {
+    fn get(ask: ownplayer.online.web.Ask) -> ownplayer.online.web.Answer fails { ownplayer.online.web.Unreachable } {
+        let range = ask.headers[0].1["bytes=".len()..ask.headers[0].1.len()].clone()
+        let from: u64 = std.num.parse_u64(range.split("-")[0]) ?? 0
+        ownplayer.online.web.Answer { status: 206, body: std.bytes.of_str(WHOLE[from..std.num.min(from + most, WHOLE.len())]) }
+    }
+}
+
+/// Writes the files an archive is said to have.
+layer Unpacker.Pretend: Unpacker needs { std.sys.Fs } {
+    fn unpack(archive: str, into: str) fails { Broken } {
+        try {
+            let text = std.sys.Fs.read_text(archive)?
+            std.sys.Fs.make_dir_all("$into/in")?
+            std.sys.Fs.write("$into/in/a", std.bytes.of_str(text))?
+        } catch { _ => fail Broken { why: "no" } }
+    }
+}
+
+priv fn package(sha256: str) -> Package { Package { url: "https://a.org/f", sha256: sha256.clone(), bytes: WHOLE.len(), files: [("in/a", "b")] } }
+
+priv fn hash() -> str {
+    let h = std.crypto.Sha256.new()
+    h.update(std.bytes.of_str(WHOLE))
+    std.enc.hex_32(h.finish())
+}
+
+test "a download goes on where it was broken off, and is opened once it is whole" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs } { provide { ownplayer.online.web.Web.Ranges(10), Unpacker.Pretend } {
+        let all = [package(hash())]
+        assert !fetch(all, "/d", |n: u64| -> bool { n < 20 })?
+        assert !is_here(all[0], "/d")
+        let seen: Vec<u64> = []
+        assert fetch(all, "/d", |n: u64| -> bool { seen.push(n); true })?
+        assert seen[0] == 20 && seen[seen.len() - 1] == WHOLE.len()
+        assert std.sys.Fs.read_text("/d/b")? == WHOLE && std.sys.Fs.list("/d")?.len() == 1
+        // Everything is here, so nothing is asked for.
+        assert fetch(all, "/d", |n: u64| -> bool { n == WHOLE.len() })?
+    } }
+}
+
+test "a damaged download is thrown away" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs } { provide { ownplayer.online.web.Web.Ranges(100), Unpacker.Pretend } {
+        assert (try fetch([package("0".repeat(64))], "/d", |_n: u64| -> bool { true })) is .Err(_)
+        assert std.sys.Fs.list("/d")?.is_empty()
+    } }
+}
+
+test "each kind of computer gets its own library and the same model" {
+    let .Some(mac) = packages(.MacOs, .Aarch64) else { assert false; return }
+    let .Some(linux) = packages(.Linux, .X86_64) else { assert false; return }
+    assert mac[0].url != linux[0].url && mac[1] == linux[1] && size(mac) > 300_000_000
+    assert packages(.MacOs, .X86_64) is .None
+    for p in mac { assert p.sha256.len() == 64 && p.url.starts_with("https://") }
+}

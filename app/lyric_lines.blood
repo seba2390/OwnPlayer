@@ -1,5 +1,5 @@
-/// The lyrics beside the cover in the full-screen player. Colour runs through each word as it is sung, the line
-/// being sung is large, and the song glides upward.
+/// The lyrics beside the cover in the full-screen player. The word being sung is lit, the line it is in is large, and
+/// the song glides upward.
 namespace ownplayer.app
 
 /// Lines of lyrics without times that are shown at once.
@@ -12,6 +12,11 @@ const STAND: f32 = 0.3
 /// The height at the foot that is for moving the lyrics, and over how much of the edges a line fades.
 const FOOT: f32 = 28.0
 const EDGE_SPACE: f32 = 40.0
+/// Room at the left for the patch behind a line's first word, and how far that reaches past the word.
+const INSET: f32 = 10.0
+const PATCH_OVER: f32 = 8.0
+/// How the eye is led from one word to the next.
+const GLIDE: motion.Token = motion.Token { enter: motion.Spring { duration: 0.16, bounce: 0.0 }, exit: motion.Spring { duration: 0.16, bounce: 0.0 } }
 /// Lines drawn before and after the one being sung. More would not fit.
 const BEFORE: u64 = 4
 const AFTER: u64 = 8
@@ -39,6 +44,7 @@ priv fn still(a: App, t: ownplayer.themes.Theme, w: f32, mut v: ui.View<Msg>) {
     let from = std.num.min(a.shown_ms() * (last + 1) / std.num.max(a.player.duration_ms(), 1), last)
     v.col("words", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 18.0 }) { mut v =>
         for i in from..std.num.min(from + LYRIC_LINES, text.len()) { paragraph(mut v, "line${i}", text[i], w, 28.0 * a.prefs.lyrics.scale(), ui.FACE_BOLD, t.text) }
+        v.row("credits", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v => credits(a, t, mut v); exactness(a, t, mut v) }
     }
 }
 
@@ -56,7 +62,7 @@ priv fn flow(a: App, t: ownplayer.themes.Theme, w: f32, h: f32, mut v: ui.View<M
     let eye = if t.calm { at.to_f32() } else { v.spring("eye ${a.online.singing.song}", at.to_f32(), motion.SETTLE) }
     let from = std.f32.floor(std.num.max(eye, 0.0)).to_u64().saturating_sub(BEFORE)
     let to = std.num.min(std.f32.ceil(std.num.max(eye, 0.0)).to_u64() + AFTER, steps.len())
-    let rows = [wrap(steps[n], w, kind, mut v) for n in from..to]
+    let rows = [wrap(steps[n], w - INSET * 2.0, kind, mut v) for n in from..to]
     // A line of many rows is drawn smaller if it would be higher than the place.
     let sizes: Vec<f32> = []
     for k in 0..rows.len() { sizes.push(std.num.min(AWAY + (1.0 - AWAY) * near(from + k, eye), (h - FOOT - EDGE_SPACE) / (rows[k].len().to_f32() * kind.row))) }
@@ -79,7 +85,7 @@ priv fn flow(a: App, t: ownplayer.themes.Theme, w: f32, h: f32, mut v: ui.View<M
             let high = rows[k].len().to_f32() * kind.row
             // No line is cut off at an edge. It fades out before it gets there.
             let below = h - FOOT - top - high * sizes[k]
-            let edge = std.num.max(ui.clamp01(std.num.min(top, below) / EDGE_SPACE), near(n, eye))
+            let edge = edge_of(top, below, near(n, eye), n < at)
             if edge == 0.0 { continue }
             v.col("place${n}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
                 let g = lit(mut v, "line")
@@ -90,18 +96,53 @@ priv fn flow(a: App, t: ownplayer.themes.Theme, w: f32, h: f32, mut v: ui.View<M
                 }
             }
         }
-        if h > 420.0 { timing(a, t, mut v) }
+        foot(a, t, h > 420.0, mut v)
     }
+}
+
+/// How much of a line shows this close to the edges. The one being sung shows whole. A tall one that has been
+/// sung can't rise above the top, so it is gone before it would stand still under the next.
+fn edge_of(top: f32, below: f32, near: f32, sung: bool) -> f32 {
+    let held = if sung { std.num.min(near, ui.clamp01(1.0 + top / (2.0 * EDGE_SPACE))) } else { near }
+    std.num.max(ui.clamp01(std.num.min(top, below) / EDGE_SPACE), held)
 }
 
 /// Where the line being sung starts, which is higher up when it is so tall that it wouldn't fit.
 fn stand_of(tall: f32, h: f32) -> f32 { std.num.max(std.num.min(h * STAND, h - FOOT - EDGE_SPACE - tall), 0.0) }
 
+/// Who the words are from, where that is to be said, and a way to move them.
+priv fn foot(a: App, t: ownplayer.themes.Theme, roomy: bool, mut v: ui.View<Msg>) {
+    v.row("foot", ui.Box { w: .Fill, h: .Fill, gap: 16.0, align: .End }) { mut v =>
+        credits(a, t, mut v)
+        exactness(a, t, mut v)
+        v.space()
+        if roomy { timing(a, t, mut v) }
+    }
+}
+
+priv fn credits(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let .Found { it } = a.online.singing.words else { return }
+    for i in 0..it.credit.len() {
+        let c = it.credit[i].clone()
+        link(mut v, "credit$i", if i == 0 { t.put("Lyrics from {1}", [c.0]) } else { t.put("sent in by {1}", [c.0]) }, 190.0, 13.0, ui.FACE_REGULAR, t.soft, t, .Online { step: .Visit { url: c.1 } })
+    }
+}
+
+/// Where the words have no times of their own, an offer to find them, and how far that is.
+priv fn exactness(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let .Some(size) = a.timing.size else { return }
+    let .Found { it } = a.online.singing.words else { return }
+    if ownplayer.online.lyrics.is_worded(it.synced) || !a.online.singing.times.timed.is_empty() { return }
+    if !a.timing.on { link(mut v, "exact", if a.timing.here { t.tr("Time every word exactly") } else { t.put("Time every word exactly ({1} download)", [t.size(size)]) }, 330.0, 13.0, ui.FACE_SEMIBOLD, t.accent_text, t, .Timing { step: .Switch { on: true } }); return }
+    if a.timing.trouble is .Some(_) { return }
+    let said = if a.timing.fetching is .Some(f) { t.put("Downloading {1} of {2}", [t.size(f.0), t.size(f.1)]) } else if a.timing.busy == .Some(a.online.singing.song.clone()) { t.tr("Finding when each word is sung") } else { return }
+    words(mut v, "exact", said, .Hug, 13.0, ui.FACE_REGULAR, t.soft)
+}
+
 /// For a song whose words come too soon or too late, at the foot of them.
 priv fn timing(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let song = a.online.singing.song.clone()
-    v.row("timing", ui.Box { w: .Fill, h: .Fill, gap: 16.0, align: .End }) { mut v =>
-        v.space()
+    v.row("timing", ui.Box { w: .Hug, h: .Hug, gap: 16.0, align: .End }) { mut v =>
         words(mut v, "how", if a.online.singing.shift_ms == 0 { t.tr("Lyrics out of time?") } else { shift_said(a.online.singing.shift_ms, t) }, .Hug, 13.0, ui.FACE_REGULAR, t.soft)
         link(mut v, "earlier", t.tr("Earlier"), 80.0, 13.0, ui.FACE_SEMIBOLD, t.text, t, .Online { step: .Shift { song: song.clone(), by_ms: SHIFT_STEP_MS } })
         link(mut v, "later", t.tr("Later"), 80.0, 13.0, ui.FACE_SEMIBOLD, t.text, t, .Online { step: .Shift { song, by_ms: -SHIFT_STEP_MS } })
@@ -137,28 +178,65 @@ priv fn wrap(s: ownplayer.online.flow.Step, w: f32, kind: Type, mut v: ui.View<M
 
 priv fn word_w(text: str, kind: Type, mut v: ui.View<Msg>) -> f32 { std.f32.ceil(v.measure_text(text, face(kind.pt, ui.FACE_BOLD))) }
 
-/// A line word by word, or lit all at once. `now` is there while it is sung, and `fresh` is how much of its colour is left after that.
+/// How the words of a line look: before they are sung, after that, and while they are. `next` is the rest of the
+/// word being sung, which has to be read on the patch.
+priv struct Inks { coming: ui.StyleId, next: ui.StyleId, past: ui.StyleId, now: ui.StyleId }
+
+/// A line word by word, or lit all at once. `now` is there while it is sung, and `fresh` is how much of its colour
+/// is left after that. The word being sung has the accent's colour running through it, stands out a little, and a
+/// light patch glides from each one to the next, so the eye can follow.
 priv fn line_of(s: ownplayer.online.flow.Step, rows: [(u64, u64)], now: Option<u64>, fresh: f32, by_word: bool, kind: Type, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    let pale = ui.Color.mix_srgb(ownplayer.themes.ink(t.side_bottom), ownplayer.themes.ink(t.soft), 0.66)
-    let full = ownplayer.themes.ink(t.accent_text)
-    let under = v.style(ui.Style { font: face(kind.pt, ui.FACE_BOLD), color: .Some(pale) })
-    let over = v.style(ui.Style { font: face(kind.pt, ui.FACE_BOLD), color: .Some(if now is .Some(_) { full } else { ui.Color.with_alpha(full, fresh) }) })
-    let clip = v.style(ui.Style { clip_children: true })
+    let font = face(kind.pt, ui.FACE_BOLD)
+    let pale = ui.Color.mix_srgb(ownplayer.themes.ink(t.side_bottom), ownplayer.themes.ink(t.soft), 0.6)
+    let full = ownplayer.themes.ink(if by_word { t.text } else { t.accent_text })
+    let inks = Inks {
+        coming: v.style(ui.Style { font, color: .Some(pale) })
+        next: v.style(ui.Style { font, color: .Some(ui.Color.mix_srgb(pale, ownplayer.themes.ink(t.text), 0.4)) })
+        past: v.style(ui.Style { font, color: .Some(if now is .Some(_) { full } else { ui.Color.mix_srgb(pale, full, fresh) }) })
+        now: v.style(ui.Style { font, color: .Some(ownplayer.themes.ink(t.accent_text)) })
+    }
+    let at = if by_word && now is .Some(ms) { ownplayer.online.flow.word_at(s, ms) } else { Option<u64>.None }
     for r in 0..rows.len() {
-        v.row_ix(r, ui.Box { w: .Fill, h: .Fixed { pt: kind.row } }) { mut v =>
-            for k in rows[r].0..rows[r].1 {
-                let word: view ownplayer.online.lyrics.Word = s.words[k]
-                let wide = word_w(word.text, kind, mut v)
-                let sung: f32 = if now is .Some(_) && !by_word { 1.0 } else if now is .Some(ms) { ownplayer.online.flow.passed(word.at_ms, word.end_ms, ms) } else if fresh > 0.0 { 1.0 } else { 0.0 }
-                v.stack("w${k}", ui.Box { w: .Fixed { pt: wide + kind.space }, h: .Fill }) { mut v =>
-                    v.text_box("under", word.text, .Fixed { pt: wide + 1.0 }, .Fill, under)
-                    if sung > 0.0 {
-                        v.row("sung", ui.Box { w: .Fixed { pt: wide * sung + 1.0 }, h: .Fill, style: clip }) { mut v =>
-                            v.decorative()
-                            v.text_box("over", word.text, .Fixed { pt: wide + 1.0 }, .Fill, over)
-                        }
-                    }
+        v.stack_ix(r, ui.Box { w: .Fill, h: .Fixed { pt: kind.row } }) { mut v =>
+            if at is .Some(k) && k >= rows[r].0 && k < rows[r].1 {
+                let x: f32 = 0.0
+                for i in rows[r].0..k { x += word_w(s.words[i].text, kind, mut v) + kind.space }
+                patch(x, word_w(s.words[k].text, kind, mut v), kind, t, mut v)
+            }
+            v.row("words", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: INSET, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                for k in rows[r].0..rows[r].1 {
+                    let is_past = if now is .Some(_) && by_word { at is .Some(i) && k < i } else { now is .Some(_) || fresh > 0.0 }
+                    let sung = if at == .Some(k) && now is .Some(ms) { Option<f32>.Some(ownplayer.online.flow.passed(s.words[k].at_ms, s.words[k].end_ms, ms)) } else { Option<f32>.None }
+                    word_of(s.words[k].text, k, sung, is_past, inks, kind, t, mut v)
                 }
+            }
+        }
+    }
+}
+
+/// The patch behind the word being sung.
+priv fn patch(x: f32, wide: f32, kind: Type, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let left = if t.calm { x } else { v.spring("left", x, GLIDE) }
+    let w = if t.calm { wide } else { v.spring("wide", wide, GLIDE) }
+    v.row("patch", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: std.num.max(left + INSET - PATCH_OVER, 0.0), top: 1.0, right: 0.0, bottom: 1.0 } }) { mut v =>
+        v.decorative()
+        let st = v.style(ui.Style { radius: kind.pt * 0.24, bg: .Some(ownplayer.themes.ink(t.accent).with_alpha(if t.dark { 0.16 } else { 0.18 })) })
+        v.rect("ground", ui.Box { w: .Fixed { pt: w + PATCH_OVER * 2.0 }, h: .Fill, style: st })
+    }
+}
+
+/// One word. `sung` is there for the one being sung: how much of it has been.
+priv fn word_of(text: str, k: u64, sung: Option<f32>, is_past: bool, inks: Inks, kind: Type, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let wide = word_w(text, kind, mut v)
+    let out = if t.calm { 0.0 } else { v.spring("out$k", if sung is .Some(_) { 1.0 } else { 0.0 }, GLIDE) }
+    let st = v.style(ui.Style { scale: 1.0 + 0.05 * out })
+    v.stack("w${k}", ui.Box { w: .Fixed { pt: wide + kind.space }, h: .Fill, style: st }) { mut v =>
+        v.text_box("under", text, .Fixed { pt: wide + 1.0 }, .Fill, if is_past { inks.past } else if sung is .Some(_) { inks.next } else { inks.coming })
+        if sung is .Some(part) && part > 0.0 {
+            let clip = v.style(ui.Style { clip_children: true })
+            v.row("sung", ui.Box { w: .Fixed { pt: wide * part + 1.0 }, h: .Fill, style: clip }) { mut v =>
+                v.decorative()
+                v.text_box("over", text, .Fixed { pt: wide + 1.0 }, .Fill, inks.now)
             }
         }
     }

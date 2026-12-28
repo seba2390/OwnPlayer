@@ -1,7 +1,9 @@
-/// What the equalizer page's controls do.
+/// What the equalizer's controls do.
 namespace ownplayer.app
 
 pub enum Tuning {
+    /// Opens the equalizer, or closes it.
+    Show { on: bool }
     Switch
     Band { index: u64, ratio: f32, done: bool }
     Preamp { ratio: f32, done: bool }
@@ -27,6 +29,13 @@ fn place_of(gain: f32) -> f32 { gain / ownplayer.equalizer.MAX_DB / 2.0 + 0.5 }
 fn App.tune(mut a: App, move step: Tuning) needs { sql.Db, ownplayer.output.AudioOut, std.sys.Fs } fails { sql.Error, ownplayer.output.Error } {
     let settled = true
     match move step {
+        .Show { on } => {
+            a.equalizing = on
+            if on { a.devices.open = false }
+            a.player.tuning = on
+            if !on { a.naming = .None }
+            return
+        }
         .Switch => a.presets.now.on = !a.presets.now.on
         .Band { index, ratio, done } => { a.presets.now.gains_db[index] = gain_at(ratio); settled = done }
         .Preamp { ratio, done } => { a.presets.now.preamp_db = gain_at(ratio); settled = done }
@@ -38,8 +47,8 @@ fn App.tune(mut a: App, move step: Tuning) needs { sql.Db, ownplayer.output.Audi
         .SaveAs => if a.naming is .Some(name) {
             match try a.presets.save_as(name) {
                 .Ok(_) => a.naming = .None
-                .Err(.NoName) => { a.say(a.theme.tr("Give the preset a name first.")); return }
-                .Err(.Full) => { a.say(a.theme.put("There is room for {1} presets. Delete one first.", ["${ownplayer.presets.MAX_CUSTOM}"])); return }
+                .Err(.NoName) => { a.say(a.theme.tr("Give the profile a name first.")); return }
+                .Err(.Full) => { a.say(a.theme.put("There is room for {1} profiles. Delete one first.", ["${ownplayer.presets.MAX_CUSTOM}"])); return }
             }
         }
     }

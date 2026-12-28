@@ -139,6 +139,8 @@ pub struct Online {
     pub running: bool = false
     /// An order the pass has yet to follow: the look-ups already under way finish first.
     pub leaving: Option<ownplayer.online.worker.Order> = .None
+    /// Whether the worker is still ending a pass that was stopped. The next one starts when it is done.
+    pub stopping: bool = false
     /// Artists without a biography that a deeper search may help. Asked about after a pass.
     pub without_bio: u64 = 0
     pub form: Forms = Forms {}
@@ -189,7 +191,7 @@ fn site_key(s: ownplayer.online.lyrics.Site) -> str {
 }
 
 /// Whether an answer may still be on its way.
-fn Online.is_busy(o: Online) -> bool { o.running || o.singing.words is .Looking || o.person.profile is .Looking || o.form.is_waiting() }
+fn Online.is_busy(o: Online) -> bool { o.running || o.stopping || o.singing.words is .Looking || o.person.profile is .Looking || o.form.is_waiting() }
 
 const CHOSEN: str = "online.chosen"
 
@@ -209,7 +211,7 @@ fn App.open_online(mut a: App) needs { sql.Db } fails { sql.Error } {
 /// Gives the workers what they were asked for.
 pub fn App.send_online(mut a: App, quick: std.sync.Channel<ownplayer.online.worker.Quick>, passes: std.sync.Channel<ownplayer.online.worker.Pass>, orders: std.sync.Channel<ownplayer.online.worker.Order>) {
     for q in move std.mem.take(mut a.online.ask) { let _ = quick.send(move q) }
-    for p in move std.mem.take(mut a.online.start) { let _ = passes.send(move p) }
+    if !a.online.stopping { for p in move std.mem.take(mut a.online.start) { let _ = passes.send(move p) } }
     for o in move std.mem.take(mut a.online.orders) { let _ = orders.send(move o) }
 }
 
@@ -460,7 +462,7 @@ fn App.do_online(mut a: App, move step: OnlineStep) needs { sql.Db, std.sys.Cloc
         .FillDetails => { a.online.wanted = true; a.online.retries = 0; a.fill(.Details)? }
         .Skip => if a.online.current() is .Some(which) { a.skip(which) }
         .SkipKind { kind } => a.skip(kind)
-        .Stop => if a.online.running && !(a.online.leaving is .Some(.Stop)) { a.online.orders.push(.Stop); a.online.leaving = .Some(.Stop) }
+        .Stop => a.stop_pass()
         .Tick { source } => if a.online.asking is .Some(q) {
             let next = q
             for i in 0..SOURCES.len() { if SOURCES[i] == source { next.ticks[i] = !next.ticks[i] } }
@@ -482,7 +484,7 @@ fn App.do_online(mut a: App, move step: OnlineStep) needs { sql.Db, std.sys.Cloc
             if q.first { a.online.on = [false; 7]; a.keep_choice()? }
         }
         .Wait => {}
-        .CloseStrip => { a.online.told = false; a.filter() }
+        .CloseStrip => a.put_strip_away()
         .Fold { on } => { a.online.folded = on; a.filter() }
         .Shift { song, by_ms } => a.shift_lyrics(song, by_ms)?
         .Deeper => { a.online.without_bio = 0; a.fill(.Deeper)? }
@@ -493,9 +495,22 @@ fn App.do_online(mut a: App, move step: OnlineStep) needs { sql.Db, std.sys.Cloc
     }
 }
 
+/// Ends the pass at once, as far as the listener can see. The worker lets go of what it was waiting for on its own.
+priv fn App.stop_pass(mut a: App) {
+    if !a.online.running { return }
+    // One that hasn't gone to the worker yet never will.
+    if a.online.start.is_empty() { a.online.orders = [.Stop]; a.online.stopping = true } else { a.online.start = [] }
+    a.online.running = false
+    a.online.leaving = .None
+    a.online.doing = []
+    a.online.wanted = false
+    a.online.cut_short = 0
+    a.put_strip_away()
+}
+
 /// Has the pass leave out what is left of one kind.
 priv fn App.skip(mut a: App, which: ownplayer.online.worker.Step) {
-    if !a.online.running || a.online.leaving is .Some(_) || !a.online.steps.any({ s => s.step == which && !s.ended }) { return }
+    if !a.online.running || a.online.stopping || a.online.leaving is .Some(_) || !a.online.steps.any({ s => s.step == which && !s.ended }) { return }
     a.online.orders.push(.Skip { step: which })
     a.online.leaving = .Some(.Skip { step: which })
 }
@@ -696,7 +711,8 @@ fn App.album_named(a: App, g: ownplayer.browse.Group) -> ownplayer.online.albums
 /// Keeps what a worker found and shows it where it belongs.
 fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let now = seconds()
-    if a.online.running && has_found(item) is .Some(which) { for i in 0..a.online.steps.len() { if a.online.steps[i].step == which { a.online.steps[i].found += 1 } } }
+    if a.online.stopping && a.hear_stopped(item) { return }
+    if a.online.running && !a.online.stopping && has_found(item) is .Some(which) { for i in 0..a.online.steps.len() { if a.online.steps[i].step == which { a.online.steps[i].found += 1 } } }
     match move item {
         .Lyrics { id, words, own, partly } => a.hear_lyrics(id, words, own, partly, now)?
         .Facts { key, ids, facts, years, checked } => {
@@ -743,7 +759,7 @@ fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs {
                     }
                     ownplayer.online.store.save_profile(it.profile, it.cut_short, now)?
                     if it.brief { ownplayer.online.store.complete_later(artist)? }
-                    if it.cut_short && a.online.running { a.online.cut_short += 1 }
+                    if it.cut_short && a.online.running && !a.online.stopping { a.online.cut_short += 1 }
                     if here { a.online.person.profile = if it.profile.has_story() || !it.profile.releases.is_empty() { .Found { it: it.profile.clone() } } else { .Nothing } }
                 }
                 .Nothing => if here { a.online.person.profile = .Nothing }
@@ -779,7 +795,7 @@ fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs {
         .Ended => {
             a.online.running = false
             a.online.doing = []
-            if a.online.cut_short > 0 && !(a.online.leaving is .Some(.Stop)) && a.online.retries < RETRY_S.len() {
+            if a.online.cut_short > 0 && a.online.retries < RETRY_S.len() {
                 a.online.again_at = now + RETRY_S[a.online.retries]
                 a.online.retries += 1
             }
@@ -790,6 +806,20 @@ fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs {
             a.online.wanted = false
             a.filter()
         }
+    }
+}
+
+/// While a stopped pass ends, how far it is no longer matters. True when `item` was only about that.
+priv fn App.hear_stopped(mut a: App, item: ownplayer.online.worker.Found) -> bool {
+    match item {
+        .Begun { .. } | .Over { .. } | .StepEnded { .. } => true
+        .Ended => {
+            a.online.stopping = false
+            // What it found until then shows everywhere.
+            a.lay_over()
+            true
+        }
+        _ => false
     }
 }
 

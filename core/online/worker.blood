@@ -235,14 +235,14 @@ priv fn Halt.count(h: Halt, s: Step, failed: bool) {
 /// Says that something is being looked up, unless the step is to end. Whoever gets true calls `over` in the end.
 priv fn Halt.begin(h: Halt, s: Step, id: str, name: str, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) -> bool {
     if h.failed(s) >= PATIENCE || !h.lets(s, orders, news) { return false }
-    tell(news, .Begun { step: s, id: id.clone(), name: name.clone() })
+    h.tell(news, .Begun { step: s, id: id.clone(), name: name.clone() })
     true
 }
 
 /// `asked` is false when nobody could be asked.
 priv fn Halt.over(h: Halt, s: Step, id: str, asked: bool, news: std.sync.Channel<ownplayer.worker.News>) {
     h.count(s, !asked)
-    tell(news, .Over { step: s, id: id.clone() })
+    h.tell(news, .Over { step: s, id: id.clone() })
 }
 
 const STOP: u64 = 1 << 63
@@ -252,16 +252,29 @@ priv fn Step.bit(s: Step) -> u64 {
 }
 
 priv fn Halt.hear(h: Halt, orders: std.sync.Channel<Order>) {
-    while orders.try_recv() is .Ok(o) { let _ = std.sync.Atomic.fetch_or(h.bits, match o { .Stop => STOP, .Skip { step } => step.bit() }, .SeqCst) }
+    while orders.try_recv() is .Ok(o) { h.note(o) }
 }
 
-/// Reads what was ordered since, and says whether `s` is to go on.
-priv fn Halt.lets(h: Halt, s: Step, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) -> bool {
-    h.hear(orders)
+priv fn Halt.note(h: Halt, o: Order) { let _ = std.sync.Atomic.fetch_or(h.bits, match o { .Stop => STOP, .Skip { step } => step.bit() }, .SeqCst) }
+
+/// Whether `s` is to go on. `listen` is the one that reads the orders, so that none is missed.
+priv fn Halt.lets(h: Halt, s: Step, _orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) -> bool {
     std.sync.Atomic.load(h.bits, .SeqCst) & (STOP | s.bit()) == 0 && !news.is_closed()
 }
 
 priv fn Halt.stopped(h: Halt) -> bool { std.sync.Atomic.load(h.bits, .SeqCst) & STOP != 0 }
+
+/// Tells what the pass found and how far it is. After a stop nobody hears of it: a look-up that was cut off may seem to have
+/// found nothing.
+priv fn Halt.tell(h: Halt, news: std.sync.Channel<ownplayer.worker.News>, move f: Found) { if !h.stopped() { tell(news, f) } }
+
+/// Notes each order as it comes, until one says to stop.
+priv fn Halt.listen(h: Halt, orders: std.sync.Channel<Order>) {
+    while !h.stopped() {
+        let .Ok(o) = try orders.recv() else { return }
+        h.note(o)
+    }
+}
 
 /// Runs until `jobs` closes.
 pub fn library(jobs: std.sync.Channel<Pass>, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ownplayer.online.web.Web } {
@@ -278,6 +291,12 @@ priv fn run(p: Pass, orders: std.sync.Channel<Order>, news: std.sync.Channel<own
     let halt = Halt.new()
     // Orders given already count for every lane, whichever starts first.
     halt.hear(orders)
+    if halt.stopped() { return }
+    // Whichever ends first cancels the other. A cancelled look-up doesn't wait for its site any more.
+    race { look_up_all(p, halt, orders, news), halt.listen(orders) }
+}
+
+priv fn look_up_all(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ownplayer.online.web.Web } {
     scope {
         let albums = fork { look_up_albums(p, halt, orders, news) }
         let artists = fork { look_up_artists(p, halt, orders, news) }
@@ -317,7 +336,7 @@ priv fn look_up_albums(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, new
                 }
             }
             let bad = is_unasked(r)
-            tell(news, .Facts { key: j.key.clone(), ids: j.ids.clone(), facts: r, years, checked })
+            halt.tell(news, .Facts { key: j.key.clone(), ids: j.ids.clone(), facts: r, years, checked })
             halt.over(.Facts, j.key, !bad, news)
         }
     }
@@ -332,7 +351,7 @@ priv fn look_up_albums(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, new
             }
         }
         let bad = is_unasked(r)
-        tell(news, .Cover { key: j.key.clone(), cover: r })
+        halt.tell(news, .Cover { key: j.key.clone(), cover: r })
         halt.over(.Covers, j.key, !bad, news)
     }
     let _ = std.sync.Mutex.into_inner(move seen)
@@ -341,7 +360,7 @@ priv fn look_up_albums(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, new
         if !halt.begin(.Fixes, s.id, s.song.title, orders, news) { return }
         let r: Got<Vec<ownplayer.online.fixes.Fix>> = match try ownplayer.online.fixes.check(s.song) { .Ok(all) => if all.is_empty() { .Nothing } else { .Found { it: all } }, .Err(_) => .Unasked }
         let bad = is_unasked(r)
-        tell(news, .Fixed { id: s.id.clone(), fixes: r })
+        halt.tell(news, .Fixed { id: s.id.clone(), fixes: r })
         halt.over(.Fixes, s.id, !bad, news)
     }
 }
@@ -356,7 +375,7 @@ priv fn read_firsts(jobs: [AlbumJob], halt: Halt, orders: std.sync.Channel<Order
     let out = Firsts { albums: Map.new(), songs: Map.new(), asked: Set.new() }
     if jobs.is_empty() || halt.failed(.Facts) >= PATIENCE || !halt.lets(.Facts, orders, news) { return out }
     let these: Vec<ownplayer.online.albums.Album> = [j.album.clone() for j in jobs]
-    tell(news, .Begun { step: .Facts, id: "", name: these[0].name.clone() })
+    halt.tell(news, .Begun { step: .Facts, id: "", name: these[0].name.clone() })
     let known: Option<Vec<ownplayer.online.first.Album>> = patiently(halt, orders, news) { => (try ownplayer.online.first.albums(these)).ok() }
     if known is .Some(found) {
         // The album of each song that has to be asked about by itself.
@@ -376,7 +395,7 @@ priv fn read_firsts(jobs: [AlbumJob], halt: Halt, orders: std.sync.Channel<Order
             at = end
         }
     }
-    tell(news, .Over { step: .Facts, id: "" })
+    halt.tell(news, .Over { step: .Facts, id: "" })
     out
 }
 
@@ -409,7 +428,7 @@ priv fn look_up_artists(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, ne
         if !halt.begin(.Photos, a.id, a.name, orders, news) { return }
         let r = photo_of(a, (try pages.get(a.id)).ok())
         let bad = is_unasked(r)
-        tell(news, .Photo { artist: a.id.clone(), photo: r })
+        halt.tell(news, .Photo { artist: a.id.clone(), photo: r })
         halt.over(.Photos, a.id, !bad, news)
     }
     read_pages(.Bios, p.bios, halt, orders, news, mut pages)
@@ -418,7 +437,7 @@ priv fn look_up_artists(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, ne
         if !halt.begin(.Bios, a.id, a.name, orders, news) { return }
         let r = bio_of(a, (try pages.get(a.id)).ok(), p.keys)
         let bad = is_unasked(r)
-        tell(news, .Bio { artist: a.id.clone(), bio: r, deep: false })
+        halt.tell(news, .Bio { artist: a.id.clone(), bio: r, deep: false })
         halt.over(.Bios, a.id, !bad, news)
     }
     // Wikipedia is asked about a handful at a time. Few artists make small ones, so that several still run at once.
@@ -426,14 +445,14 @@ priv fn look_up_artists(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, ne
     step(.Profiles, (p.profiles.len() + size - 1) / size, p.profiles.len(), TOGETHER, halt, orders, news) { n =>
         let some = p.profiles[n * size..std.num.min((n + 1) * size, p.profiles.len())]
         if halt.failed(.Profiles) >= PATIENCE || !halt.lets(.Profiles, orders, news) { return }
-        tell(news, .Begun { step: .Profiles, id: "", name: some[0].0.name.clone() })
+        halt.tell(news, .Begun { step: .Profiles, id: "", name: some[0].0.name.clone() })
         let known = try ownplayer.online.gather.handful([a.0.clone() for a in some])
-        tell(news, .Over { step: .Profiles, id: "" })
+        halt.tell(news, .Over { step: .Profiles, id: "" })
         for i in 0..some.len() {
             let a = some[i].clone()
             if !halt.begin(.Profiles, a.0.id, a.0.name, orders, news) { return }
             let asked = false
-            if known is .Ok(h) && (try ownplayer.online.gather.brief(a.0, h, i, a.1)) is .Ok(it) { tell(news, .Profile { artist: a.0.id.clone(), profile: .Found { it } }); asked = true }
+            if known is .Ok(h) && (try ownplayer.online.gather.brief(a.0, h, i, a.1)) is .Ok(it) { halt.tell(news, .Profile { artist: a.0.id.clone(), profile: .Found { it } }); asked = true }
             halt.over(.Profiles, a.0.id, asked, news)
         }
     }
@@ -442,7 +461,7 @@ priv fn look_up_artists(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, ne
         if !halt.begin(.DeepBios, a.id, a.name, orders, news) { return }
         let r = got(try ownplayer.online.gather.deep_bio(a, p.keys))
         let bad = is_unasked(r)
-        tell(news, .Bio { artist: a.id.clone(), bio: r, deep: true })
+        halt.tell(news, .Bio { artist: a.id.clone(), bio: r, deep: true })
         halt.over(.DeepBios, a.id, !bad, news)
     }
 }
@@ -453,7 +472,7 @@ priv fn look_up_songs(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, news
         if !halt.begin(.Lyrics, s.id, s.song.title, orders, news) { return }
         let l = look(own_words(s.path), s.song, p.sites)
         let bad = is_unasked(l.words)
-        tell(news, .Lyrics { id: s.id.clone(), words: l.words, own: l.own, partly: l.partly })
+        halt.tell(news, .Lyrics { id: s.id.clone(), words: l.words, own: l.own, partly: l.partly })
         halt.over(.Lyrics, s.id, !bad, news)
     }
 }
@@ -465,7 +484,7 @@ priv fn step(
     if count == 0 || halt.stopped() || news.is_closed() { return }
     halt.count(which, false)
     std.tasks.for_n_unordered(count, together, one)
-    tell(news, .StepEnded { step: which, skipped: !halt.lets(which, orders, news), lost: halt.failed(which) >= std.num.min(PATIENCE, things) })
+    halt.tell(news, .StepEnded { step: which, skipped: !halt.lets(which, orders, news), lost: halt.failed(which) >= std.num.min(PATIENCE, things) })
 }
 
 /// Wikipedia answers for many artists at once, with a photo and a biography in one page.
@@ -474,9 +493,9 @@ priv fn read_pages(which: Step, artists: [ownplayer.online.artists.Artist], halt
     let at: u64 = 0
     while at < left.len() && halt.lets(which, orders, news) {
         let end = std.num.min(at + 20, left.len())
-        tell(news, .Begun { step: which, id: "", name: left[at].name.clone() })
+        halt.tell(news, .Begun { step: which, id: "", name: left[at].name.clone() })
         let found = try ownplayer.online.wikipedia.pages(left.view_of()[at..end], false)
-        tell(news, .Over { step: which, id: "" })
+        halt.tell(news, .Over { step: which, id: "" })
         let .Ok(these) = found else { return }
         for i in 0..these.len() { if these[i] is .Some(p) { let _ = pages.insert(left[at + i].id.clone(), p.clone()) } }
         at = end

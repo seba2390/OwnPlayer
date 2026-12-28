@@ -6,8 +6,8 @@ const ASK_W: f32 = 560.0
 
 /// Skip and Stop, or that one of them was pressed.
 fn orders(a: App, skip: str, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    if a.online.leaving is .Some(o) {
-        words(mut v, "leaving", if o is .Stop { t.tr("Stopping…") } else { t.tr("Skipping…") }, .Hug, 14.0, ui.FACE_SEMIBOLD, t.accent_text)
+    if a.online.leaving is .Some(_) {
+        words(mut v, "leaving", t.tr("Skipping…"), .Hug, 14.0, ui.FACE_SEMIBOLD, t.accent_text)
         return
     }
     if a.online.steps.len() > 1 { plain_button(mut v, "skip", skip, t, .Online { step: .Skip }) }

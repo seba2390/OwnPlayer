@@ -66,21 +66,23 @@ priv fn expand_mark(over: f32, mut v: ui.View<Msg>) {
 
 priv fn transport(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     v.row("transport", ui.Box { w: .Fixed { pt: 152.0 }, h: .Fixed { pt: 52.0 }, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
-        icon_button(mut v, "previous", t.tr("Previous"), .Previous, 20.0, t.text, t, .Previous)
+        tip_button(a, mut v, "previous", .Previous, .Previous, 20.0, t.text, t, .Previous)
         play_button(a, t, 52.0, mut v)
-        icon_button(mut v, "next", t.tr("Next"), .Next, 20.0, t.text, t, .Next)
+        tip_button(a, mut v, "next", .Next, .Next, 20.0, t.text, t, .Next)
     }
 }
 
 fn play_button(a: App, t: ownplayer.themes.Theme, size: f32, mut v: ui.View<Msg>) {
     // A song that is about to start has been started, as far as the listener is concerned.
     let is_on = a.player.playing || a.player.loading is .Some(_)
+    let what = if is_on { Tip.Pause } else { Tip.Play }
+    note_tip(a, mut v, v.scope_id().child("play").child("press"), what)
     v.stack("play", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
         let g = lit(mut v, "press")
         let st = feel(mut v, "press", t, ui.Style {
             corners: .Circle, bg: .Some(ownplayer.themes.ink(t.accent)), font: unseen(), scale: 1.0 + 0.05 * g
         })
-        v.button_box("press", if is_on { t.tr("Pause") } else { t.tr("Play") }, .Fill, .Fill, st, .Toggle)
+        v.button_box("press", t.tr(what.label()), .Fill, .Fill, st, .Toggle)
         centered_icon(mut v, if is_on { .Pause } else { .Play }, size * 0.42, t.on_accent)
     }
 }
@@ -93,12 +95,12 @@ fn time(mut v: ui.View<Msg>, key: str, ms: u64, align: ui.TextAlign, t: ownplaye
 priv fn output(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let q: view ownplayer.queue.Queue = a.player.queue
     v.row("output", ui.Box { w: .Fixed { pt: OUTPUT_W }, h: .Fixed { pt: 44.0 }, gap: 3.0, align: .Center, justify: .End }) { mut v =>
-        icon_button(mut v, "shuffle", if q.shuffle { t.tr("Shuffle on") } else { t.tr("Shuffle off") }, .Shuffle, 18.0, if q.shuffle { t.accent_text } else { t.soft }, t, .Shuffle)
-        let (mark, label) = match q.repeat { .Off => (Icon.Repeat, t.tr("Repeat off")), .All => (Icon.Repeat, t.tr("Repeat all")), .One => (Icon.RepeatOne, t.tr("Repeat one")) }
-        icon_button(mut v, "repeat", label, mark, 18.0, if q.repeat is .Off { t.soft } else { t.accent_text }, t, .Repeat)
-        icon_button(mut v, "queue", t.tr("Queue"), .Queue, 18.0, if a.at.page is .Queue { t.accent_text } else { t.text }, t, .Show { page: .Queue })
-        icon_button(mut v, "equalizer", t.tr("Equalizer"), .Equalizer, 18.0, if a.presets.now.is_flat() && !a.equalizing { t.text } else { t.accent_text }, t, .Equalize { step: .Show { on: !a.equalizing } })
-        icon_button(mut v, "mute", if a.player.muted { t.tr("Unmute") } else { t.tr("Mute") }, if a.player.muted { .Muted } else { .Speaker }, 18.0, t.text, t, .Mute)
+        tip_button(a, mut v, "shuffle", if q.shuffle { .ShuffleOn } else { .ShuffleOff }, .Shuffle, 18.0, if q.shuffle { t.accent_text } else { t.soft }, t, .Shuffle)
+        let (mark, what) = match q.repeat { .Off => (Icon.Repeat, Tip.RepeatOff), .All => (Icon.Repeat, Tip.RepeatAll), .One => (Icon.RepeatOne, Tip.RepeatOne) }
+        tip_button(a, mut v, "repeat", what, mark, 18.0, if q.repeat is .Off { t.soft } else { t.accent_text }, t, .Repeat)
+        tip_button(a, mut v, "queue", .ShowQueue, .Queue, 18.0, if a.at.page is .Queue { t.accent_text } else { t.text }, t, .Show { page: .Queue })
+        tip_button(a, mut v, "equalizer", .Equalizer, .Equalizer, 18.0, if a.presets.now.is_flat() && !a.equalizing { t.text } else { t.accent_text }, t, .Equalize { step: .Show { on: !a.equalizing } })
+        tip_button(a, mut v, "mute", if a.player.muted { .Unmute } else { .Mute }, if a.player.muted { .Muted } else { .Speaker }, 18.0, t.text, t, .Mute)
         slider(mut v, "volume", t.tr("Volume"), if a.player.muted { 0.0 } else { a.player.volume }, 0.05, 74.0, t, |r: f32, done: bool| -> Msg { .Volume { ratio: r, done } })
         v.spacer("before_device", .Fixed { pt: 3.0 }, .Fill)
         device_button(a, t, mut v)

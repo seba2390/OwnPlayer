@@ -111,17 +111,16 @@ fn device_button(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let now = a.devices.active()
     let worn = now is .Some(o) && o.worn
     let mark = if now is .Some(o) { picture_of(o) } else { Icon.Loudspeaker }
-    icon_button(mut v, "device", t.tr("Play on"), mark, 18.0, if worn || a.devices.open { t.accent_text } else { t.text }, t, .Device { step: .Show { on: !a.devices.open } })
+    tip_button(a, mut v, "device", .Device, mark, 18.0, if worn || a.devices.open { t.accent_text } else { t.text }, t, .Device { step: .Show { on: !a.devices.open } })
 }
 
-/// The device's name, while the pointer is on the button.
-priv fn device_hint(a: App, under: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    let button = if under { ui.key("root").child("player").child("top") } else { ui.key("root").child("window").child("bar").child("output") }
-    if !v.hover_within(button.child("device").child("press")) { return }
+/// The device's name under the button of the full-screen player, while the pointer is on it. Elsewhere `tip` says it.
+priv fn device_hint(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if !v.hover_within(ui.key("root").child("player").child("top").child("device").child("press")) { return }
     let .Some(o) = a.devices.active() else { return }
-    let place = ui.Insets { left: 0.0, top: if under { TOP_BAR - 8.0 } else { 0.0 }, right: 12.0, bottom: if under { 0.0 } else { BAR_H - 22.0 } }
+    let place = ui.Insets { left: 0.0, top: TOP_BAR - 8.0, right: 12.0, bottom: 0.0 }
     let above = v.style(ui.Style { overlay: true, blocks_input: false, pad: place })
-    v.col("device_hint", ui.Box { w: .Fill, h: .Fill, align: .End, justify: if under { .Start } else { .End }, style: above }) { mut v =>
+    v.col("device_hint", ui.Box { w: .Fill, h: .Fill, align: .End, style: above }) { mut v =>
         v.decorative()
         let title = t.put("Plays on {1}", [o.name.clone()])
         let wide = hint_w(mut v, title, "")
@@ -132,7 +131,7 @@ priv fn device_hint(a: App, under: bool, t: ownplayer.themes.Theme, mut v: ui.Vi
 /// The menu over the button. A click anywhere else closes it.
 fn play_on(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let under = a.at.page is .Player
-    if !a.devices.open { device_hint(a, under, t, mut v); return }
+    if !a.devices.open { if under { device_hint(a, t, mut v) }; return }
     v.stack("play_on", ui.Box.fill()) { mut v =>
         let whole = v.style(ui.Style { overlay: true })
         v.stack("over", ui.Box { w: .Fill, h: .Fill, style: whole }) { mut v =>

@@ -67,6 +67,77 @@ test "the dots of a row open a menu by them, and a symbol under the pointer says
     } }
 }
 
+/// Puts the pointer in the middle of something, and presses there when `press`.
+priv fn point(mut a: App, mut w: ui.Scene<Msg>, mut shell: ui.FakeShell, id: ui.Id, press: bool) {
+    let r = place(w, id)
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    w.input_with(mut a, .Move { x, y }, draw, click)
+    show(mut a, mut w, mut shell)
+    if press {
+        w.input_with(mut a, .Down { x, y }, draw, click)
+        w.input_with(mut a, .Up { x, y }, draw, click)
+        show(mut a, mut w, mut shell)
+    }
+}
+
+test "every symbol in the bar at the bottom says what it is" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        for (wide, high) in [(1280.0f32, 800.0f32), (960.0, 620.0)] {
+            let r = rig()?
+            defer r.close()
+            r.app.w = wide
+            r.app.h = high
+            let w = ui.Scene.open<Msg>(64, wide, high)
+            let shell = ui.FakeShell {}
+            show(mut r.app, mut w, mut shell)
+            let bar = ui.key("root").child("window").child("bar")
+            let symbols: [(ui.Id, Tip)] = [
+                (bar.child("transport").child("previous"), .Previous), (bar.child("transport").child("play"), .Play), (bar.child("transport").child("next"), .Next)
+                (bar.child("output").child("shuffle"), .ShuffleOff), (bar.child("output").child("repeat"), .RepeatOff), (bar.child("output").child("queue"), .ShowQueue)
+                (bar.child("output").child("equalizer"), .Equalizer), (bar.child("output").child("mute"), .Mute), (bar.child("output").child("device"), .Device)
+            ]
+            for (id, what) in symbols {
+                let button = place(w, id.child("press"))
+                assert button.w > 0.0
+                point(mut r.app, mut w, mut shell, id.child("press"), false)
+                assert r.app.pointed.noted.get().tip == what
+                let said = place(w, ui.key("root").child("tip").child("box"))
+                assert said.w > 0.0 && said.y + said.h <= button.y && said.x >= 0.0 && said.x + said.w <= wide
+            }
+        }
+    } }
+}
+
+test "the sort button opens a menu with every order, and the chosen one is used" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        ownplayer.store.save(albums())?
+        let r = rig()?
+        defer r.close()
+        r.send(.Show { page: .Albums })
+        let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+        let shell = ui.FakeShell {}
+        show(mut r.app, mut w, mut shell)
+        let button = ui.key("root").child("window").child("main").child("content").child("under").child("page").child("title_row").child("sort")
+        let before = r.app.album_sort
+        point(mut r.app, mut w, mut shell, button, true)
+        assert r.app.menu is .Some(m) && m.of is .Sort && r.app.album_sort == before
+        let card = ui.key("root").child("menu").child("place").child("card")
+        let b = place(w, button)
+        for by in ALBUM_SORTS {
+            let line = place(w, card.child(by.label()))
+            assert line.h == MENU_ROW && line.y > b.y + b.h && line.x + line.w <= r.app.w
+        }
+        r.send(.SortAlbums { by: .Newest })
+        assert r.app.menu is .None && r.app.album_sort == .Newest
+        // Pressing the button again closes the menu.
+        show(mut r.app, mut w, mut shell)
+        point(mut r.app, mut w, mut shell, button, true)
+        r.send(.Menu { step: .Open { of: .Sort, from: button } })
+        assert r.app.menu is .None
+    } }
+}
+
 test "a menu stays in the window" {
     let low = ui.Rect { x: 1200.0, y: 760.0, w: 30.0, h: 30.0 }
     let (x, y) = menu_place(low, 3, 1280.0, 800.0)

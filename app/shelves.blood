@@ -6,8 +6,7 @@ fn shelf(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: a.top(), right: PAD, bottom: 0.0 } }) { mut v =>
         title_row(mut v, if albums { t.tr("Albums") } else { t.tr("Artists") }, t.count(a.cards.len(), if albums { "album" } else { "artist" }), t) { mut v =>
             if albums {
-                let by = match a.album_sort { .Title => t.tr("Title"), .Artist => t.tr("Artist"), .Newest => t.tr("Newest first"), .Added => t.tr("Recently added") }
-                pill(mut v, "sort", by, .Some(.Down), false, 42.0, t, .SortAlbums)
+                pill(mut v, "sort", t.tr(a.album_sort.label()), .Some(.Down), false, 42.0, t, .Menu { step: .Open { of: .Sort, from: v.scope_id().child("sort") } })
             }
             let st = v.style(ui.Style { corners: .Capsule, border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), pad: ui.Insets.all(3.0) })
             v.row("switch", ui.Box { w: .Hug, h: .Fixed { pt: 42.0 }, align: .Center, style: st }) { mut v =>
@@ -31,6 +30,13 @@ fn shelf(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         }
         v.on_input(|move ev: ui.InputEvent| -> ui.Reply<Msg> { wheel(move ev) })
     }
+}
+
+/// Every order for the albums, as the menu lists them.
+const ALBUM_SORTS: [AlbumSort; 4] = [.Title, .Artist, .Newest, .Added]
+
+fn AlbumSort.label(s: AlbumSort) -> str {
+    match s { .Title => "Title", .Artist => "Artist", .Newest => "Newest first", .Added => "Recently added" }
 }
 
 priv fn half(mut v: ui.View<Msg>, key: str, label: str, mark: Icon, on: bool, t: ownplayer.themes.Theme, move msg: Msg) {

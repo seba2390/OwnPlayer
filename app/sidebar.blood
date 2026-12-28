@@ -51,7 +51,6 @@ priv fn pages(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     nav(mut v, high, "explore", t.tr("Genres & years"), .Bars, "", a.at.page is .Explore || a.at.page is .Genre || a.at.page is .Year, t, .Show { page: .Explore })
     nav(mut v, high, "map", t.tr("Sound map"), .Map, "", a.at.page is .Map, t, .Show { page: .Map })
     nav(mut v, high, "favorites", t.tr("Favorites"), .Heart, t.number(a.glance.favorites), a.at.page is .Favorites, t, .Show { page: .Favorites })
-    nav(mut v, high, "queue", t.tr("Queue"), .Queue, t.number(a.player.queue.ids.len()), a.at.page is .Queue, t, .Show { page: .Queue })
     v.row("lists_title", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, pad: ui.Insets { left: 10.0, top: 6.0, right: 2.0, bottom: 0.0 } }) { mut v =>
         words(mut v, "text", t.tr("Playlists"), .Fill, 13.0, ui.FACE_SEMIBOLD, t.soft)
         icon_button(mut v, "new", t.tr("New playlist"), .Plus, 16.0, t.text, t, .List { step: .AskNew { song: "" } })

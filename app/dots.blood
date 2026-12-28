@@ -1,9 +1,10 @@
-/// The three dots beside a song or an album with the menu they open, and the words that say what a symbol does.
+/// The three dots beside a song or an album with the menu they open, the menu of a sort button, and the words that say what a
+/// symbol does.
 /// Both stand by a button that may be anywhere. `App.measure_pointed` finds out between frames where that is.
 namespace ownplayer.app
 
-/// What the dots belong to.
-pub enum DotsOf { Song { id: str }, Album { key: str } }
+/// What the menu is for: the song or the album its dots belong to, or the order of the albums.
+pub enum DotsOf { Song { id: str }, Album { key: str }, Sort }
 
 pub enum MenuStep {
     /// Opens the menu by the button `from`, or closes it when it is open there.
@@ -18,14 +19,20 @@ pub struct Menu {
     box: Option<ui.Rect> = .None
 }
 
-/// What a symbol in a row does.
+/// What a symbol does, in a row or in the bar at the bottom.
 @derive(Copy, Eq)
-enum Tip { Similar, List, Queue, Like, Unlike, More, Unqueue, Up, Down, Unlist }
+enum Tip {
+    Similar, List, Queue, Like, Unlike, More, Unqueue, Up, Down, Unlist
+    Previous, Play, Pause, Next, ShuffleOn, ShuffleOff, RepeatOff, RepeatAll, RepeatOne, ShowQueue, Equalizer, Mute, Unmute, Device
+}
 
 fn Tip.label(p: Tip) -> str {
     match p {
         .Similar => "Similar songs", .List => "Add to a playlist", .Queue => "Add to queue", .Like => "Add to favorites", .Unlike => "Remove from favorites", .More => "More"
         .Unqueue => "Remove from queue", .Up => "Move up", .Down => "Move down", .Unlist => "Remove from playlist"
+        .Previous => "Previous", .Play => "Play", .Pause => "Pause", .Next => "Next", .ShuffleOn => "Shuffle on", .ShuffleOff => "Shuffle off"
+        .RepeatOff => "Repeat off", .RepeatAll => "Repeat all", .RepeatOne => "Repeat one", .ShowQueue => "Queue", .Equalizer => "Equalizer"
+        .Mute => "Mute", .Unmute => "Unmute", .Device => "Play on"
     }
 }
 
@@ -79,7 +86,7 @@ fn tip_button(a: App, mut v: ui.View<Msg>, key: str, what: Tip, which: Icon, siz
     icon_button(mut v, key, t.tr(what.label()), which, size, rgb, t, move msg)
 }
 
-priv fn note_tip(a: App, mut v: ui.View<Msg>, id: ui.Id, what: Tip) { if v.hover_within(id) { a.pointed.noted.set(Noted { id, tip: what }) } }
+fn note_tip(a: App, mut v: ui.View<Msg>, id: ui.Id, what: Tip) { if v.hover_within(id) { a.pointed.noted.set(Noted { id, tip: what }) } }
 
 /// The dots at the end of a row. They keep their place, and can be reached by keyboard, while they don't show.
 fn row_dots(a: App, mut v: ui.View<Msg>, shows: bool, t: ownplayer.themes.Theme, move of: DotsOf) {
@@ -121,7 +128,7 @@ fn tip(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     if on.id.is_none() || a.menu is .Some(_) { return }
     let .Some((id, box)) = a.pointed.box else { return }
     if id != on.id { return }
-    let title = t.tr(on.tip.label())
+    let title = if on.tip is .Device && a.devices.active() is .Some(o) { t.put("Plays on {1}", [o.name]) } else { t.tr(on.tip.label()) }
     let wide = hint_w(mut v, title, "")
     let over = box.y - TIP_H - 3.0
     let top = if over < EDGE_GAP { box.y + box.h + 3.0 } else { over }
@@ -149,7 +156,7 @@ fn menu_place(box: ui.Rect, rows: u64, w: f32, h: f32) -> (f32, f32) {
 fn dots_menu(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let .Some(m) = a.menu else { return }
     let .Some(box) = m.box else { return }
-    let (left, top) = menu_place(box, 3, a.w, a.h)
+    let (left, top) = menu_place(box, if m.of is .Sort { ALBUM_SORTS.len() } else { 3 }, a.w, a.h)
     let whole = v.style(ui.Style { overlay: true })
     v.stack("menu", ui.Box { w: .Fill, h: .Fill, style: whole }) { mut v =>
         let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: unseen() })
@@ -173,9 +180,21 @@ fn dots_menu(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
                         menu_row(mut v, "shuffle", t.tr("Shuffle"), .Shuffle, t, .PlayAlbum { key: key.clone(), shuffle: true })
                         menu_row(mut v, "edit", t.tr("Edit metadata"), .Pencil, t, .Edit { step: .Album { key: key.clone() } })
                     }
+                    .Sort => for by in ALBUM_SORTS { sort_row(mut v, by, a.album_sort == by, t) }
                 }
             }
         }
+    }
+}
+
+/// An order to choose, with a tick at the one in use.
+priv fn sort_row(mut v: ui.View<Msg>, by: AlbumSort, on: bool, t: ownplayer.themes.Theme) {
+    let st = feel_line(mut v, by.label(), t, ui.Style { radius: 10.0, pad: ui.Insets.xy(12.0, 0.0), bg: .Some(ui.Color.clear()) })
+    v.row(by.label(), ui.Box { w: .Fill, h: .Fixed { pt: MENU_ROW }, gap: 12.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.SortAlbums { by })
+        v.describe(if on { ui.SELECTED } else { 0 }, "")
+        words(mut v, "label", t.tr(by.label()), .Fill, 14.0, ui.FACE_SEMIBOLD, if on { t.accent_text } else { t.text })
+        if on { icon(mut v, "mark", .Check, 17.0, ownplayer.themes.ink(t.accent_text)) }
     }
 }
 

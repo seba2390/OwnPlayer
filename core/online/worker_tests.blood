@@ -148,3 +148,57 @@ test "details about many artists come from the quick sources alone" {
         assert whole == 30
     }
 }
+
+/// A site that takes its time over everything but one page.
+layer Slow: ownplayer.online.web.Web needs { std.tasks.Tasks } {
+    fn get(ask: ownplayer.online.web.Ask) -> ownplayer.online.web.Answer fails { ownplayer.online.web.Unreachable } {
+        if ask.url == "https://lrclib.net/again" { return ownplayer.online.web.Answer { status: 200, body: [] } }
+        // Like a socket, this wakes up when the look-up is cancelled.
+        let _ = (try std.tasks.sleep(std.time.millis(60_000))).ok()
+        fail ownplayer.online.web.Unreachable { why: "cancelled" }
+    }
+}
+
+priv fn status_of(url: str) -> u64 needs { ownplayer.online.web.Web } {
+    match try ownplayer.online.web.Web.get(ownplayer.online.web.Ask { url: url.clone(), urgent: true }) { .Ok(a) => a.status, .Err(_) => 0 }
+}
+
+test "stopping lets go of a site that doesn't answer, tells nothing more, and the next pass runs at once" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.tasks.PoolTasks, Slow } { provide { ownplayer.online.web.Web.Paced } {
+        let slow = Pass { songs: [SongJob { id: "$n", path: "/none", song: ownplayer.online.lyrics.Song { title: "T$n", artist: "A" } } for n in 0..60u64], sites: [.Lrclib], bios: [someone("Ann")] }
+        let passes = std.sync.Channel.new<Pass>(0)
+        let orders = std.sync.Channel.new<Order>(0)
+        let news = std.sync.Channel.new<ownplayer.worker.News>(0)
+        let began = std.sys.Clock.now()
+        scope {
+            let working = fork { library(passes, orders, news) }
+            let _ = passes.send(slow)
+            // All the songs that are looked up together, and Ann.
+            for _ in 0..SONGS_TOGETHER + 1 { let _ = try news.recv() }
+            let _ = orders.send(.Stop)
+            let found = 0u64
+            loop {
+                let .Ok(n) = try news.recv() else { break }
+                let .Online { item } = n else { continue }
+                match item { .Ended => break, .Lyrics { .. } | .Bio { .. } => found += 1, _ => {} }
+            }
+            assert found == 0
+            // The site wasn't at fault, so it may be asked again right away.
+            assert status_of("https://lrclib.net/again") == 200
+            // A pass with nothing to do ends by itself.
+            let _ = passes.send(Pass {})
+            let ended = false
+            loop {
+                let .Ok(n) = try news.recv() else { break }
+                if n is .Online { item } && item is .Ended { ended = true; break }
+            }
+            assert ended
+            passes.close()
+            std.tasks.Task.join_ok(move working)
+        }
+        assert std.sys.Clock.now() - began < 10_000_000_000
+        std.sync.Channel.release(move passes)
+        std.sync.Channel.release(move orders)
+        std.sync.Channel.release(move news)
+    } }
+}

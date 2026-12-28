@@ -79,10 +79,11 @@ priv fn App.act(
         }
         .FocusSearch => {}
         .SortBy { sort } => { a.sort = sort; a.selected = .None; a.arrange() }
-        .SortAlbums => {
-            a.album_sort = match a.album_sort { .Title => .Artist, .Artist => .Newest, .Newest => .Added, .Added => .Title }
+        .SortAlbums { by } => {
+            a.album_sort = by
             a.selected = .None
             a.filter()
+            let _ = a.list.scroll_to(0)
         }
         .Tiles { on } => {
             a.tiles = on

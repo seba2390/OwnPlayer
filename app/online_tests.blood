@@ -99,11 +99,42 @@ test "an order is given once and shown until the pass has followed it" {
         assert r.app.online.leaving is .Some(_)
         hear(mut r, .StepEnded { step: r.app.online.steps[0].step, skipped: true, lost: false })
         assert r.app.online.leaving is .None
+    } }
+}
+
+test "stopping closes the card at once, and a new pass waits unseen until the old one has ended" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.online.chosen = true
+        r.send(.Online { step: .Fill })
+        // Stopped before the worker heard of it, there is nothing to end.
         r.send(.Online { step: .Stop })
-        hear(mut r, .StepEnded { step: r.app.online.steps[2].step, skipped: true, lost: false })
-        assert r.app.online.leaving is .Some(.Stop)
+        assert !r.app.online.running && !r.app.online.stopping && r.app.online.start.is_empty() && r.app.online.orders.is_empty()
+        r.send(.Online { step: .Fill })
+        let first = r.app.online.steps[0].step
+        r.app.online.start = []
+        hear(mut r, .Begun { step: first, id: "x", name: "X" })
+        assert r.app.has_strip()
+        r.send(.Online { step: .Stop })
+        assert !r.app.has_strip() && !r.app.online.running && r.app.online.stopping && r.app.is_busy()
+        assert r.app.online.orders.len() == 1 && r.app.online.orders[0] is .Stop
+        r.app.online.orders = []
+        // Started again right away. What the old pass still says isn't about this one.
+        r.send(.Online { step: .Fill })
+        assert r.app.has_strip() && r.app.online.running && r.app.online.start.len() == 1
+        hear(mut r, .Begun { step: first, id: "y", name: "Y" })
+        hear(mut r, .Over { step: first, id: "y" })
+        hear(mut r, .StepEnded { step: first, skipped: true, lost: false })
+        assert r.app.online.doing.is_empty() && r.app.online.steps[0].done == 0 && !r.app.online.steps[0].ended
         hear(mut r, .Ended)
-        assert r.app.online.leaving is .None && !r.app.online.running
+        assert r.app.online.running && !r.app.online.stopping && r.app.has_strip() && !r.app.online.told && r.app.online.start.len() == 1
+        // And this one ends as any other.
+        r.app.online.start = []
+        hear(mut r, .Begun { step: first, id: "z", name: "Z" })
+        assert r.app.online.doing.len() == 1
+        hear(mut r, .Ended)
+        assert !r.app.online.running && r.app.online.told
     } }
 }
 

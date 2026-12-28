@@ -121,7 +121,7 @@ priv fn pace_of(host: str) -> Pace {
 }
 
 /// Spaces out the requests to each host, and stops asking one that keeps failing.
-pub layer Web.Paced: Web needs { Web, std.sys.Clock } {
+pub layer Web.Paced: Web needs { Web, std.sys.Clock, std.tasks.Tasks } {
     let lanes: std.sync.Mutex<Vec<Lane>> = std.sync.Mutex.new<Vec<Lane>>([])
     defer drop_lanes(move lanes)
 
@@ -134,19 +134,39 @@ pub layer Web.Paced: Web needs { Web, std.sys.Clock } {
             let now = std.sys.Clock.now()
             let free = std.sync.Mutex.with(lanes) { mut all: Vec<Lane> => free_at(all, pace) }
             if free <= now { break }
-            std.sys.Clock.sleep(std.time.nanos(std.num.min(free - now, IDLE_NS)))
+            if !rests(std.num.min(free - now, IDLE_NS)) { fail Unreachable { why: "stopped", gone: true } }
         }
         let now = std.sys.Clock.now()
         let turn = std.sync.Mutex.with(lanes) { mut all: Vec<Lane> => take_turn(mut all, pace, ask.urgent, now) }
         let .Some(start) = turn else { fail Unreachable { why: "$host is not answering", gone: true } }
-        if start > now { std.sys.Clock.sleep(std.time.nanos(start - now)) }
+        // One that nobody waits for any more isn't sent, and says nothing about the source.
+        if !rests(start - now) || is_dropped() { fail Unreachable { why: "stopped", gone: true } }
         let got = try Web.get(ask)
+        if is_dropped() { fail Unreachable { why: "stopped", gone: true } }
         let failures: u64 = match got { .Ok(a) => if is_trouble(a.status) { 1 } else { 0 }, .Err(e) => if e.late { SILENCE } else { 1 } }
         let wait = match got { .Ok(a) => if is_busy(a.status) { std.num.clamp(a.wait_s, BUSY_S, BUSY_MOST_S) } else { 0 }, .Err(_) => 0 }
         let then = std.sys.Clock.now()
         std.sync.Mutex.with(lanes) { mut all: Vec<Lane> => settle(mut all, pace, failures, wait, then) }
         match move got { .Ok(a) => a, .Err(e) => fail e }
     }
+}
+
+/// Whether the look-up that asks was cancelled.
+priv fn is_dropped() -> bool needs { std.tasks.Tasks } { scope { std.tasks.scope_token().is_cancelled() } }
+
+/// How long a rest goes on after the look-up was cancelled, at most.
+const NAP_NS: u64 = 100_000_000
+
+/// Waits `ns`, and says whether the look-up is still wanted. The clock's own sleep doesn't hear that it was cancelled.
+priv fn rests(ns: u64) -> bool needs { std.sys.Clock, std.tasks.Tasks } {
+    let left = ns
+    while left > 0 {
+        if is_dropped() { return false }
+        let nap = std.num.min(left, NAP_NS)
+        std.sys.Clock.sleep(std.time.nanos(nap))
+        left -= nap
+    }
+    true
 }
 
 /// Marks every request as one that the listener waits for.

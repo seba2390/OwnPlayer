@@ -24,13 +24,29 @@ const PART_LEAST: f32 = 24.0
 const ROUND: f32 = 36.0
 /// After this long without news, the card says that it is waiting for an answer.
 const LONG_WAIT_MS: u64 = 3_000
+/// How long the card says what was found before it goes away by itself.
+const TOLD_MS: u64 = 5_000
 
 /// How long nothing new has come in, so a slow site doesn't look like a standstill.
-pub struct Quiet { seen: u64 = 0, since: u64 = 0, pub ms: u64 = 0 }
+pub struct Quiet {
+    seen: u64 = 0
+    since: u64 = 0
+    pub ms: u64 = 0
+    /// Since when the card has said what was found, and whether the pointer keeps it there.
+    told: Option<u64> = .None
+    held: std.cell.Cell<bool> = std.cell.Cell.new(false)
+}
 
-/// Counts the time since the pass last got further. `now` is in milliseconds.
+/// Counts the time since the pass last got further, and puts the card away a while after the pass is over. `now` is in milliseconds.
 fn App.watch_pass(mut a: App, now: u64) {
-    if !a.online.running { a.quiet = Quiet {}; return }
+    if !a.online.running {
+        // The time doesn't count while the card is pointed at, or while the full-screen player hides it.
+        let counts = a.online.told && !a.quiet.held.get() && !(a.at.page is .Player)
+        let told: Option<u64> = if counts { .Some(a.quiet.told ?? now) } else { .None }
+        a.quiet = Quiet { told }
+        if told is .Some(from) && now.saturating_sub(from) >= TOLD_MS { a.put_strip_away() }
+        return
+    }
     let done: u64 = 1
     for s in a.online.steps { done += s.done + if s.ended { 1 } else { 0 } }
     if a.quiet.seen != done { a.quiet = Quiet { seen: done, since: now } }
@@ -39,6 +55,9 @@ fn App.watch_pass(mut a: App, now: u64) {
 
 /// Whether there is something for the card to tell.
 fn App.has_strip(a: App) -> bool { a.shows_scan() || a.online.running || a.online.told }
+
+/// Closes the card that says what was found. The page gets its room back.
+fn App.put_strip_away(mut a: App) { a.online.told = false; a.quiet.told = .None; a.filter() }
 
 /// How much room the card takes from the page. It covers the line at the top of the window, and only what reaches below that
 /// takes room.
@@ -60,6 +79,7 @@ priv fn Online.legs(o: Online) -> Vec<ownplayer.online.pace.Leg> {
 
 fn pass_strip(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     if !a.has_strip() { return }
+    a.quiet.held.set(v.hover_within(v.scope_id().child("strip").child(if a.online.folded { "unfold" } else { "card" })))
     let mac = std.os.target() is .MacOs
     let side = if a.is_opening() { 0.0 } else { SIDE_W }
     if a.online.folded { folded(a, side, t, mut v); return }
@@ -77,6 +97,8 @@ fn pass_strip(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             v.col("edge", ui.Box { w: .Fill, h: .Hug, align: .Center, style: edge }) { mut v => fold_button(mut v, "fold", FOLD_W, FOLD_H, t.tr("Collapse"), true, t) { mut v => icon(mut v, "arrow", .Up, 14.0, ownplayer.themes.ink(t.text)) } }
             hints(a, t, mut v)
         }
+        // Makes all of the card something the pointer can be on, which keeps it there.
+        v.on_input(|move _ev: ui.InputEvent| -> ui.Reply<Msg> { .Pass })
     }
 }
 
@@ -178,8 +200,8 @@ priv fn under_way(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             words(mut v, "percent", "${(ownplayer.online.pace.part(legs) * 100.0).to_u64()}%", .Hug, 14.0, ui.FACE_BOLD, t.text)
             words(mut v, "left", t.put("Time left: {1}", [left]), .Hug, 13.0, ui.FACE_REGULAR, t.soft)
         }
-        if a.online.leaving is .Some(o) {
-            words(mut v, "leaving", if o is .Stop { t.tr("Stopping…") } else { t.tr("Skipping…") }, .Hug, 14.0, ui.FACE_SEMIBOLD, t.accent_text)
+        if a.online.leaving is .Some(_) {
+            words(mut v, "leaving", t.tr("Skipping…"), .Hug, 14.0, ui.FACE_SEMIBOLD, t.accent_text)
         } else {
             v.row("orders", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
                 if legs.len() > 1 { round_button(mut v, "skip", t.tr("Skip this step"), .Skip, t, .Online { step: .Skip }) }

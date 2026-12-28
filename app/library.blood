@@ -16,13 +16,13 @@ fn App.arrange(mut a: App) {
     })
     a.by_id = Map.new()
     for i in 0..a.tracks.len() { let _ = a.by_id.insert(a.tracks[i].id.clone(), i) }
-    a.artists = ownplayer.browse.groups(a.tracks, .Artist)
-    a.online.leads = ownplayer.online.artists.leads([g.title.clone() for g in a.artists])
-    a.albums = ownplayer.browse.groups(a.tracks, .Album)
+    a.people = ownplayer.people.of(a.tracks)
+    a.artists = ownplayer.browse.groups(a.tracks, .Artist, a.people)
+    a.albums = ownplayer.browse.groups(a.tracks, .Album, a.people)
     a.on_album = Vec.filled(a.tracks.len(), 0)
     for k in 0..a.albums.len() { for i in a.albums[k].songs { a.on_album[i] = k } }
-    a.genres = ownplayer.browse.groups(a.tracks, .Genre)
-    a.years = ownplayer.browse.groups(a.tracks, .Year)
+    a.genres = ownplayer.browse.groups(a.tracks, .Genre, a.people)
+    a.years = ownplayer.browse.groups(a.tracks, .Year, a.people)
     a.fill_smart()
     a.frame_covers()
     a.map.changed = true

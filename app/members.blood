@@ -1,0 +1,44 @@
+/// Who is and was in the band, in the panel beside the biography.
+namespace ownplayer.app
+
+/// Members who show before the rest is asked for. One or two more aren't worth a button.
+const MEMBERS: u64 = 5
+const MEMBERS_SPARE: u64 = 2
+const MEMBER_ROLES: u64 = 2
+
+fn members(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let all: view Vec<ownplayer.online.lineup.Player> = a.story.players
+    if all.is_empty() { return }
+    let long = all.len() > MEMBERS + MEMBERS_SPARE
+    let n = if long && !a.story.all_members { MEMBERS } else { all.len() }
+    // Those of now come first. Both kinds have a line over them where there are both.
+    let mixed = all[0].now && !all[all.len() - 1].now
+    let st = v.style(ui.Style { radius: 16.0, bg: .Some(ownplayer.themes.ink(t.bar)), pad: ui.Insets.all(18.0) })
+    v.col("members", ui.Box { w: .Fill, h: .Hug, gap: 11.0, style: st }) { mut v =>
+        words(mut v, "title", t.tr("Members"), .Fill, 15.0, ui.FACE_BOLD, t.text)
+        for i in 0..n {
+            if mixed && (i == 0 || all[i - 1].now != all[i].now) { words(mut v, if all[i].now { "now" } else { "before" }, if all[i].now { t.tr("In the band now") } else { t.tr("Earlier members") }, .Fill, 12.5, ui.FACE_SEMIBOLD, t.accent_text) }
+            member(mut v, i, all[i], a.story.all_members, t)
+        }
+        if long { v.row("rest", ui.Box { h: .Fixed { pt: 34.0 } }) { mut v => plain_button(mut v, "all", if a.story.all_members { t.tr("Show fewer") } else { t.put("Show all {1}", [t.number(all.len())]) }, t, .Story { step: .AllMembers { on: !a.story.all_members } }) } }
+    }
+}
+
+/// The name over what they play and their years, as far as those are known, in one line where they fit.
+priv fn member(mut v: ui.View<Msg>, i: u64, m: ownplayer.online.lineup.Player, whole: bool, t: ownplayer.themes.Theme) {
+    let roles: Vec<str> = []
+    // Only the first is at the start of a sentence, but DJ stays as it is.
+    for r in m.roles { if whole || roles.len() < MEMBER_ROLES { let said = t.tr(r); roles.push(if roles.is_empty() || r == "DJ" { said } else { std.text.lower(said) }) } }
+    let plays = std.text.join(roles, ", ")
+    let known = m.years(t.tongue)
+    let years = if known.is_empty() && !m.now { t.tr("Former") } else { known }
+    let wide = STORY_SIDE_W - 36.0
+    let both = if plays.is_empty() || years.is_empty() { "$plays$years" } else { "$plays · $years" }
+    v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+        words(mut v, "name", m.name, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
+        if both.is_empty() { return }
+        if v.measure_text(both, face(13.0, ui.FACE_REGULAR)) <= wide - 4.0 { words(mut v, "about", both, .Fill, 13.0, ui.FACE_REGULAR, t.soft); return }
+        if !plays.is_empty() { paragraph(mut v, "role", plays, wide, 13.0, ui.FACE_REGULAR, t.soft) }
+        if !years.is_empty() { paragraph(mut v, "years", years, wide, 13.0, ui.FACE_REGULAR, t.soft) }
+    }
+}

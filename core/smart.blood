@@ -109,7 +109,7 @@ priv fn mixed(id: str, day: u64) -> u64 {
 priv fn meets(t: ownplayer.track.Track, r: Rule, now: u64) -> bool {
     match r.field {
         .Title => says(t.title, r)
-        .Artist => says(t.artist, r)
+        .Artist => is_by(t.artist, r)
         .Album => says(t.album, r)
         .Genre => says(t.genre, r)
         .Year => counts(t.year.to_f64(), r)
@@ -119,6 +119,14 @@ priv fn meets(t: ownplayer.track.Track, r: Rule, now: u64) -> bool {
         .Added => recent(t.added, r, now)
         .Played => recent(t.played, r, now)
     }
+}
+
+/// A song by several artists is by each of them.
+priv fn is_by(credit: str, r: Rule) -> bool {
+    if r.how is .Is || r.how is .IsNot {
+        for n in ownplayer.people.names(credit) { if ownplayer.search.plain(n) == r.value { return r.how is .Is } }
+    }
+    says(credit, r)
 }
 
 priv fn says(text: str, r: Rule) -> bool {

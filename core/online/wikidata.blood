@@ -41,12 +41,18 @@ pub fn artist(id: str) -> Found needs { ownplayer.online.web.Web, std.sys.Clock 
         for i in 0..ownplayer.online.json.count(n, "$claims.P527") {
             let at = "$claims.P527.$i"
             if (try names.get(ownplayer.online.json.text(n, "$at.mainsnak.datavalue.value.id"))) is .Ok(name) {
-                part.members.push(ownplayer.online.profile.Member { name, role: "", now: !ownplayer.online.json.has(n, "$at.qualifiers.P582") })
+                part.members.push(ownplayer.online.profile.Member { name, role: "", now: !ownplayer.online.json.has(n, "$at.qualifiers.P582"), from: qualifier_year(n, "$at.qualifiers.P580"), to: qualifier_year(n, "$at.qualifiers.P582") })
             }
         }
     }
     if ownplayer.online.links.tidy(value(n, claims, "P856")) is .Some(url) { part.links.push(ownplayer.online.profile.Link { label: "Official website", url }) }
     Found { part, mbids: [ownplayer.online.musicbrainz.id_of(x) for x in ownplayer.online.json.texts(n, "$claims.P434", "mainsnak.datavalue.value") if !ownplayer.online.musicbrainz.id_of(x).is_empty()], picture: photo(value(n, claims, "P18")) }
+}
+
+/// The year of when something began or ended, or "".
+priv fn qualifier_year(n: std.json.DocNode, at: str) -> str {
+    let raw = ownplayer.online.json.text(n, "$at.0.datavalue.value.time")
+    if raw.len() < 11 || raw.byte(0) != '+' || ownplayer.online.json.number(n, "$at.0.datavalue.value.precision") < 9.0 { "" } else { raw[1..5].clone() }
 }
 
 priv fn first(list: [str]) -> str { if list.is_empty() { "" } else { list[0].clone() } }

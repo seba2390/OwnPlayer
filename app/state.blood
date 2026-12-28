@@ -129,6 +129,8 @@ pub struct App {
     pub query: str = ""
     /// What the search found in the whole library, while its page shows.
     pub found: ownplayer.search.Found = ownplayer.search.Found {}
+    /// Who is on its songs.
+    pub people: ownplayer.people.People = ownplayer.people.People {}
     /// The library in groups. Rebuilt whenever it changes.
     pub artists: Vec<ownplayer.browse.Group> = []
     pub albums: Vec<ownplayer.browse.Group> = []
@@ -260,7 +262,7 @@ const AWAKE: u64 = 8
 /// Milliseconds until the next look at the player and at finished work. Every look draws the window, so an
 /// idle one hardly looks.
 pub fn App.tempo(a: App) -> i64 {
-    if a.is_starting() || a.is_flowing() || a.is_dancing() || (a.is_opening() && !a.ripples.is_alone()) { 16 } else if a.is_opening() { 33 } else if a.player.playing { 50 } else if a.awake > 0 || a.is_busy() || a.timing.fetching is .Some(_) || !a.covers.asked.is_empty() { 120 } else { 1_000 }
+    if a.is_starting() || a.is_flowing() || a.is_dancing() || a.is_shimmering() || (a.is_opening() && !a.ripples.is_alone()) { 16 } else if a.is_opening() { 33 } else if a.player.playing { 50 } else if a.awake > 0 || a.is_busy() || a.timing.fetching is .Some(_) || !a.covers.asked.is_empty() { 120 } else { 1_000 }
 }
 
 /// Whether a worker still has something to do.

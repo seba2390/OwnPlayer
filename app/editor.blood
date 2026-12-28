@@ -297,7 +297,7 @@ priv fn editor_head(a: App, song: u64, title: str, under: str, t: ownplayer.them
 
 /// What there is to say, over the buttons. `extra` puts more of them at the left.
 priv fn editor_foot(note: str, wrong: bool, promise: str, changed: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>, extra: |mut ui.View<Msg>| -> ()) {
-    words(mut v, "note", if note.is_empty() { promise } else { note }, .Fill, 13.0, if note.is_empty() { ui.FACE_REGULAR } else { ui.FACE_SEMIBOLD }, if wrong { t.error } else if note.is_empty() { t.soft } else { t.text })
+    if note == t.tr("Looking for the words") { shimmer(mut v, "note", note, 13.0, ui.FACE_SEMIBOLD, t) } else { words(mut v, "note", if note.is_empty() { promise } else { note }, .Fill, 13.0, if note.is_empty() { ui.FACE_REGULAR } else { ui.FACE_SEMIBOLD }, if wrong { t.error } else if note.is_empty() { t.soft } else { t.text }) }
     v.row("buttons", ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, gap: 10.0, align: .Center }) { mut v =>
         extra(mut v)
         v.spacer("space", .Fill, .Fixed { pt: 1.0 })

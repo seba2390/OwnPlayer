@@ -2,7 +2,7 @@ namespace ownplayer.online.wikipedia
 
 const EN: str = "https://en.wikipedia.org/w/api.php"
 
-priv fn artist(name: str) -> ownplayer.online.artists.Artist { ownplayer.online.artists.act(name, Set.new()) ?? ownplayer.online.artists.Artist { id: "", name: "", lookups: [] } }
+priv fn artist(name: str) -> ownplayer.online.artists.Artist { ownplayer.online.artists.artist(name) ?? ownplayer.online.artists.Artist { id: "", name: "", lookups: [] } }
 
 test "names, redirects and look-alikes sort themselves out" {
     let page = """

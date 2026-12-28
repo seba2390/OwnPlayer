@@ -6,6 +6,28 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
+### Added
+
+- A band's biography lists its members, with what they play and when, current members first.
+- Status lines shimmer while something is being looked up or loaded. "Less movement" in Settings
+  turns that into a slow fade.
+
+### Changed
+
+- Every artist has one entry. A song by several artists is on the page of each, and each name in a
+  credit is a link of its own.
+
+### Fixed
+
+- Details about an artist that were cut short are asked for again when the page is opened later.
+
+### Known limits
+
+- What band members play comes mostly from MusicBrainz, so while it is busy a band may show only
+  names.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added

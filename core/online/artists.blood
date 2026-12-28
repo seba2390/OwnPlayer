@@ -12,9 +12,14 @@ pub struct Artist {
     pub lookups: Vec<str>
 }
 
-/// Names that hold a separator but are one artist.
-const WHOLE: [str; 6] = [
-    "Grover Washington, Jr.", "The Last Artful, Dodgr", "Angus & Julia Stone", "Earth, Wind & Fire", "Tyler, The Creator", "Iron & Wine"
+/// Names that hold a separator but are one artist, the longest first. An "&" also stands for "and".
+const WHOLE: [str; 32] = [
+    "Dave Dee, Dozy, Beaky, Mick & Tich", "King Gizzard & The Lizard Wizard", "The Good, The Bad & The Queen", "Crosby, Stills, Nash & Young"
+    "Bob Marley & The Wailers", "Black Country, New Road", "Daryl Hall & John Oates", "Emerson, Lake & Palmer", "Grover Washington, Jr."
+    "Medeski, Martin & Wood", "The Last Artful, Dodgr", "Crosby, Stills & Nash", "Blood, Sweat & Tears", "Angus & Julia Stone"
+    "Derek & The Dominos", "Earth, Wind & Fire", "Peter, Paul & Mary", "Tyler, The Creator", "Belle & Sebastian", "Ike & Tina Turner"
+    "Simon & Garfunkel", "Kool & The Gang", "Above & Beyond", "Chase & Status", "Mumford & Sons", "Hall & Oates", "Sonny & Cher"
+    "Iron & Wine", "Lipps, Inc.", "Sam & Dave", "Nik & Jay", "Now, Now"
 ]
 
 /// One artist per entry: the name to show, other spellings in files, and other names to look up.
@@ -31,35 +36,11 @@ const ALIASES: [(str, str, str); 9] = [
     ("Victoria Monét", "Victoria Monet", "")
 ]
 
-/// Who to look up for a song's credit. "Simon & Garfunkel" is one act, and "Elton John & Dua Lipa" is
-/// two artists. The names don't tell which, so a joint credit is one act unless its first artist is
-/// among `leads`. Otherwise "Brindle & Voss" would be given the photo of someone called Brindle.
-pub fn act(credit: str, leads: Set<str>) -> Option<Artist> {
-    let all = named(split(credit))
-    if all.is_empty() { return .None }
-    if leads.contains(all[0].id) { return .Some(all[0].clone()) }
-    let joint = named([hosts(credit)])
-    if joint.is_empty() { .None } else { .Some(joint[0].clone()) }
+/// Who goes by a name, whichever way it is spelled. `.None` for placeholders such as "Unknown Artist".
+pub fn artist(name: str) -> Option<Artist> {
+    let all = named([name.clone()])
+    if all.is_empty() { .None } else { .Some(all[0].clone()) }
 }
-
-/// The artists who come first in more than one of the credits, or stand alone in one.
-pub fn leads(credits: [str]) -> Set<str> {
-    let out: Set<str> = Set.new()
-    let seen: Map<str, str> = Map.new()
-    for c in credits {
-        let all = named(split(c))
-        let joint = named([hosts(c)])
-        if all.is_empty() || joint.is_empty() { continue }
-        let (first, whole) = (all[0].id.clone(), joint[0].id.clone())
-        let before = (try seen.get(first)).ok() ?? whole
-        if first == whole || before != whole { let _ = out.insert(first.clone()) }
-        let _ = seen.insert(first, whole)
-    }
-    out
-}
-
-/// A credit without what follows a ";", which only ever separates names.
-priv fn hosts(credit: str) -> str { without_guests(credit.split(";")[0]) }
 
 /// The credit without the guests: "A (feat. B)" and "A ft. B" are "A".
 pub fn without_guests(credit: str) -> str {
@@ -145,12 +126,23 @@ priv fn put(mut out: Vec<str>, mut part: str) {
 }
 
 /// The length of a name from `WHOLE` that starts at `i`.
-priv fn whole_at(s: str, i: u64) -> Option<u64> {
+pub fn whole_at(s: str, i: u64) -> Option<u64> {
     if i > 0 && ownplayer.online.text.is_wordy(s.decode_char(s.char_start_before(i)).c) { return .None }
     for w in WHOLE {
-        if i + w.len() <= s.len() && s.is_char_boundary(i + w.len()) && s[i..i + w.len()].clone().eq_ignore_ascii_case(w) { return .Some(w.len()) }
+        if is_at(s, i, w) { return .Some(w.len()) }
+        if w.contains(" & ") {
+            let spelled = w.replace(" & ", " and ")
+            if is_at(s, i, spelled) { return .Some(spelled.len()) }
+        }
     }
     .None
+}
+
+/// Whether `name` stands at `i`, and not only the start of a longer word.
+priv fn is_at(s: str, i: u64, name: str) -> bool {
+    let end = i + name.len()
+    if end > s.len() || !s.is_char_boundary(end) || !s[i..end].eq_ignore_ascii_case(name) { return false }
+    end == s.len() || !ownplayer.online.text.is_wordy(s.decode_char(end).c)
 }
 
 /// How many bytes from `i` separate two names, or 0. `s` has single spaces.

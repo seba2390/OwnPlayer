@@ -46,7 +46,7 @@ priv fn now_playing(a: App, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Ms
             }
             v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
                 words(mut v, "title", s.title, .Fill, 14.0, ui.FACE_BOLD, t.text)
-                if a.player.loading is .Some(_) && a.waves.waited > SAY_LOADING { words(mut v, "loading", t.tr("Loading"), .Fill, 13.5, ui.FACE_REGULAR, t.soft) } else { artist_link(mut v, "artist", s.artist, std.num.max(w - 81.0, 0.0), 13.5, ui.FACE_REGULAR, t.soft, t) }
+                if a.player.loading is .Some(_) && a.waves.waited > SAY_LOADING { shimmer(mut v, "loading", t.tr("Loading"), 13.5, ui.FACE_REGULAR, t) } else { artist_link(a, mut v, "artist", s.artist, std.num.max(w - 81.0, 0.0), 13.5, ui.FACE_REGULAR, t.soft, t) }
             }
         } else {
             blank_cover(mut v, "cover", 58.0, 10.0, t)

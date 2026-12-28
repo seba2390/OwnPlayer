@@ -1,7 +1,15 @@
 /// Names that lead to their songs. Wherever an artist, album, year or genre is written, a click on it opens it.
 namespace ownplayer.app
 
-fn to_artist(credit: str) -> Msg { .Open { page: .Artists, key: std.text.lower(ownplayer.online.artists.without_guests(credit)) } }
+/// Opens the first artist of a credit.
+fn App.to_artist(a: App, credit: str) -> Msg {
+    if a.people.first(credit) is .Some(at) { .Open { page: .Artists, key: a.people.all[at].id.clone() } } else { .Show { page: .Artists } }
+}
+
+/// Whose song the one at `i` in the library is before anyone else's.
+fn App.mainly_by(a: App, i: u64) -> str {
+    if a.people.first(a.tracks[i].artist) is .Some(at) { a.people.all[at].id.clone() } else { a.tracks[i].artist.clone() }
+}
 fn to_genre(name: str) -> Msg { .Open { page: .Genre, key: std.text.lower(name) } }
 fn to_year(year: u64) -> Msg { .Open { page: .Year, key: "$year" } }
 
@@ -29,13 +37,36 @@ fn link(mut v: ui.View<Msg>, key: str, text: str, room: f32, pt: f32, weight: u8
     }
 }
 
-/// A song's artist, or an empty space when nobody says who it is.
-fn artist_link(mut v: ui.View<Msg>, key: str, credit: str, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme) {
-    link(mut v, key, credit, room, pt, weight, rgb, t, to_artist(credit))
+/// The least room for a name that doesn't fit.
+const LEAST_NAME: f32 = 30.0
+
+/// A song's artists, each name opening its own page. A guest without a page is only text.
+fn artist_link(a: App, mut v: ui.View<Msg>, key: str, credit: str, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme) {
+    let pieces = a.people.pieces(credit)
+    if pieces.len() < 2 { link(mut v, key, credit, room, pt, weight, rgb, t, a.to_artist(credit)); return }
+    let font = face(pt, weight)
+    v.row(key, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+        let left = room
+        for i in 0..pieces.len() {
+            let x: view ownplayer.people.Piece = pieces[i]
+            let wide = std.f32.ceil(v.measure_text(x.text, font)) + 0.5
+            // What parts two names goes with the one after it.
+            let ahead = if x.who is .None && i + 1 < pieces.len() { std.num.min(v.measure_text(pieces[i + 1].text, font), LEAST_NAME) } else { 0.0 }
+            if wide + ahead > left && (x.who is .None || left < LEAST_NAME) {
+                words(mut v, "more", "…", .Fixed { pt: std.num.max(std.num.min(left, pt), 0.0) }, pt, weight, rgb)
+                return
+            }
+            let w = std.num.min(wide, left)
+            if x.who is .Some(at) && a.people.all[at].leads {
+                link(mut v, "name$i", x.text, w, pt, weight, rgb, t, .Open { page: .Artists, key: a.people.all[at].id.clone() })
+            } else { words(mut v, "text$i", x.text, .Fixed { pt: w }, pt, weight, rgb) }
+            left -= w
+        }
+    }
 }
 
 /// Who an album is by and its year, each opening its own songs.
-fn credit(mut v: ui.View<Msg>, key: str, album: ownplayer.browse.Group, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme) {
+fn credit(a: App, mut v: ui.View<Msg>, key: str, album: ownplayer.browse.Group, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme) {
     let font = face(pt, weight)
     v.row(key, ui.Box { w: .Fixed { pt: room }, h: .Hug }) { mut v =>
         // Where the two don't fit together, the artist's whole name is worth more than the year.
@@ -43,7 +74,7 @@ fn credit(mut v: ui.View<Msg>, key: str, album: ownplayer.browse.Group, room: f3
         let year = if album.year == 0 || !both { "" } else { "${album.year}" }
         let after = if year.is_empty() { 0.0 } else { std.f32.ceil(v.measure_text(", ", font)) + std.f32.ceil(v.measure_text(year, font)) + 3.0 }
         // An album by several artists has no page of its artist to open.
-        if album.mixed { words(mut v, "by", t.name_of(album.by), .Hug, pt, weight, rgb) } else { artist_link(mut v, "by", album.by, room - after, pt, weight, rgb, t) }
+        if album.mixed { words(mut v, "by", t.name_of(album.by), .Hug, pt, weight, rgb) } else { artist_link(a, mut v, "by", album.by, room - after, pt, weight, rgb, t) }
         if !year.is_empty() {
             words(mut v, "comma", ", ", .Hug, pt, weight, rgb)
             link(mut v, "year", year, after, pt, weight, rgb, t, to_year(album.year))

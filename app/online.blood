@@ -76,6 +76,8 @@ pub struct Person {
     pub bio: Option<ownplayer.online.gather.Bio> = .None
     pub profile: Load<ownplayer.online.profile.Profile> = .Idle
     pub stage: ownplayer.online.gather.Stage = .Story
+    /// Whether a full profile is on its way.
+    pub asked: bool = false
 }
 
 /// Said of a step that was given up.
@@ -161,8 +163,6 @@ pub struct Online {
     raw: Map<str, ownplayer.track.Track> = Map.new()
     with_lyrics: Set<str> = Set.new()
     with_bio: Set<str> = Set.new()
-    /// Artists who are looked up by themselves when they share a credit.
-    leads: Set<str> = Set.new()
 }
 
 pub fn Online.is_on(o: Online, s: Source) -> bool {
@@ -315,9 +315,13 @@ fn App.attend(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let open: Option<ownplayer.online.artists.Artist> = if a.at.page is .Artists || a.at.page is .Story { a.artist_named(a.at.open) } else { .None }
     if open is .Some(artist) {
         if artist.id != a.online.person.artist.id { a.meet(artist)? }
+        // The page may be opened again long after the artist was met.
+        let opened = a.at.page is .Story && !a.story.open
+        a.story.open = a.at.page is .Story
+        if opened { a.freshen()? }
         if a.at.page is .Story && a.online.person.profile is .Idle && a.online.is_on(.Details) { a.ask_story() }
         a.attend_story()?
-    }
+    } else { a.story.open = false }
 }
 
 /// The artist a group of songs is filed under.
@@ -327,8 +331,9 @@ fn App.artist_named(a: App, key: str) -> Option<ownplayer.online.artists.Artist>
     .None
 }
 
+/// Who to look up for a song's credit, or for an artist's name: the first one in it.
 fn App.lead(a: App, credit: str) -> Option<ownplayer.online.artists.Artist> {
-    if credit == ownplayer.track.UNKNOWN_ARTIST { .None } else { ownplayer.online.artists.act(credit, a.online.leads) }
+    if a.people.first(credit) is .Some(at) { ownplayer.online.artists.artist(a.people.all[at].name) } else { .None }
 }
 
 priv fn App.sing(mut a: App, id: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -400,13 +405,25 @@ priv fn App.meet(mut a: App, artist: ownplayer.online.artists.Artist) needs { sq
     let p = Person { artist: artist.clone(), bio: ownplayer.online.store.bio(artist.id)? }
     match ownplayer.online.store.profile(artist.id, now)? {
         // An old profile is shown while a new one is on its way.
-        .Some(kept) => { p.profile = .Found { it: kept.0.clone() }; if kept.1 && a.online.is_on(.Details) { a.online.ask.push(.Profile { artist: artist.clone(), short: "", keys: a.online.keys.clone() }) } }
+        .Some(kept) => { p.profile = .Found { it: kept.0.clone() } }
         .None => {}
     }
     let bio = p.bio is .None && a.online.is_on(.Bios) && !ownplayer.online.store.missed("bio", now)?.contains(artist.id)
     let photo = !a.online.pictures.contains(ownplayer.online.store.artist_key(artist.id)) && a.online.is_on(.Photos) && !ownplayer.online.store.missed("photo", now)?.contains(artist.id)
     a.online.person = p
+    a.freshen()?
     if bio || photo { a.online.ask.push(.Artist { artist: artist.clone(), bio, photo, keys: a.online.keys.clone() }) }
+}
+
+/// Asks again for a stored profile that is due, and for one that couldn't be had. The old one shows meanwhile.
+priv fn App.freshen(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let p: view Person = a.online.person
+    if p.asked { return }
+    if p.profile is .Failed && a.at.page is .Story && a.online.is_on(.Details) { a.ask_story(); return }
+    let .Some(kept) = ownplayer.online.store.profile(p.artist.id, seconds())? else { return }
+    if !kept.1 || !(a.online.is_on(.Details) || kept.0.unfinished) { return }
+    a.online.ask.push(.Profile { artist: p.artist.clone(), short: "", keys: a.online.keys.clone() })
+    a.online.person.asked = true
 }
 
 priv fn App.ask_story(mut a: App) {
@@ -416,6 +433,7 @@ priv fn App.ask_story(mut a: App) {
     let artist = p.artist.clone()
     a.online.person.profile = .Looking
     a.online.person.stage = .Story
+    a.online.person.asked = true
     a.online.ask.push(.Profile { artist, short, keys: a.online.keys.clone() })
 }
 
@@ -708,9 +726,15 @@ fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs {
         }
         .Profile { artist, profile } => {
             let here = a.online.person.artist.id == artist
-            if here { a.story.stale = true }
+            if here { a.story.stale = true; a.online.person.asked = false }
             match profile {
-                .Found { it } => {
+                .Found { it: got } => {
+                    let it = move got
+                    if it.cut_short {
+                        if ownplayer.online.store.profile(artist, now)? is .Some(old) { it.profile.keep(old.0) }
+                        // With these look-ups switched off, only the listener can have asked for it.
+                        it.profile.unfinished = !a.online.is_on(.Details)
+                    }
                     ownplayer.online.store.save_profile(it.profile, it.cut_short, now)?
                     if it.cut_short && a.online.running { a.online.cut_short += 1 }
                     if here { a.online.person.profile = if it.profile.has_story() || !it.profile.releases.is_empty() { .Found { it: it.profile.clone() } } else { .Nothing } }

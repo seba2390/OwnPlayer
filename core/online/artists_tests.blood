@@ -16,6 +16,8 @@ test "names with a comma or an ampersand stay whole" {
     assert split("tyler, the creator feat. Kali Uchis") == ["tyler, the creator", "Kali Uchis"]
     assert split("Iron & Wine with Calexico") == ["Iron & Wine", "Calexico"]
     assert split("The Last Artful, Dodgr") == ["The Last Artful, Dodgr"]
+    assert split("Belle and Sebastian; Crosby, Stills, Nash & Young") == ["Belle and Sebastian", "Crosby, Stills, Nash & Young"]
+    assert split("Iron & Winehouse") == ["Iron", "Winehouse"]
 }
 
 test "spellings meet, and placeholders are nobody" {
@@ -27,16 +29,8 @@ test "spellings meet, and placeholders are nobody" {
     assert clean("What ? No") == "What? No"
 }
 
-priv fn acts(credits: [str]) -> Vec<str> {
-    let known = leads(credits)
-    [a.name.clone() for c in credits if act(c, known) is .Some(a)]
-}
-
-test "a joint credit is one act, unless its first artist is known without the others" {
-    assert acts(["Brindle & Voss", "Simon & Garfunkel feat. Someone", "Crosby, Stills & Nash"]) == ["Brindle & Voss", "Simon & Garfunkel", "Crosby, Stills & Nash"]
-    assert acts(["Elton John & Dua Lipa", "Elton John"]) == ["Elton John", "Elton John"]
-    assert acts(["Elton John & Dua Lipa", "Elton John & RuPaul"]) == ["Elton John", "Elton John"]
-    assert acts(["Brindle & Voss", "Brindle & Voss (feat. Low)"]) == ["Brindle & Voss", "Brindle & Voss"]
-    assert acts(["Low; Dirty Three", "Song Man (feat. X & Y)"]) == ["Low", "Song Man"]
-    assert acts(["Unknown Artist", ""]).is_empty()
+test "a name leads to who goes by it" {
+    assert artist("teskey brothers") is .Some(a) && a.name == "The Teskey Brothers"
+    assert artist("Ella Augusta") is .Some(a) && a.id == "ella augusta" && a.lookups == ["Ella Augusta"]
+    assert artist("Unknown Artist") is .None && artist("") is .None
 }

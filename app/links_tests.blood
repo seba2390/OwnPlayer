@@ -9,7 +9,7 @@ test "a name leads to its songs from wherever it is written" {
         r.app.arrange()
         let .Some(dune) = r.app.place_of(ownplayer.track.stable_id("/m/Dune.flac")) else { assert false; return }
         // A guest is no part of whose song it is.
-        r.send(to_artist("Bo feat. Ann"))
+        r.send(r.app.to_artist("Bo feat. Ann"))
         assert r.titles() == ["Aspen", "Dune"]
         r.send(r.app.to_album(dune))
         assert r.titles() == ["Dune"] && r.app.at.page is .Albums
@@ -23,7 +23,37 @@ test "a name leads to its songs from wherever it is written" {
         // Back leads to where the click was.
         r.send(.Back)
         assert r.app.at.page is .Player
-        r.send(to_artist(r.app.tracks[r.app.place_of(ownplayer.track.stable_id("/m/Elm.flac")) ?? 0].artist))
+        r.send(r.app.to_artist(r.app.tracks[r.app.place_of(ownplayer.track.stable_id("/m/Elm.flac")) ?? 0].artist))
         assert r.titles() == ["Elm"]
     } }
+}
+
+priv fn by_line(a: App, mut v: ui.View<Msg>) { artist_link(a, mut v, "by", "Benjamin Hav, Ella Augusta", 380.0, 14.0, ui.FACE_REGULAR, a.theme.soft, a.theme) }
+
+test "each name in a credit opens its own artist, and the song is on both pages" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.tracks = [song("Duet", "Benjamin Hav, Ella Augusta"), song("Elm", "Benjamin Hav"), song("Aspen", "Bo feat. Zed")]
+        r.app.arrange()
+        assert [g.title.clone() for g in r.app.artists] == ["Benjamin Hav", "Bo", "Ella Augusta"]
+        assert r.app.lead("Ella Augusta") is .Some(x) && x.id == "ella augusta"
+        let w = ui.Scene.open<Msg>(64, 400.0, 40.0)
+        let shell = ui.FakeShell {}
+        for (name, songs) in [("name0", 2u64), ("name2", 1)] {
+            let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, by_line)
+            let .Some(box) = w.rect_of(ui.key("by").child(name)) else { assert false; return }
+            let (x, y) = (box.x + box.w / 2.0, box.y + box.h / 2.0)
+            for ev in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] { w.input_with(mut r.app, ev, by_line, note_key) }
+            let key = r.app.query.clone()
+            r.send(.Open { page: .Artists, key })
+            assert r.app.shown.len() == songs && r.titles().contains("Duet")
+        }
+    } }
+}
+
+/// Keeps where a click leads in the search text.
+priv fn note_key(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Open { key, .. } { a.query = key.clone() }
+    cmds
 }

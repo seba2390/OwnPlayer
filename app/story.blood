@@ -22,7 +22,7 @@ fn story(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
                 }
                 v.col("side", ui.Box { w: .Fixed { pt: STORY_SIDE_W }, h: .Hug, gap: 16.0 }) { mut v =>
                     for g in a.artists { if g.key == a.at.open { picture(mut v, "photo", a, a.portrait_of(g), g.songs[0], STORY_SIDE_W, 18.0, 0.0); break } }
-                    if who.profile is .Found { it } { glance(it, t, mut v) }
+                    if who.profile is .Found { it } { glance(it, t, mut v); members(a, t, mut v) }
                 }
             }
             if who.profile is .Found { it } {
@@ -57,7 +57,7 @@ priv fn untold(who: Person, wide: f32, t: ownplayer.themes.Theme, mut v: ui.View
         .Failed => t.tr("The sources can't be reached right now.")
         _ => t.tr("The full biography hasn't been looked up.")
     }
-    words(mut v, "note", note, .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+    if who.profile is .Looking { shimmer(mut v, "note", note, 14.0, ui.FACE_REGULAR, t) } else { words(mut v, "note", note, .Fill, 14.0, ui.FACE_REGULAR, t.soft) }
     if !(who.profile is .Looking) { v.row("ask", ui.Box { h: .Fixed { pt: 42.0 } }) { mut v => pill(mut v, "look", t.tr("Look it up"), .Some(.Search), true, 42.0, t, .Online { step: .Story }) } }
 }
 
@@ -236,18 +236,7 @@ priv fn glance(p: ownplayer.online.profile.Profile, t: ownplayer.themes.Theme, m
     if !known.is_empty() { card(mut v, "facts", t.tr("At a glance"), known, 60.0, t) }
 }
 
-/// Members beyond this many are only counted. Those who play now come first.
-const MEMBERS: u64 = 10
-
 priv fn aside(p: ownplayer.online.profile.Profile, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    if !p.members.is_empty() {
-        let lines: Vec<(str, str)> = []
-        for now in [true, false] { for m in p.members { if m.now == now { lines.push((m.name.clone(), if m.role.is_empty() && !m.now { t.tr("Former") } else { m.role.clone() })) } } }
-        let more = lines.len().saturating_sub(MEMBERS)
-        lines.truncate(MEMBERS)
-        if more > 0 { lines.push((t.put("and {1} more", ["$more"]), "")) }
-        card(mut v, "members", t.tr("Members"), lines, 118.0, t)
-    }
     if p.sources.is_empty() { return }
     v.col("sources", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
         words(mut v, "title", t.tr("Sources"), .Fill, 13.0, ui.FACE_SEMIBOLD, t.soft)
@@ -267,9 +256,8 @@ priv fn card(mut v: ui.View<Msg>, key: str, title: str, lines: [(str, str)], lab
         words(mut v, "title", title, .Fill, 15.0, ui.FACE_BOLD, t.text)
         for i in 0..lines.len() {
             v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-                let is_name = key == "members"
-                paragraph(mut v, "label", lines[i].0, label_w, 13.0, ui.FACE_REGULAR, if is_name { t.text } else { t.soft })
-                paragraph(mut v, "value", lines[i].1, STORY_SIDE_W - 44.0 - label_w, 13.0, ui.FACE_REGULAR, if is_name { t.soft } else { t.text })
+                paragraph(mut v, "label", lines[i].0, label_w, 13.0, ui.FACE_REGULAR, t.soft)
+                paragraph(mut v, "value", lines[i].1, STORY_SIDE_W - 44.0 - label_w, 13.0, ui.FACE_REGULAR, t.text)
             }
         }
     }

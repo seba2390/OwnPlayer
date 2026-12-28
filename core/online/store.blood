@@ -176,11 +176,11 @@ pub fn with_bio() -> Set<str> needs { sql.Db } fails { sql.Error } { keys(sql"SE
 @derive(sql.Row)
 priv struct ProfileRow { profile: str, stale_at: u64 }
 
-/// A stored profile, and whether it is time to ask again. One written by another version that can't be
+/// A stored profile, and whether it is time to ask again, as it also is for a band whose members are incomplete. One written by another version that can't be
 /// read is as good as none.
 pub fn profile(artist: str, now: u64) -> Option<(ownplayer.online.profile.Profile, bool)> needs { sql.Db } fails { sql.Error } {
     let .Some(r) = sql"SELECT profile, stale_at FROM artist_profiles WHERE artist_id = $artist".query_opt<ProfileRow>()? else { return .None }
-    match try std.json.decode<ownplayer.online.profile.Profile>(r.profile) { .Ok(p) => { let q = move p; q.put_right(); .Some((q, r.stale_at <= now)) }, .Err(_) => .None }
+    match try std.json.decode<ownplayer.online.profile.Profile>(r.profile) { .Ok(p) => { let q = move p; q.put_right(); .Some((q, r.stale_at <= now || (!q.has_spells && !q.members.is_empty()))) }, .Err(_) => .None }
 }
 
 const DAY: u64 = 86_400

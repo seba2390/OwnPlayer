@@ -67,7 +67,7 @@ priv fn about(a: App, song: Option<u64>, room: f32, t: ownplayer.themes.Theme, m
         let .Some(i) = song else { words(mut v, "title", t.tr("Nothing playing"), .Fill, 40.0, ui.FACE_BOLD, t.text); return }
         let s: view ownplayer.track.Track = a.tracks[i]
         words(mut v, "title", s.title, .Fill, if a.w < 1100.0 { 32.0 } else { 44.0 }, ui.FACE_BOLD, t.text)
-        artist_link(mut v, "artist", s.artist, room, 20.0, ui.FACE_SEMIBOLD, t.accent_text, t)
+        artist_link(a, mut v, "artist", s.artist, room, 20.0, ui.FACE_SEMIBOLD, t.accent_text, t)
         // The genre has what the album and the year leave over.
         let from = face(15.0, ui.FACE_REGULAR)
         let spare = room - 90.0 - (if s.album == ownplayer.track.UNKNOWN_ALBUM { 0.0 } else { std.num.min(v.measure_text(s.album, from), room - 160.0) })
@@ -103,7 +103,7 @@ priv fn up_next(a: App, room: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg
                 v.on_click(.Jump { at })
                 cover(mut v, "cover", a, i, 36.0, 6.0)
                 words(mut v, "title", a.tracks[i].title, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
-                v.row("by", ui.Box { w: .Fill, h: .Hug }) { mut v => artist_link(mut v, "artist", a.tracks[i].artist, (room - 150.0) / 2.0, 14.0, ui.FACE_REGULAR, t.soft, t) }
+                v.row("by", ui.Box { w: .Fill, h: .Hug }) { mut v => artist_link(a, mut v, "artist", a.tracks[i].artist, (room - 150.0) / 2.0, 14.0, ui.FACE_REGULAR, t.soft, t) }
                 words_right(mut v, "time", ownplayer.track.format_duration(a.tracks[i].duration_ms), 48.0, 14.0, t.soft)
             }
         }
@@ -121,7 +121,7 @@ priv fn bottom_bar(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         v.col("names", ui.Box { w: .Fixed { pt: names }, h: .Hug, gap: 2.0 }) { mut v =>
             if a.playing_id() is .Some(id) && a.track(id) is .Some(s) {
                 words(mut v, "title", s.title, .Fill, 18.0, ui.FACE_BOLD, t.text)
-                if a.player.loading is .Some(_) { words(mut v, "loading", t.tr("Loading"), .Fill, 14.0, ui.FACE_REGULAR, t.soft) } else { artist_link(mut v, "artist", s.artist, names, 14.0, ui.FACE_REGULAR, t.soft, t) }
+                if a.player.loading is .Some(_) { shimmer(mut v, "loading", t.tr("Loading"), 14.0, ui.FACE_REGULAR, t) } else { artist_link(a, mut v, "artist", s.artist, names, 14.0, ui.FACE_REGULAR, t.soft, t) }
             }
         }
         time(mut v, "at", a.shown_ms(), .Right, t)

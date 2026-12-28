@@ -14,6 +14,7 @@ pub enum StoryStep {
     Shelve { shelf: ownplayer.online.discography.Shelf }
     AllReleases { on: bool }
     AllYears { on: bool }
+    AllMembers { on: bool }
 }
 
 /// A release, and which of the library's albums it is.
@@ -23,6 +24,8 @@ pub struct Record { pub release: ownplayer.online.profile.Release, pub album: Op
 pub struct Moment { pub event: ownplayer.online.profile.Event, pub record: Option<u64> = .None }
 
 pub struct StoryView {
+    /// Whether the page is open.
+    open: bool = false
     /// Whether the rest has to be worked out from the profile again.
     pub stale: bool = true
     pub records: Vec<Record> = []
@@ -35,6 +38,9 @@ pub struct StoryView {
     shelved: bool = false
     pub all_releases: bool = false
     pub all_years: bool = false
+    /// Who is and was in the band. Empty for a person.
+    pub players: Vec<ownplayer.online.lineup.Player> = []
+    pub all_members: bool = false
     /// The part in sight.
     pub part: Part = .Biography
     /// Where the page is gliding to, where it was last put, and when.
@@ -76,6 +82,7 @@ fn App.turn_story(mut a: App, step: StoryStep) {
         .Shelve { shelf } => { a.story.shelf = shelf; a.story.shelved = true; a.story.all_releases = false }
         .AllReleases { on } => a.story.all_releases = on
         .AllYears { on } => a.story.all_years = on
+        .AllMembers { on } => a.story.all_members = on
     }
 }
 
@@ -105,6 +112,7 @@ priv fn App.tell_story(mut a: App, p: ownplayer.online.profile.Profile) {
     a.story.stale = false
     a.story.opening = ownplayer.online.digest.opening(p)
     a.story.short = ownplayer.online.digest.short(a.story.opening)
+    a.story.players = ownplayer.online.lineup.of(p)
     let mine: Vec<u64> = []
     for g in a.artists { if g.key == a.at.open { for i in g.songs { if !mine.contains(a.on_album[i]) { mine.push(a.on_album[i]) } } } }
     let have = [(ownplayer.online.discography.title_key(a.albums[k].title), k) for k in mine]

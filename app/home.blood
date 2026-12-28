@@ -58,7 +58,7 @@ priv fn feature(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         v.col("words", ui.Box { w: .Fill, h: .Fill, gap: 3.0, justify: .Center }) { mut v =>
             words(mut v, "above", if now is .Some(_) { t.tr("Playing now") } else if last.is_empty() { t.tr("New in your library") } else { t.tr("Pick up where you left off") }, .Fill, 14.0, ui.FACE_SEMIBOLD, t.soft)
             link(mut v, "title", g.title, room, if size < 150.0 { 28.0 } else { 36.0 }, ui.FACE_BOLD, t.text, t, a.to_album(from))
-            credit(mut v, "note", g, room, 16.0, ui.FACE_REGULAR, t.soft, t)
+            credit(a, mut v, "note", g, room, 16.0, ui.FACE_REGULAR, t.soft, t)
             v.spacer("space", .Fill, .Fixed { pt: if size < 150.0 { 4.0 } else { 14.0 } })
             v.row("buttons", ui.Box { h: .Fixed { pt: 44.0 }, gap: 10.0 }) { mut v =>
                 if now is .Some(_) {
@@ -79,7 +79,7 @@ priv fn played(a: App, song: u64, w: f32, t: ownplayer.themes.Theme, mut v: ui.V
         cover(mut v, "cover", a, song, 48.0, 8.0)
         v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
             words(mut v, "title", s.title, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
-            artist_link(mut v, "artist", s.artist, w - 150.0, 14.0, ui.FACE_REGULAR, t.soft, t)
+            artist_link(a, mut v, "artist", s.artist, w - 150.0, 14.0, ui.FACE_REGULAR, t.soft, t)
         }
         // The dots come where the length was.
         if over || a.is_open(v.scope_id().child("more").child("press")) { row_dots(a, mut v, true, t, .Song { id: s.id.clone() }) }

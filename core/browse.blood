@@ -24,8 +24,10 @@ pub struct Group {
     pub added: u64 = 0
 }
 
-/// Every group of `kind`, by title, or by year with the newest first. Songs that don't say come last.
-pub fn groups(tracks: [ownplayer.track.Track], kind: Kind) -> Vec<Group> {
+/// Every group of `kind`, by title, or by year with the newest first. Songs that don't say come last. `people` are
+/// those on `tracks`.
+pub fn groups(tracks: [ownplayer.track.Track], kind: Kind, people: ownplayer.people.People) -> Vec<Group> {
+    if kind is .Artist { return artists(tracks, people) }
     let sorter = Sorter {}
     for i in 0..tracks.len() {
         let slot = if kind is .Album && tracks[i].album != ownplayer.track.UNKNOWN_ALBUM { sorter.album(tracks[i]) } else {
@@ -40,9 +42,25 @@ pub fn groups(tracks: [ownplayer.track.Track], kind: Kind) -> Vec<Group> {
         if into != slot { continue }
         let songs: Vec<u64> = []
         for other in slot..sorter.members.len() { if sorter.root(other) == slot { for i in sorter.members[other] { songs.push(i) } } }
-        out.push(group(tracks, kind, move songs))
+        out.push(group(tracks, kind, people, move songs))
     }
     out.sort_by(|a: Group, b: Group| -> Ordering { compare(a, b, kind) })
+    out
+}
+
+/// Every artist once, with all the songs they are on. A song by several is with each of them.
+priv fn artists(tracks: [ownplayer.track.Track], people: ownplayer.people.People) -> Vec<Group> {
+    let songs: Vec<Vec<u64>> = [[] for _ in people.all]
+    for i in 0..tracks.len() { for at in people.filed(tracks[i].artist) { songs[at].push(i) } }
+    let out: Vec<Group> = []
+    for at in 0..songs.len() {
+        if songs[at].is_empty() { continue }
+        let g = group(tracks, .Artist, people, songs[at].clone())
+        g.title = people.all[at].name.clone()
+        g.key = people.all[at].id.clone()
+        out.push(g)
+    }
+    out.sort_by(|a: Group, b: Group| -> Ordering { compare(a, b, .Artist) })
     out
 }
 
@@ -93,11 +111,13 @@ priv fn label(t: ownplayer.track.Track, kind: Kind) -> str {
 /// Who a song is filed under. "A feat. B" is A's.
 priv fn by(t: ownplayer.track.Track) -> str { ownplayer.online.artists.without_guests(t.artist) }
 
-priv fn group(tracks: [ownplayer.track.Track], kind: Kind, move songs: Vec<u64>) -> Group {
+priv fn group(tracks: [ownplayer.track.Track], kind: Kind, people: ownplayer.people.People, move songs: Vec<u64>) -> Group {
     songs.sort_by(|x: u64, y: u64| -> Ordering { in_group(tracks[x], tracks[y], kind) })
     let g = Group { key: "", title: label(tracks[songs[0]], kind) }
     let artist = by(tracks[songs[0]])
-    let mixed = false
+    // Whoever is on every song of an album, whoever joins in.
+    let shared: Vec<u64> = if kind is .Album { people.hosts(tracks[songs[0]].artist) } else { [] }
+    let same = true
     let year: u64 = 0
     for i in songs {
         let t: view ownplayer.track.Track = tracks[i]
@@ -105,11 +125,16 @@ priv fn group(tracks: [ownplayer.track.Track], kind: Kind, move songs: Vec<u64>)
         g.added = std.num.max(g.added, t.added)
         year = std.num.max(year, t.year)
         if t.year > 0 && (g.since == 0 || t.year < g.since) { g.since = t.year }
-        if kind is .Album && std.text.lower(by(t)) != std.text.lower(artist) { mixed = true }
+        if kind is .Album && std.text.lower(by(t)) != std.text.lower(artist) {
+            same = false
+            let here = people.hosts(t.artist)
+            shared = [at for at in shared if here.contains(at)]
+        }
         if kind is .Album && (g.key.is_empty() || std.text.cmp(t.id, g.key) is .Less) { g.key = t.id.clone() }
     }
     if kind is .Album {
-        let who = if mixed { "Various artists" } else { artist }
+        let mixed = !same && shared.is_empty()
+        let who = if mixed { "Various artists" } else if same { artist } else { people.all[shared[0]].name.clone() }
         g.note = if year == 0 { who.clone() } else { "$who, $year" }
         g.by = who
         g.mixed = mixed

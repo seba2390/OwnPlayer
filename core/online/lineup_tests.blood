@@ -1,0 +1,52 @@
+namespace ownplayer.online.lineup
+
+priv fn m(name: str, role: str, from: str, to: str) -> ownplayer.online.profile.Member {
+    ownplayer.online.profile.Member { name: name.clone(), role: role.clone(), now: to.is_empty(), from: from.clone(), to: to.clone() }
+}
+
+priv fn band(ended: str, move members: Vec<ownplayer.online.profile.Member>) -> ownplayer.online.profile.Profile {
+    ownplayer.online.profile.assemble("x", "X", [ownplayer.online.profile.Part { from: .MusicBrainz, facts: ownplayer.online.profile.Facts { kind: "Group", ended: ended.clone() }, members }])
+}
+
+test "a band has each member once, with roles and years, and the central ones first" {
+    let p = band("", [
+        m("Bob", "guitar", "1968", "1970-05"), m("Stevie", "lead vocals", "1975", "1991"), m("Stevie", "lead vocals", "1997-03", ""), m("Mick", "drums (drum set)", "1967", "")
+        m("Lindsey", "guitar, background vocals", "1975", "1987"), m("Lindsey", "lead vocals", "1975", "1987"), m("Lindsey", "guitar", "1997", "2018"), m("John", "bass guitar", "1967", ""), m("Dave", "", "", "")
+    ])
+    let all = of(p)
+    let en = ownplayer.words.Tongue.English
+    assert [x.name.clone() for x in all] == ["Mick", "John", "Stevie", "Dave", "Lindsey", "Bob"]
+    assert [std.text.join(x.roles, ", ") for x in all] == ["Drummer", "Bassist", "Singer", "", "Singer, Guitarist", "Guitarist"]
+    assert [x.years(en) for x in all] == ["since 1967", "since 1967", "1975–1991, since 1997", "", "1975–1987, 1997–2018", "1968–1970"]
+}
+
+test "nobody is still in a band that has ended, and a person has no members" {
+    let p = band("2022", [m("Mick", "drums", "1967", ""), m("Ann", "tin whistle", "1970", "1970")])
+    let all = of(p)
+    assert !all[0].now && all[0].years(.English) == "1967–2022" && all[1].years(.English) == "1970" && all[1].roles == ["Tin whistle"]
+    p.facts.kind = "Person"
+    assert of(p).is_empty()
+}
+
+test "someone who came and went often has one line of years" {
+    let p = band("", [m("A", "", "1970", "1971"), m("A", "", "1975", "1976"), m("A", "", "1980", "1982"), m("B", "", "", "1999")])
+    assert [x.years(.English) for x in of(p)] == ["1970–1982, on and off", "until 1999"]
+}
+
+priv fn said(text: str, names: [str]) -> Vec<str> {
+    let p = band("", [m(n, "", "", "") for n in names])
+    p.sections = [ownplayer.online.profile.Section { heading: "Overview", paragraphs: [text.clone()] }]
+    [std.text.join(told(n, p), ", ") for n in names]
+}
+
+test "the biography tells the roles that no source lists" {
+    assert said("Coldplay are a band formed in London in 1997. They consist of lead vocalist and pianist Chris Martin, guitarist Jonny Buckland, bassist Guy Berryman, drummer and percussionist Will Champion, and manager Phil Harvey.", ["Chris Martin", "Jonny Buckland", "Guy Berryman", "Will Champion", "Phil Harvey"]) == ["Singer, Pianist", "Guitarist", "Bassist", "Drummer, Percussionist", ""]
+    assert said("It had Ann Lee (vocals, bass guitar), Bo Ek (born 1970), backing vocalist Cy Orr and Di Fox on drums. Singers/guitarists Ed Gee and Flo Hay left.", ["Ann Lee", "Bo Ek", "Cy Orr", "Di Fox", "Ed Gee", "Flo Hay"]) == ["Singer, Bassist", "", "Backing singer", "Drummer", "Singer, Guitarist", ""]
+    // Someone else's role, and a name that only begins another.
+    assert said("After the singer, Ann Lee stayed. They lost their drummer. Bo Ek came, with guitarist Cy Orrson.", ["Ann Lee", "Bo Ek", "Cy Orr"]) == ["", "", ""]
+}
+
+test "singing and the main instruments come before the rest" {
+    let p = band("", [m("Christine", "accordion, keyboard, lead vocals, percussion", "1970", "")])
+    assert of(p)[0].roles == ["Singer", "Keyboardist", "Accordionist", "Percussionist"]
+}

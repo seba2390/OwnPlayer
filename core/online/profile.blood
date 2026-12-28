@@ -74,6 +74,10 @@ pub struct Profile {
     pub links: Vec<Link> = []
     /// The sources used, each with its page.
     pub sources: Vec<Link> = []
+    /// Whether `members` has every spell of those who came back. Profiles stored before 0.3.1 have only the first.
+    pub has_spells: bool = false
+    /// Whether the listener asked for it by hand and some source couldn't be asked. It is then finished without asking.
+    pub unfinished: bool = false
 }
 
 /// Whose word counts first, for the story, the facts and the releases.
@@ -84,7 +88,7 @@ pub const FEW_RELEASES: u64 = 4
 const RELEASES: [Origin; 4] = [.MusicBrainz, .AudioDb, .Deezer, .LastFm]
 
 pub fn assemble(id: str, name: str, parts: [Part]) -> Profile {
-    let p = Profile { id: id.clone(), name: name.clone() }
+    let p = Profile { id: id.clone(), name: name.clone(), has_spells: true }
     for part in parts {
         if p.mbid.is_empty() { p.mbid = part.mbid.clone() }
         for l in part.links { add_link(mut p.links, l) }
@@ -102,7 +106,8 @@ pub fn assemble(id: str, name: str, parts: [Part]) -> Profile {
         // Wikidata spells some names another way and doesn't say what they play, so it only stands in.
         if part.from is .Wikidata && has_other_members(parts) { continue }
         for m in part.members {
-            if p.members.find_index({ x => x.name == m.name && x.role == m.role }) is .None { p.members.push(m.clone()) }
+            // Someone can have had the same role twice, years apart.
+            if p.members.find_index({ x => x == m }) is .None { p.members.push(m.clone()) }
         }
     } }
     for o in RELEASES { for part in parts {
@@ -110,6 +115,20 @@ pub fn assemble(id: str, name: str, parts: [Part]) -> Profile {
     } }
     p.put_right()
     p
+}
+
+/// Keeps what an earlier answer knew and this one, which was cut short, lacks.
+pub fn Profile.keep(mut p: Profile, old: Profile) {
+    if roles_in(old.members) > roles_in(p.members) || p.members.is_empty() { p.members = old.members.clone(); p.has_spells = old.has_spells }
+    if old.releases.len() > p.releases.len() { p.releases = old.releases.clone() }
+    if p.sections.is_empty() { p.sections = old.sections.clone() }
+    p.put_right()
+}
+
+priv fn roles_in(members: [Member]) -> u64 {
+    let n: u64 = 0
+    for m in members { if !m.role.is_empty() { n += 1 } }
+    n
 }
 
 /// Cleans up the releases and tells a person from a group. Also done to stored profiles, which may be older than this.

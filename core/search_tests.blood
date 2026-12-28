@@ -10,8 +10,8 @@ fn library() -> Vec<ownplayer.track.Track> {
 
 fn look(query: str) -> (Vec<str>, Vec<str>, Vec<str>) {
     let t = library()
-    let artists = ownplayer.browse.groups(t, .Artist)
-    let albums = ownplayer.browse.groups(t, .Album)
+    let artists = ownplayer.browse.groups(t, .Artist, ownplayer.people.of(t))
+    let albums = ownplayer.browse.groups(t, .Album, ownplayer.people.of(t))
     let f = find(t, artists, albums, query)
     ([artists[i].title.clone() for i in f.artists], [albums[i].title.clone() for i in f.albums], [t[i].title.clone() for i in f.songs])
 }

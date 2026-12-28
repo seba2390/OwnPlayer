@@ -4,6 +4,8 @@ fn song(path: str, artist: str, album: str, number: u64) -> ownplayer.track.Trac
     ownplayer.track.from_file(path, 1, ownplayer.track.Tags { title: ownplayer.track.file_name(path).clone(), artist: artist.clone(), album: album.clone(), number, duration_ms: 1000 })
 }
 
+priv fn sorted(tracks: [ownplayer.track.Track], kind: Kind) -> Vec<Group> { groups(tracks, kind, ownplayer.people.of(tracks)) }
+
 fn titles(gs: [Group]) -> Vec<str> { [g.title.clone() for g in gs] }
 
 test "an album holds together across artists or folders, and namesakes stay apart" {
@@ -13,7 +15,7 @@ test "an album holds together across artists or folders, and namesakes stay apar
         song("/m/c/cd1/x.mp3", "Cy", "Long", 1), song("/m/c/cd2/y.mp3", "Cy", "Long", 2)
         song("/m/z.mp3", "Cy", "", 1), song("/n/w.mp3", "Bo", "", 1)
     ]
-    let gs = groups(lib, .Album)
+    let gs = sorted(lib, .Album)
     assert titles(gs) == ["Greatest Hits", "Greatest Hits", "Long", "party", "Unknown Album"]
     assert gs[0].note == "Ann" && gs[1].note == "Bo" && gs[2].songs == [4, 5]
     assert gs[3].songs == [1, 0] && gs[3].note == "Various artists" && gs[4].songs.len() == 2
@@ -23,7 +25,7 @@ test "an album holds together across artists or folders, and namesakes stay apar
 test "two slots that turn out to be one album are joined" {
     // The third song shares a folder with the first and an artist with the second.
     let lib = [song("/m/1/a.mp3", "Ann", "X", 1), song("/m/2/b.mp3", "Bo", "X", 2), song("/m/1/c.mp3", "Bo", "X", 3)]
-    let gs = groups(lib, .Album)
+    let gs = sorted(lib, .Album)
     assert gs.len() == 1 && gs[0].songs == [0, 1, 2] && gs[0].duration_ms == 3000
 }
 
@@ -32,16 +34,28 @@ test "artists ignore case, years run newest first, and songs that don't say come
     lib[0].year = 1999
     lib[1].year = 2004
     lib[3].genre = "Jazz"
-    assert titles(groups(lib, .Artist)) == ["ann", "Zed", "Unknown Artist"]
-    assert groups(lib, .Artist)[0].songs == [0, 1]
-    assert titles(groups(lib, .Year)) == ["2004", "1999", "No year"]
-    assert titles(groups(lib, .Genre)) == ["Jazz", "No genre"]
-    assert groups([], .Album).is_empty()
+    assert titles(sorted(lib, .Artist)) == ["ann", "Zed", "Unknown Artist"]
+    assert sorted(lib, .Artist)[0].songs == [0, 1]
+    assert titles(sorted(lib, .Year)) == ["2004", "1999", "No year"]
+    assert titles(sorted(lib, .Genre)) == ["Jazz", "No genre"]
+    assert sorted([], .Album).is_empty()
 }
 
-test "a guest doesn't make another artist, or a compilation" {
+test "a guest without songs of their own doesn't make another artist, or a compilation" {
     let lib = [song("/m/1.mp3", "Ann", "X", 1), song("/m/2.mp3", "Ann feat. Bo", "X", 2), song("/m/3.mp3", "Ann (ft. Cy)", "X", 3), song("/n/4.mp3", "Ann & Bo", "Y", 1)]
-    let artists = groups(lib, .Artist)
-    assert titles(artists) == ["Ann", "Ann & Bo"] && artists[0].songs == [0, 1, 2]
-    assert groups(lib, .Album)[0].note == "Ann"
+    let artists = sorted(lib, .Artist)
+    assert titles(artists) == ["Ann", "Bo"] && artists[0].songs == [0, 1, 2, 3] && artists[1].songs == [1, 3]
+    assert sorted(lib, .Album)[0].note == "Ann"
+}
+
+test "a song by several artists is with each of them, and an album with whoever is on all of it" {
+    let lib = [
+        song("/m/1.mp3", "Benjamin Hav", "X", 1), song("/m/2.mp3", "Benjamin Hav, Ella Augusta", "X", 2)
+        song("/m/3.mp3", "Benjamin Hav, Wads", "X", 3), song("/n/4.mp3", "Ella Augusta, Wads", "Y", 1), song("/n/5.mp3", "Bo", "Y", 2)
+    ]
+    let artists = sorted(lib, .Artist)
+    assert titles(artists) == ["Benjamin Hav", "Bo", "Ella Augusta", "Wads"]
+    assert artists[0].songs == [0, 1, 2] && artists[2].songs == [1, 3] && artists[3].songs == [2, 3]
+    let albums = sorted(lib, .Album)
+    assert albums[0].by == "Benjamin Hav" && !albums[0].mixed && albums[1].mixed
 }

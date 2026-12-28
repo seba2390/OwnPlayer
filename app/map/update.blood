@@ -235,7 +235,7 @@ fn App.map_songs(a: App) -> Vec<ownplayer.graph.Song> {
     for i in order {
         let t: view ownplayer.track.Track = a.tracks[i]
         let s = ownplayer.graph.Song {
-            id: t.id.clone(), artist: t.artist.clone(), album: t.album.clone(), genre: t.genre.clone()
+            id: t.id.clone(), artist: a.mainly_by(i), album: t.album.clone(), genre: t.genre.clone()
             year: t.year, duration_ms: t.duration_ms
         }
         if (try a.map.heard.get(t.id)) is .Ok(e) { s.vector = e.vector.clone(); s.tags = e.tags.clone() }

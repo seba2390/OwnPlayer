@@ -1,0 +1,209 @@
+/// Who is and was in a band: one entry for each member, with what they play and when they were there.
+namespace ownplayer.online.lineup
+
+/// Years in the band, such as 1974 to 1987. 0 is a year that isn't known; `HERE` stands for today.
+@derive(Copy, Eq, Show)
+pub struct Spell { pub from: u64, pub to: u64 }
+
+pub const HERE: u64 = 9999
+
+@derive(Eq, Show)
+pub struct Player {
+    pub name: str
+    /// "Singer", "Drummer" and so on, what counts most first.
+    pub roles: Vec<str> = []
+    pub now: bool = false
+    /// Oldest first, without those that overlap.
+    pub spells: Vec<Spell> = []
+}
+
+/// The members of a band: those who are in it now, longest first, and then the earlier ones, those who stayed
+/// longest first. A person has none.
+pub fn of(p: ownplayer.online.profile.Profile) -> Vec<Player> {
+    let out: Vec<Player> = []
+    if p.facts.is_person() { return out }
+    let over = year(p.facts.ended)
+    for m in p.members {
+        let i = out.find_index({ x => x.name == m.name }) ?? out.len()
+        if i == out.len() { out.push(Player { name: m.name.clone() }) }
+        for r in m.role.split(", ") { if !r.trim().is_empty() { ownplayer.online.text.add_unique(mut out[i].roles, player_of(r.trim())) } }
+        // Nobody is still in a band that has ended.
+        let here = m.now && over == 0
+        if here { out[i].now = true }
+        let s = Spell { from: year(m.from), to: if here { HERE } else if m.now && m.to.is_empty() { over } else { year(m.to) } }
+        if s.from > 0 || (s.to > 0 && s.to != HERE) { out[i].spells.push(s) }
+    }
+    for i in 0..out.len() {
+        out[i].spells = joined(out[i].spells)
+        // Someone who sings always has that role, so singing along says nothing new.
+        if out[i].roles.is_empty() { out[i].roles = told(out[i].name, p) }
+        if out[i].roles.contains("Singer") { out[i].roles = [r.clone() for r in out[i].roles if r != "Backing singer"] }
+        out[i].roles = by_weight(out[i].roles)
+    }
+    out.sort_by(|x: Player, y: Player| -> Ordering { rank(x).cmp(rank(y)) })
+    out
+}
+
+/// Lower comes first.
+priv fn rank(p: Player) -> u64 {
+    if p.now { return if p.spells.is_empty() { HERE } else { p.spells[0].from } }
+    let years: u64 = 0
+    for s in p.spells { if s.from > 0 && s.to > 0 { years += s.to - std.num.min(s.from, s.to) + 1 } }
+    3 * HERE - std.num.min(years, HERE)
+}
+
+priv fn year(date: str) -> u64 { std.num.parse_u64(date.split("-")[0]) ?? 0 }
+
+/// The spells in order. The sources list one for each instrument, so many are the same years again.
+priv fn joined(all: [Spell]) -> Vec<Spell> {
+    let sorted: Vec<Spell> = [s for s in all]
+    sorted.sort_by(|x: Spell, y: Spell| -> Ordering { x.from.cmp(y.from) })
+    let out: Vec<Spell> = []
+    for s in sorted {
+        if out.len() > 0 {
+            let last = out[out.len() - 1]
+            if s == last { continue }
+            if last.to >= s.from && last.from > 0 && s.from > 0 { out[out.len() - 1].to = std.num.max(last.to, s.to); continue }
+        }
+        out.push(s)
+    }
+    out
+}
+
+/// Who plays what. The first that fits counts, so a bass guitar is found before a guitar.
+const PLAYERS: [(str, str); 27] = [
+    ("drum|drums|drummer", "Drummer"), ("percussion|percussionist|congas|bongos|tambourine", "Percussionist"), ("background|backing|choir", "Backing singer")
+    ("vocals|vocal|vocalist|voice|singer", "Singer"), ("rap|rapper|mc", "Rapper"), ("saxophone|saxophonist", "Saxophonist"), ("clarinet", "Clarinettist")
+    ("trumpet|trumpeter|cornet|flugelhorn", "Trumpeter"), ("trombone", "Trombonist"), ("bass|bassist", "Bassist"), ("guitar|guitars|guitarist", "Guitarist")
+    ("piano|pianist", "Pianist"), ("organ", "Organist"), ("keyboard|keyboards|keyboardist|synthesizer|mellotron", "Keyboardist"), ("violin|fiddle|violinist", "Violinist")
+    ("viola", "Violist"), ("cello|cellist", "Cellist"), ("flute|flautist", "Flautist"), ("harmonica", "Harmonica player"), ("accordion", "Accordionist")
+    ("banjo", "Banjo player"), ("mandolin", "Mandolin player"), ("harp", "Harpist"), ("ukulele", "Ukulele player"), ("turntable|turntables|dj", "DJ")
+    ("conductor", "Conductor"), ("programming|programmer", "Programmer")
+]
+
+priv fn known(role: str) -> Option<str> {
+    for p in PLAYERS { if ownplayer.online.text.has_word(role, p.0) { return .Some(p.1.clone()) } }
+    .None
+}
+
+/// The sources list what someone plays by the alphabet, so an accordion on one song would come before the singing.
+const FRONT: [str; 2] = ["Singer", "Rapper"]
+const MAIN: [str; 5] = ["Guitarist", "Bassist", "Drummer", "Keyboardist", "Pianist"]
+
+priv fn weight(role: str) -> u64 {
+    for r in FRONT { if r == role { return 0 } }
+    for r in MAIN { if r == role { return 1 } }
+    2
+}
+
+priv fn by_weight(roles: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in 0..3u64 { for r in roles { if weight(r) == w { out.push(r.clone()) } } }
+    out
+}
+
+/// "bass guitar" as "Bassist". What has no such word stays as the source has it.
+fn player_of(role: str) -> str {
+    if known(role) is .Some(name) { return name }
+    let n = role.decode_char(0).len
+    "${std.text.upper(role[0..n])}${role[n..role.len()]}"
+}
+
+/// "1974–1987, 1997–2018", "since 1997", or "" when no year is known.
+pub fn Player.years(p: Player, tongue: ownplayer.words.Tongue) -> str {
+    let n = p.spells.len()
+    if n == 0 { return "" }
+    // Someone who came and went many times would fill the panel.
+    if n > 2 && p.spells[0].from > 0 {
+        let to = p.spells[n - 1].to
+        return if to == HERE { tongue.put("since {1}, on and off", ["${p.spells[0].from}"]) } else if to > 0 { tongue.put("{1}, on and off", ["${p.spells[0].from}–$to"]) } else { tongue.put("from {1}", ["${p.spells[0].from}"]) }
+    }
+    std.text.join([span(s, tongue) for s in p.spells], ", ")
+}
+
+priv fn span(s: Spell, tongue: ownplayer.words.Tongue) -> str {
+    if s.to == HERE { return tongue.put("since {1}", ["${s.from}"]) }
+    if s.from == 0 { return tongue.put("until {1}", ["${s.to}"]) }
+    if s.to == 0 { return tongue.put("from {1}", ["${s.from}"]) }
+    if s.from == s.to { "${s.from}" } else { "${s.from}–${s.to}" }
+}
+
+// What the biography says they play, where no source lists it
+
+/// Words that may stand among the roles without being one.
+const AMONG: str = "and|lead|rhythm|co|original|founding|former|current|new|longtime|session|touring|player|frontman|songwriter"
+
+/// Looks for "vocalist and pianist Chris Martin", "Chris Martin (vocals, piano)" and "Chris Martin on vocals".
+fn told(name: str, p: ownplayer.online.profile.Profile) -> Vec<str> {
+    let out: Vec<str> = []
+    if name.is_empty() { return out }
+    gather(name, p.summary, mut out)
+    for s in p.sections { for text in s.paragraphs { gather(name, text, mut out) } }
+    out
+}
+
+priv fn gather(name: str, text: str, mut out: Vec<str>) {
+    let at: u64 = 0
+    while (try text.find_from(name, at)) is .Ok(i) {
+        at = i + name.len()
+        // "John" isn't "Elton Johnson".
+        if at < text.len() && ownplayer.online.text.is_wordy(text.decode_char(at).c) { continue }
+        if i > 0 && text.byte(i - 1) == ' ' { before(text[0..i], mut out) }
+        let rest = text[at..text.len()]
+        if rest.starts_with(" (") {
+            if (try rest.find(")")) is .Ok(end) {
+                let inside = rest[2..end].clone()
+                if is_all_roles(inside.split_whitespace()) { note_roles(inside, mut out) }
+            }
+        } else if rest.starts_with(" on ") {
+            let words: Vec<str> = []
+            for w in rest[4..rest.len()].split_whitespace() {
+                if !fits(w) { break }
+                words.push(w.clone())
+                if ends_part(w) { break }
+            }
+            note_roles(std.text.join(words, " "), mut out)
+        }
+    }
+}
+
+/// The roles right before a name. "guitarist, Ann" may be two people, so nothing but a space may stand between.
+priv fn before(text: str, mut out: Vec<str>) {
+    let words = text.split_whitespace()
+    let from = words.len()
+    while from > 0 && fits(words[from - 1]) {
+        let w: view str = words[from - 1]
+        if stops(w) || (from == words.len() && (w.ends_with(",") || w == "and")) { break }
+        from -= 1
+    }
+    note_roles(std.text.join([words[i].clone() for i in from..words.len()], " "), mut out)
+}
+
+/// Whether a sentence or a part of it ends with this word.
+priv fn stops(w: str) -> bool { w.ends_with(".") || w.ends_with(";") || w.ends_with(":") || w.ends_with(")") }
+priv fn ends_part(w: str) -> bool { stops(w) || w.ends_with(",") }
+
+priv fn is_all_roles(words: [str]) -> bool {
+    for w in words { if !fits(w) { return false } }
+    true
+}
+
+/// Whether every part of a word, such as "singer/guitarist", is a role or may stand among them.
+priv fn fits(w: str) -> bool {
+    for part in w.split("/") { if known(one(part)) is .None && !ownplayer.online.text.has_word(part, AMONG) { return false } }
+    true
+}
+
+/// "guitarists" as "guitarist".
+priv fn one(w: str) -> str {
+    let plain = std.text.lower(w).replace(",", "").replace(".", "")
+    if known(plain) is .None && plain.ends_with("s") { plain[0..plain.len() - 1].clone() } else { plain }
+}
+
+/// Adds each role of a list such as "lead vocalist and pianist".
+priv fn note_roles(list: str, mut out: Vec<str>) {
+    for piece in list.replace(" and ", ",").replace("/", ",").replace(" & ", ",").split(",") {
+        let words = [one(w) for w in piece.split_whitespace()]
+        if known(std.text.join(words, " ")) is .Some(role) { ownplayer.online.text.add_unique(mut out, role) }
+    }
+}

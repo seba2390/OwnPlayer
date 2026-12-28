@@ -61,7 +61,7 @@ fn tile(a: App, g: ownplayer.browse.Group, w: f32, page: Page, picked: bool, t: 
         let align = if round { ui.TextAlign.Center } else { ui.TextAlign.Left }
         let name = v.style(ui.Style { font: ui.Font.aligned(15.0, ui.FACE_BOLD, align), color: .Some(ink_between(if picked { t.accent_text } else { t.text }, t.accent_text, over)) })
         v.text_box("name", t.name_of(g.title), .Fill, .Fixed { pt: 21.0 }, name)
-        if !round { credit(mut v, "note", g, w, 14.0, ui.FACE_REGULAR, t.soft, t); return }
+        if !round { credit(a, mut v, "note", g, w, 14.0, ui.FACE_REGULAR, t.soft, t); return }
         let note = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_REGULAR, align), color: .Some(ownplayer.themes.ink(t.soft)) })
         v.text_box("note", t.count(g.songs.len(), "song"), .Fill, .Fixed { pt: 20.0 }, note)
     }
@@ -80,7 +80,7 @@ priv fn line(a: App, r: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         words(mut v, "title", t.name_of(g.title), .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
         if a.at.page is .Artists { v.spacer("note", .Fill, .Fixed { pt: 1.0 }) } else {
             let room = (a.page_w() - 222.0) / 2.0
-            v.row("note", ui.Box { w: .Fill, h: .Hug }) { mut v => credit(mut v, "by", g, room, 14.0, ui.FACE_REGULAR, t.soft, t) }
+            v.row("note", ui.Box { w: .Fill, h: .Hug }) { mut v => credit(a, mut v, "by", g, room, 14.0, ui.FACE_REGULAR, t.soft, t) }
         }
         words_right(mut v, "count", t.count(g.songs.len(), "song"), 76.0, 14.0, t.soft)
         if a.at.page is .Albums { row_dots(a, mut v, over || picked, t, .Album { key: g.key.clone() }) }
@@ -108,7 +108,7 @@ fn hero(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             if artist { portrait(mut v, "cover", a, g, size) } else { cover(mut v, "cover", a, g.songs[0], size, 16.0) }
             let short = if artist && a.online.person.bio is .Some(b) { ownplayer.online.bio.fit(b.text, 240, 240) } else { "" }
             hero_words(mut v, |mut v: ui.View<Msg>| -> () {
-                if artist { words(mut v, "above", t.tr("Artist"), .Fill, 14.0, ui.FACE_SEMIBOLD, t.soft) } else { credit(mut v, "above", g, a.page_w() - size - 26.0, 14.0, ui.FACE_SEMIBOLD, t.soft, t) }
+                if artist { words(mut v, "above", t.tr("Artist"), .Fill, 14.0, ui.FACE_SEMIBOLD, t.soft) } else { credit(a, mut v, "above", g, a.page_w() - size - 26.0, 14.0, ui.FACE_SEMIBOLD, t.soft, t) }
             }, t.name_of(g.title), if short.is_empty() { length } else { short }, size, t) { mut v =>
                 pill(mut v, "play", t.tr("Play"), .Some(.Play), true, 44.0, t, .PlayAll { shuffle: false })
                 // Where the four don't fit with their names, the two with a well-known symbol go without.

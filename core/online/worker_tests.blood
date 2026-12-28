@@ -1,6 +1,6 @@
 namespace ownplayer.online.worker
 
-priv fn someone(name: str) -> ownplayer.online.artists.Artist { ownplayer.online.artists.act(name, Set.new()) ?? ownplayer.online.artists.Artist { id: "", name: "", lookups: [] } }
+priv fn someone(name: str) -> ownplayer.online.artists.Artist { ownplayer.online.artists.artist(name) ?? ownplayer.online.artists.Artist { id: "", name: "", lookups: [] } }
 
 /// Runs one pass to its end with `before` already ordered, and answers what was told, a word for each.
 priv fn told(p: Pass, before: [Order]) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ownplayer.online.web.Web } {

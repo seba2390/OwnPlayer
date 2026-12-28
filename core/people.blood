@@ -1,0 +1,264 @@
+/// Who is on the library's songs. A credit such as "Ann, Bo & Cy feat. Dee" names four artists, while "Simon &
+/// Garfunkel" and "Tyler, The Creator" are one. A comma always parts two artists, except in the names that
+/// `ownplayer.online.artists` knows. An "&" may stand inside a name, so the rest of the library has a say.
+namespace ownplayer.people
+
+/// A stretch of a credit as it is written: a name, or what stands between two.
+@derive(Eq, Show)
+pub struct Piece {
+    pub text: str
+    /// Whose name it is, a place in `People.all`. `.None` between names.
+    pub who: Option<u64> = .None
+    /// Whether the credit only has them as a guest.
+    pub guest: bool = false
+}
+
+@derive(Eq, Show)
+pub struct Person {
+    /// The name's `ownplayer.online.artists.id_of`, with other spellings of it brought together.
+    pub id: str
+    /// The name as most songs write it.
+    pub name: str
+    /// Whether a song is theirs, and not only one they are a guest on. Only then do they have a page.
+    pub leads: bool = false
+}
+
+pub struct People {
+    pub all: Vec<Person> = []
+    by_id: Map<str, u64> = Map.new()
+    credits: Map<str, Vec<Piece>> = Map.new()
+}
+
+/// What parts two names. `Comma` and `Guest` always do.
+@derive(Copy, Eq, Show)
+priv enum Mark { Comma, Guest, And, Word }
+
+@derive(Eq, Show)
+priv struct Part {
+    text: str
+    /// What is written before it, and what that says. The first part has neither.
+    gap: str = ""
+    mark: Mark = .Comma
+    /// Whether it follows a "feat.".
+    guest: bool = false
+    /// Whether it is a name that is known to hold a comma or an "&".
+    whole: bool = false
+}
+
+/// "&" lists people. An "X" as in "Lil Nas X" is a name's, and only a small one parts two. The others are as often a part of a name: "Tim Christensen and The Damn Crystals".
+const MARKS: [(str, Mark); 17] = [
+    (" (feat. ", .Guest), (" (feat ", .Guest), (" [feat. ", .Guest), (" (ft. ", .Guest), (" (ft ", .Guest), (" [ft. ", .Guest), (" (featuring ", .Guest)
+    (" feat. ", .Guest), (" feat ", .Guest), (" ft. ", .Guest), (" ft ", .Guest), (" featuring ", .Guest)
+    (" & ", .And), (" with ", .Word), (" and ", .Word), (" og ", .Word), (" x ", .Word)
+]
+
+/// Endings that follow a comma without being a name.
+const ENDINGS: [str; 6] = ["jr", "sr", "ii", "iii", "iv", "inc"]
+
+/// Everyone on `tracks`.
+pub fn of(tracks: [ownplayer.track.Track]) -> People {
+    let p = People {}
+    let parted: Vec<Vec<Part>> = []
+    let texts: Vec<str> = []
+    let places: Map<str, u64> = Map.new()
+    let uses: Vec<u64> = []
+    for t in tracks {
+        if (try places.get(t.artist)) is .Ok(at) { uses[at] += 1; continue }
+        let _ = places.insert(t.artist.clone(), texts.len())
+        texts.push(t.artist.clone())
+        parted.push(parts(t.artist))
+        uses.push(1)
+    }
+    let known = alone(parted)
+    let spelled: Vec<Map<str, u64>> = []
+    for k in 0..texts.len() {
+        let pieces: Vec<Piece> = []
+        for x in joined(parted[k], known) {
+            if !x.gap.is_empty() { pieces.push(Piece { text: x.gap.clone() }) }
+            if x.text.is_empty() { continue }
+            let id = id_of(x.text)
+            let at = (try p.by_id.get(id)).ok() ?? p.all.len()
+            if at == p.all.len() {
+                let _ = p.by_id.insert(id.clone(), at)
+                p.all.push(Person { id, name: x.text.clone() })
+                spelled.push(Map.new())
+            }
+            if !x.guest { p.all[at].leads = true }
+            let n = ((try spelled[at].get(x.text)).ok() ?? 0) + uses[k]
+            let _ = spelled[at].insert(x.text.clone(), n)
+            pieces.push(Piece { text: x.text.clone(), who: .Some(at), guest: x.guest })
+        }
+        let _ = p.credits.insert(texts[k].clone(), pieces)
+    }
+    // Of two spellings that are as usual, the first stays.
+    let most: Vec<u64> = [(try spelled[at].get(p.all[at].name)).ok() ?? 0 for at in 0..p.all.len()]
+    for c in texts {
+        for x in p.pieces(c) {
+            let .Some(at) = x.who else { continue }
+            let n = (try spelled[at].get(x.text)).ok() ?? 0
+            if n > most[at] { most[at] = n; p.all[at].name = x.text.clone() }
+        }
+    }
+    p
+}
+
+/// A credit in pieces, which together read as it does. One that no song has is a name by itself.
+pub fn People.pieces(p: People, credit: str) -> Vec<Piece> {
+    if (try p.credits.get(credit)) is .Ok(all) { return all.clone() }
+    [Piece { text: credit.clone(), who: (try p.by_id.get(id_of(credit))).ok() }]
+}
+
+/// The first one named, whose song it is before anyone else's.
+pub fn People.first(p: People, credit: str) -> Option<u64> {
+    for x in p.pieces(credit) { if x.who is .Some(at) { return .Some(at) } }
+    .None
+}
+
+/// The artists in a credit whose page the song is on: those it is by, and guests with songs of their own.
+pub fn People.filed(p: People, credit: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for x in p.pieces(credit) { if x.who is .Some(at) && p.all[at].leads && !out.contains(at) { out.push(at) } }
+    out
+}
+
+/// Those in a credit that it is by, without the guests.
+pub fn People.hosts(p: People, credit: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for x in p.pieces(credit) { if x.who is .Some(at) && !x.guest && !out.contains(at) { out.push(at) } }
+    out
+}
+
+/// The ids of everyone a credit may name, for when there is no library to go by.
+pub fn names(credit: str) -> Vec<str> { [id_of(x.text) for x in parts(credit) if !x.text.is_empty()] }
+
+priv fn id_of(name: str) -> str {
+    if ownplayer.online.artists.artist(name) is .Some(a) { a.id } else { ownplayer.online.artists.id_of(name) }
+}
+
+/// The names that some credit has by themselves, or beside several others. "Dua Lipa" is one as soon as there is
+/// a song by her alone, so "Calvin Harris & Dua Lipa" are two.
+priv fn alone(credits: [Vec<Part>]) -> Set<str> {
+    let out: Set<str> = Set.new()
+    let beside: Map<str, str> = Map.new()
+    for all in credits {
+        let listed = has_comma(all)
+        for i in 0..all.len() {
+            let before = i > 0 && may_join(all[i], listed)
+            let after = i + 1 < all.len() && may_join(all[i + 1], listed)
+            let id = id_of(all[i].text)
+            if !before && !after { let _ = out.insert(id); continue }
+            // A band is named after who leads it, so only what isn't one's band counts.
+            if before && !after && !is_band(all[i].text) || after && !before && !is_band(all[i + 1].text) {
+                let other = id_of(all[if before { i - 1 } else { i + 1 }].text)
+                let was = (try beside.get(id)).ok() ?? other
+                if was != other { let _ = out.insert(id.clone()) }
+                let _ = beside.insert(id, was)
+            }
+        }
+    }
+    out
+}
+
+priv fn has_comma(all: [Part]) -> bool {
+    for i in 1..all.len() { if all[i].mark is .Comma && !all[i].guest { return true } }
+    false
+}
+
+/// Whether `x` may be the end of the name before it, going by the credit alone.
+priv fn may_join(x: Part, listed: bool) -> bool {
+    match x.mark { .Comma | .Guest => false, .And => is_band(x.text) || !(listed || x.guest), .Word => true }
+}
+
+/// "The Wailers" in "Bob Marley & The Wailers".
+priv fn is_band(name: str) -> bool {
+    let low = std.text.lower(name)
+    for w in ["the ", "his ", "her "] { if low.starts_with(w) { return true } }
+    false
+}
+
+/// `all` with those put back together that are one name.
+priv fn joined(all: [Part], known: Set<str>) -> Vec<Part> {
+    let listed = has_comma(all)
+    let out: Vec<Part> = []
+    for i in 0..all.len() {
+        let x: view Part = all[i]
+        let one = i > 0 && may_join(x, listed) && {
+            let (left, right) = (all[i - 1].whole || known.contains(id_of(all[i - 1].text)), x.whole || known.contains(id_of(x.text)))
+            if all[i - 1].whole { false } else if x.mark is .Word { !(left && right) } else if is_band(x.text) { !right } else { !(left || right) }
+        }
+        if one {
+            let last = out.len() - 1
+            out[last].text = "${out[last].text}${x.gap}${x.text}"
+        } else { out.push(all[i].clone()) }
+    }
+    out
+}
+
+/// Takes a credit apart wherever a name could end. What follows the last name comes as a part without text.
+priv fn parts(credit: str) -> Vec<Part> {
+    let s = ownplayer.online.text.squeeze(ownplayer.online.letters.compose(credit))
+    let low = std.text.ascii_lower_str(s)
+    let out: Vec<Part> = []
+    let next = Part { text: "" }
+    let from: u64 = 0
+    let i: u64 = 0
+    // Whether a "(feat." is still open.
+    let open = false
+    while i < s.len() {
+        if ownplayer.online.artists.whole_at(s, i) is .Some(n) {
+            // A name that only starts with a known one is another.
+            if i == from { next.whole = ends_name(s, i + n) }
+            i += n
+            continue
+        }
+        let found: Option<(u64, Mark)> = .None
+        let b = s.byte(i)
+        if b == ';' || (b == ',' && parts_names(low, i)) { found = .Some((1, .Comma)) } else if open && (b == ')' || b == ']') { found = .Some((1, .Guest)); open = false } else if b == ' ' {
+            for m in MARKS { if low[i..low.len()].starts_with(m.0) && (m.0 != " x " || s.byte(i + 1) == 'x') { found = .Some((m.0.len(), m.1)); break } }
+        }
+        let .Some(hit) = found else { i += s.decode_char(i).len; continue }
+        let end = i + hit.0
+        if hit.1 is .Guest && end > i + 1 { open = low.byte(i + 1) == '(' || low.byte(i + 1) == '[' }
+        // "A, & B" has one gap, not an empty name.
+        while end < s.len() && s.byte(end) == ' ' { end += 1 }
+        let text = s[from..i].trim().clone()
+        // A credit that starts with a comma isn't a list.
+        if text.is_empty() && out.is_empty() { i = end; continue }
+        let guest = next.guest || hit.1 is .Guest
+        if text.is_empty() {
+            next.gap = "${next.gap}${s[from..end]}"
+            next.guest = guest
+            if hit.1 is .Guest { next.mark = .Guest }
+        } else {
+            next.text = text
+            out.push(std.mem.replace(mut next, Part { text: "", gap: s[i..end].clone(), mark: hit.1, guest }))
+        }
+        from = end
+        i = end
+    }
+    next.text = s[from..s.len()].trim().clone()
+    if !next.text.is_empty() || !next.gap.is_empty() { out.push(next) }
+    out
+}
+
+/// Whether nothing more of a name follows at `i`.
+priv fn ends_name(s: str, i: u64) -> bool {
+    if i == s.len() { return true }
+    let b = s.byte(i)
+    if b == ',' || b == ';' || b == ')' || b == ']' { return true }
+    let rest = std.text.lower(s[i..s.len()].clone())
+    for m in MARKS { if rest.starts_with(m.0) { return true } }
+    false
+}
+
+/// Whether the comma at `i` stands between names, and not in "10,000 Maniacs" or before "Jr.".
+priv fn parts_names(low: str, i: u64) -> bool {
+    let rest = low[i + 1..low.len()].trim_start()
+    if i > 0 && is_digit(low.byte(i - 1)) && i + 1 < low.len() && is_digit(low.byte(i + 1)) { return false }
+    for e in ENDINGS {
+        if rest.starts_with(e) && (rest.len() == e.len() || !ownplayer.online.text.is_wordy(rest.decode_char(e.len()).c)) { return false }
+    }
+    true
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }

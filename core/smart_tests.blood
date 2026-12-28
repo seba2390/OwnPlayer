@@ -42,3 +42,9 @@ test "a rule that isn't finished doesn't count, and none at all picks nothing" {
 }
 
 test "every field has a test of its own kind" { for f in FIELDS { assert !f.tests().is_empty() && !f.name().is_empty() } }
+
+test "a song by several artists is by each of them" {
+    let songs = [ownplayer.track.from_file("/m/${a.replace("/", "")}.mp3", 1, ownplayer.track.Tags { artist: a.clone() }) for a in ["Ann, Bo & Cy", "Bo", "Dee"]]
+    assert pick(songs, Smart { rules: [rule(.Artist, .Is, "bo")] }, NOW).len() == 2
+    assert pick(songs, Smart { rules: [rule(.Artist, .IsNot, "Bo")] }, NOW) == [2]
+}

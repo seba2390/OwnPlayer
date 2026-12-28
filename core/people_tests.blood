@@ -1,0 +1,57 @@
+namespace ownplayer.people
+
+priv fn by(credit: str) -> ownplayer.track.Track { ownplayer.track.from_file("/m/$credit.mp3", 1, ownplayer.track.Tags { artist: credit.clone() }) }
+
+/// Everyone in the last credit, in a library that has them all.
+priv fn last(credits: [str]) -> Vec<str> {
+    let p = of([by(c) for c in credits])
+    [p.all[at].name.clone() for at in p.hosts(credits[credits.len() - 1])]
+}
+
+test "a comma parts artists, and each is there once" {
+    let credits = ["Benjamin Hav", "Benjamin Hav, Ella Augusta", "Benjamin Hav, Orgi-E, Artigeardit, Carl Knast", "Emil Kruse", "Emil Kruse feat. Benjamin Hav & Nobody"]
+    let p = of([by(c) for c in credits])
+    assert [x.name.clone() for x in p.all if x.leads] == ["Benjamin Hav", "Ella Augusta", "Orgi-E", "Artigeardit", "Carl Knast", "Emil Kruse"]
+    // A guest with songs of their own has this one too. Another guest doesn't get a page for it.
+    assert [p.all[at].name.clone() for at in p.filed(credits[4])] == ["Emil Kruse", "Benjamin Hav"]
+    assert p.first(credits[4]) == .Some(5) && p.first("ella augusta") == .Some(1) && p.first("Zed") is .None
+}
+
+test "names that hold a comma or an ampersand stay whole" {
+    for name in ["Tyler, The Creator", "Earth, Wind & Fire", "Grover Washington, Jr.", "Sammy Davis, Jr.", "10,000 Maniacs", "AC/DC", "Bremer/McCoy", "Simon & Garfunkel", "Belle and Sebastian", "Tones and I"] {
+        assert last([name.clone()]) == [name.clone()]
+    }
+    assert last(["Dr. Dre, Tyler, the Creator, SZA"]) == ["Dr. Dre", "Tyler, the Creator", "SZA"]
+    assert last(["Grover Washington, Jr. With Bill Withers"]) == ["Grover Washington, Jr.", "Bill Withers"]
+    let p = of([by("Justice feat. Tame Impala, SZA & King Gizzard & the Lizard Wizard")])
+    assert [x.name.clone() for x in p.all] == ["Justice", "Tame Impala", "SZA", "King Gizzard & the Lizard Wizard"]
+}
+
+test "the rest of the library says whether an ampersand parts two artists" {
+    assert last(["Brindle & Voss"]) == ["Brindle & Voss"]
+    assert last(["Dua Lipa", "Calvin Harris & Dua Lipa"]) == ["Calvin Harris", "Dua Lipa"]
+    assert last(["Fred again.. & Blanco", "Fred again.. & BIA"]) == ["Fred again..", "BIA"]
+    assert last(["Brindle & Voss (feat. Low)", "Brindle & Voss"]) == ["Brindle & Voss"]
+    assert last(["Lil Nas X", "Lil Nas X & Jack Harlow"]) == ["Lil Nas X", "Jack Harlow"]
+    assert last(["Ann", "Bo", "Ann x Bo"]) == ["Ann", "Bo"]
+    // In a list with commas it does.
+    assert last(["Fred again.., Romy & HAAi"]) == ["Fred again..", "Romy", "HAAi"]
+}
+
+test "a leader's band stays with them, unless it plays without them" {
+    assert last(["Nick Cave", "Nick Cave & The Bad Seeds"]) == ["Nick Cave & The Bad Seeds"]
+    assert last(["Tim Christensen", "Tim Christensen and The Damn Crystals"]) == ["Tim Christensen and The Damn Crystals"]
+    assert last(["The Philharmonik", "Dreda Dre & The Philharmonik"]) == ["Dreda Dre", "The Philharmonik"]
+}
+
+test "the pieces of a credit read as it does" {
+    for c in ["A, B & C feat. D", "Song Man (feat. X & Y)", "A;B", "A, & B", "Emil Kruse", "Σtella & Redinho", ", A", "A,"] {
+        let p = of([by(c), by("B"), by("X")])
+        assert std.text.join([x.text.clone() for x in p.pieces(c)], "") == c
+    }
+}
+
+test "the usual spelling is shown, and other spellings are the same artist" {
+    let p = of([by("Pind"), by("PIND"), by("Bo, PIND"), by("Hans Phillip"), by("Hans Philip"), by("Hans Philip")])
+    assert [x.name.clone() for x in p.all] == ["PIND", "Bo", "Hans Philip"]
+}

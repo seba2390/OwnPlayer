@@ -1,0 +1,92 @@
+/// The line that says something is being fetched: light sweeps through its letters for as long as it takes.
+namespace ownplayer.app
+
+/// One sweep, and one slow fade where there is to be less movement.
+const SWEEP_NS: u64 = 2_200_000_000
+const FADE_NS: u64 = 2_800_000_000
+/// How far the light reaches to each side, for each point of the text's size.
+const REACH: f32 = 2.6
+/// The width of a strip that has one color, and about how high one is before the next leans over.
+const STRIP: f32 = 2.0
+const LEAN_H: f32 = 4.0
+/// How far the light leans for each point of height.
+const LEAN: f32 = 0.45
+
+/// The color `off` from the middle of the light, where 1 is its edge: the text's own, the accent, and the brightest.
+priv fn light(off: f32, t: ownplayer.themes.Theme) -> ui.Color {
+    let far = std.f32.abs(off)
+    let accent = ownplayer.themes.ink(t.accent)
+    if far >= 1.0 { ownplayer.themes.ink(t.soft) } else if far < 0.5 { ownplayer.themes.ink(t.text).mix_srgb(accent, far * 2.0) } else { accent.mix_srgb(ownplayer.themes.ink(t.soft), far * 2.0 - 1.0) }
+}
+
+/// Where the middle of the light is at `now_ns` on a line `w` wide. It comes from outside and leaves the same way.
+priv fn light_at(now_ns: u64, w: f32, reach: f32) -> f32 {
+    (now_ns % SWEEP_NS).to_f32() / SWEEP_NS.to_f32() * (w + 2.0 * reach) - reach
+}
+
+/// How bright the fading text is at `now_ns`, from 0 to 1 and back.
+priv fn fade_at(now_ns: u64) -> f32 { 0.5 - 0.5 * std.f32.cos((now_ns % FADE_NS).to_f32() / FADE_NS.to_f32() * 6.2832) }
+
+/// `words` for what is being fetched right now, at the left of the room there is.
+fn shimmer(mut v: ui.View<Msg>, key: str, text: str, pt: f32, weight: u8, t: ownplayer.themes.Theme) {
+    let font = face(pt, weight)
+    let high = std.f32.ceil(pt * 1.36)
+    if t.calm {
+        let ink = ownplayer.themes.ink(t.soft).mix_srgb(ownplayer.themes.ink(t.text), fade_at(v.now_ns))
+        let st = v.style(ui.Style { font, color: .Some(ink) })
+        v.text_box(key, text, .Fill, .Fixed { pt: high }, st)
+        return
+    }
+    let w = std.f32.ceil(v.measure_text(text, font)) + 1.0
+    let clip = v.style(ui.Style { clip_children: true })
+    let lean = high * LEAN
+    let reach = pt * REACH
+    let middle = light_at(v.now_ns, w, reach + lean / 2.0)
+    // The strips stand still and only change color, so the letters never tremble.
+    let from = std.num.clamp(std.f32.floor((middle - reach - lean) / STRIP) * STRIP, 0.0, w)
+    let to = std.num.clamp(std.f32.ceil((middle + reach + lean) / STRIP) * STRIP, from, w)
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: high }, style: clip }) { mut v =>
+        // What a screen reader reads.
+        let heard = v.style(ui.Style { font: unseen() })
+        v.text_box("text", text, .Fill, .Fill, heard)
+        v.row("letters", ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v =>
+            v.decorative()
+            if from > 0.0 { piece(mut v, 0, text, font, 0.0, 0.0, from, high, w, high, ownplayer.themes.ink(t.soft), clip) }
+            if to > from {
+                v.col("light", ui.Box { w: .Fixed { pt: to - from }, h: .Fill }) { mut v =>
+                    let y: f32 = 0.0
+                    let line: u64 = 0
+                    while y < high {
+                        let h = std.num.min(LEAN_H, high - y)
+                        let here = middle + (high / 2.0 - y - h / 2.0) * LEAN
+                        v.row_ix(line, ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v =>
+                            let x = from
+                            let i: u64 = 0
+                            while x < to {
+                                let wide = std.num.min(STRIP, to - x)
+                                piece(mut v, i, text, font, x, y, wide, h, w, high, light((x + wide / 2.0 - here) / reach, t), clip)
+                                x += wide
+                                i += 1
+                            }
+                        }
+                        y += h
+                        line += 1
+                    }
+                }
+            }
+            if to < w { piece(mut v, 1, text, font, to, 0.0, w - to, high, w, high, ownplayer.themes.ink(t.soft), clip) }
+        }
+    }
+}
+
+/// The part of the line at `x`, `y` that is `w` by `h`, in one color.
+priv fn piece(mut v: ui.View<Msg>, i: u64, text: str, font: ui.Font, x: f32, y: f32, w: f32, h: f32, all_w: f32, all_h: f32, ink: ui.Color, clip: ui.StyleId) {
+    v.row_ix(i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: clip }) { mut v =>
+        let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(-x, -y, all_w, all_h), color: ink, font })
+    }
+}
+
+/// Whether such a line is in sight, so the window has to be drawn often.
+fn App.is_shimmering(a: App) -> bool {
+    (a.at.page is .Story && a.online.person.profile is .Looking) || (a.player.loading is .Some(_) && a.waves.waited > SAY_LOADING) || (a.is_filling() && a.online.form.open.finding)
+}

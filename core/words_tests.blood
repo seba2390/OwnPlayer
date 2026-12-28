@@ -47,8 +47,8 @@ struct Literal {
 }
 
 const ASKS: [str; 3] = ["tr", "put", "count"]
-const SHOWS: [str; 24] = [
-    "words", "words_right", "paragraph", "wrapped", "section", "card_title", "first_title", "message", "title_row", "pill", "pill_on_card", "plain_button", "filled_button"
+const SHOWS: [str; 25] = [
+    "words", "shimmer", "words_right", "paragraph", "wrapped", "section", "card_title", "first_title", "message", "title_row", "pill", "pill_on_card", "plain_button", "filled_button"
     "icon_button", "choice", "setting", "switch_row", "confirm_row", "toggle", "slider", "field", "text_button", "say", "centred"
 ]
 
@@ -126,7 +126,7 @@ test "the reader of the sources sees texts, and what they are handed to" {
 /// Texts in the app that no language changes: its name, a key's name, and what is only used inside the program.
 const SAME_EVERYWHERE: [str; 7] = ["OwnPlayer", "Ctrl ", "Alt ", "Text", "Various Artists", "deep bio", "n n"]
 /// Files outside `app` whose names for things are shown.
-const NAMES_IN: [str; 6] = ["core/health.blood", "core/presets.blood", "core/edits.blood", "core/smart.blood", "core/online/worker.blood", "main.blood"]
+const NAMES_IN: [str; 7] = ["core/online/lineup.blood", "core/health.blood", "core/presets.blood", "core/edits.blood", "core/smart.blood", "core/online/worker.blood", "main.blood"]
 
 fn is_theme(name: str) -> bool {
     for t in ownplayer.themes.THEMES { if t.name == name { return true } }

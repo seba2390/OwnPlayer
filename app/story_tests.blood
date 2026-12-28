@@ -74,3 +74,89 @@ test "covers of what isn't in the library are fetched one at a time" {
         assert ownplayer.online.store.missed("release", 0)?.contains("k:Third")
     } }
 }
+
+test "light moves over the line that says what is being looked up, and stops with it" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.online.chosen = true
+        r.send(.Open { page: .Story, key: "ann" })
+        r.app.online.person.profile = .Looking
+        assert r.app.is_shimmering() && r.app.tempo() == 16
+        let shell = ui.FakeShell {}
+        for calm in [false, true] {
+            r.app.theme.calm = calm
+            let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+            for _ in 0..3u64 { w.invalidate(); let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw) }
+            assert w.rect_of(story_id().child("top").child("text").child("note")) is .Some(_)
+        }
+        hear(mut r, .Profile { artist: "ann", profile: .Nothing })
+        assert !r.app.is_shimmering()
+        // It comes from outside the line and leaves on the other side, and the fade begins and ends dark.
+        assert light_at(0, 200.0, 36.0) == -36.0 && light_at(SWEEP_NS / 2, 200.0, 36.0) == 100.0 && fade_at(0) == 0.0 && fade_at(FADE_NS / 2) > 0.99
+    } }
+}
+
+test "a band's page has its members, a few of them until all are asked for" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.online.chosen = true
+        r.send(.Open { page: .Story, key: "ann" })
+        let it = ann()
+        it.facts = ownplayer.online.profile.Facts { kind: "Group", began: "1967" }
+        it.members = [ownplayer.online.profile.Member { name: "M$i", role: "drums", now: i < 2, from: "19${70 + i}", to: if i < 2 { "" } else { "1990" } } for i in 0..9u64]
+        // Stored before every spell was kept, it is asked for again.
+        it.has_spells = false
+        ownplayer.online.store.save_profile(it, false, 100)?
+        let .Some(kept) = ownplayer.online.store.profile("ann", 200)? else { assert false; return }
+        assert kept.1
+        hear(mut r, .Profile { artist: "ann", profile: .Found { it: ownplayer.online.gather.Gathered { profile: it, picture: "", cut_short: false } } })
+        r.send(.Tick)
+        assert r.app.story.players.len() == 9
+        let shell = ui.FakeShell {}
+        let panel = story_id().child("top").child("side").child("members")
+        let high: Vec<f32> = []
+        for on in [false, true] {
+            r.send(.Story { step: .AllMembers { on } })
+            let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+            for _ in 0..2u64 { w.invalidate(); let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw) }
+            let .Some(box) = w.rect_of(panel) else { assert false; return }
+            high.push(box.h)
+        }
+        assert high[1] > high[0] + 100.0
+    } }
+}
+
+test "a page that was cut short is finished when it opens later, and keeps what was known" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        // "Not now" to looking things up, and then one page asked for by hand.
+        r.app.online.chosen = true
+        r.app.online.on = [false; 7]
+        r.send(.Open { page: .Story, key: "ann" })
+        assert r.app.online.ask.is_empty()
+        r.send(.Online { step: .Story })
+        let full = ann()
+        full.members = [ownplayer.online.profile.Member { name: "Bo", role: "drums" }]
+        ownplayer.online.store.save_profile(full, false, 0)?
+        let less = ann()
+        less.members = [ownplayer.online.profile.Member { name: "Bo" }]
+        less.releases = []
+        hear(mut r, .Profile { artist: "ann", profile: .Found { it: ownplayer.online.gather.Gathered { profile: less, picture: "", cut_short: true } } })
+        let now = seconds()
+        let .Some(soon) = ownplayer.online.store.profile("ann", now)? else { assert false; return }
+        let .Some(later) = ownplayer.online.store.profile("ann", now + ownplayer.online.store.CUT_SHORT)? else { assert false; return }
+        assert !soon.1 && later.1 && later.0.unfinished && later.0.members[0].role == "drums" && later.0.releases.len() == full.releases.len()
+        // Too early, and then five minutes later, with the same artist all along.
+        for due in [false, true] {
+            if due { let _ = sql"UPDATE artist_profiles SET stale_at = 0".exec()? }
+            r.send(.Open { page: .Artists, key: "ann" })
+            r.app.online.ask = []
+            r.send(.Open { page: .Story, key: "ann" })
+            r.send(.Tick)
+            assert r.app.online.ask.len() == (if due { 1 } else { 0 })
+        }
+    } }
+}

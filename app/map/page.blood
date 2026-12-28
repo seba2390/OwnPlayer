@@ -96,7 +96,7 @@ const LOW_CARD: f32 = 460.0
 priv fn names(a: App, i: u64, room: f32, pt: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let song: view ownplayer.track.Track = a.tracks[i]
     words(mut v, "title", song.title, .Fill, pt, ui.FACE_BOLD, t.text)
-    artist_link(mut v, "artist", song.artist, room, 14.0, ui.FACE_REGULAR, t.soft, t)
+    artist_link(a, mut v, "artist", song.artist, room, 14.0, ui.FACE_REGULAR, t.soft, t)
     link(mut v, "album", song.album, room, 14.0, ui.FACE_REGULAR, t.soft, t, a.to_album(i))
 }
 
@@ -138,7 +138,7 @@ priv fn neighbor_list(a: App, id: str, t: ownplayer.themes.Theme, mut v: ui.View
                 words(mut v, "percent", "${n.percent}%", .Hug, 12.5, ui.FACE_SEMIBOLD, t.soft)
             }
             v.row("why", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                artist_link(mut v, "artist", song.artist, (a.card_w() - 52.0) * (if n.reasons.is_empty() { 1.0 } else { 0.55 }), 12.0, ui.FACE_REGULAR, t.soft, t)
+                artist_link(a, mut v, "artist", song.artist, (a.card_w() - 52.0) * (if n.reasons.is_empty() { 1.0 } else { 0.55 }), 12.0, ui.FACE_REGULAR, t.soft, t)
                 if !n.reasons.is_empty() { words(mut v, "reasons", " · ${n.reasons}", .Fill, 12.0, ui.FACE_REGULAR, t.soft) }
             }
         }
@@ -161,7 +161,7 @@ fn similar_songs(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
                 words(mut v, "what", t.tr("Similar songs"), .Fill, 13.0, ui.FACE_SEMIBOLD, t.accent_text)
                 words(mut v, "title", song.title, .Fill, 21.0, ui.FACE_BOLD, t.text)
-                artist_link(mut v, "artist", song.artist, w - 190.0, 14.0, ui.FACE_REGULAR, t.soft, t)
+                artist_link(a, mut v, "artist", song.artist, w - 190.0, 14.0, ui.FACE_REGULAR, t.soft, t)
             }
             icon_button(mut v, "close", t.tr("Close"), .Close, 15.0, t.soft, t, .Map { msg: .CloseSimilar })
         }
@@ -203,7 +203,7 @@ priv fn match_line(a: App, n: Neighbor, k: u64, t: ownplayer.themes.Theme, mut v
         cover(mut v, "cover", a, n.track, 46.0, 8.0)
         v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
             words(mut v, "title", song.title, .Fill, 14.5, ui.FACE_SEMIBOLD, t.text)
-            artist_link(mut v, "artist", song.artist, std.num.min(a.w - 48.0, 600.0) - 320.0, 13.0, ui.FACE_REGULAR, t.soft, t)
+            artist_link(a, mut v, "artist", song.artist, std.num.min(a.w - 48.0, 600.0) - 320.0, 13.0, ui.FACE_REGULAR, t.soft, t)
         }
         v.col("match", ui.Box { w: .Fixed { pt: 170.0 }, h: .Hug, gap: 6.0 }) { mut v =>
             v.row("much", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>

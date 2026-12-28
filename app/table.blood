@@ -128,7 +128,7 @@ fn song_row(a: App, r: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         gap(mut v, "g0")
         words(mut v, "title", song.title, .Fixed { pt: title - 60.0 }, 14.0, ui.FACE_SEMIBOLD, ink)
         gap(mut v, "g1")
-        if artist > 0.0 { cell(mut v, "artist", artist - 12.0) { mut v => artist_link(mut v, "name", song.artist, artist - 12.0, 14.0, ui.FACE_REGULAR, t.soft, t) }; gap(mut v, "g2") }
+        if artist > 0.0 { cell(mut v, "artist", artist - 12.0) { mut v => artist_link(a, mut v, "name", song.artist, artist - 12.0, 14.0, ui.FACE_REGULAR, t.soft, t) }; gap(mut v, "g2") }
         if album > 0.0 { cell(mut v, "album", album - 12.0) { mut v => link(mut v, "name", song.album, album - 12.0, 14.0, ui.FACE_REGULAR, t.soft, t, a.to_album(a.shown[r])) }; gap(mut v, "g3") }
         words(mut v, "time", ownplayer.track.format_duration(song.duration_ms), .Fixed { pt: TIME_W }, 14.0, ui.FACE_REGULAR, t.soft)
         v.row("tools", ui.Box { w: .Fixed { pt: TOOLS_W }, h: .Fill, align: .Center, justify: .End }) { mut v => tools(a, r, song, picked, t, mut v) }

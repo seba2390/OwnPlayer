@@ -2,7 +2,7 @@ namespace ownplayer.online.gather
 
 const MBID: str = "a74b1b7f-71a5-4011-9441-d0b5e4122711"
 
-priv fn radiohead() -> ownplayer.online.artists.Artist { ownplayer.online.artists.act("Radiohead", Set.new()) ?? ownplayer.online.artists.Artist { id: "", name: "", lookups: [] } }
+priv fn radiohead() -> ownplayer.online.artists.Artist { ownplayer.online.artists.artist("Radiohead") ?? ownplayer.online.artists.Artist { id: "", name: "", lookups: [] } }
 
 priv fn world() -> Vec<(str, u64, str)> {
     [

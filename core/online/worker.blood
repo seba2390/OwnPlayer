@@ -249,9 +249,13 @@ priv fn Step.bit(s: Step) -> u64 {
     match s { .Facts => 1, .Photos => 2, .Bios => 4, .Covers => 8, .Lyrics => 16, .Profiles => 32, .DeepBios => 64, .Fixes => 128 }
 }
 
+priv fn Halt.hear(h: Halt, orders: std.sync.Channel<Order>) {
+    while orders.try_recv() is .Ok(o) { let _ = std.sync.Atomic.fetch_or(h.bits, match o { .Stop => STOP, .Skip { step } => step.bit() }, .SeqCst) }
+}
+
 /// Reads what was ordered since, and says whether `s` is to go on.
 priv fn Halt.lets(h: Halt, s: Step, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) -> bool {
-    while orders.try_recv() is .Ok(o) { let _ = std.sync.Atomic.fetch_or(h.bits, match o { .Stop => STOP, .Skip { step } => step.bit() }, .SeqCst) }
+    h.hear(orders)
     std.sync.Atomic.load(h.bits, .SeqCst) & (STOP | s.bit()) == 0 && !news.is_closed()
 }
 
@@ -270,6 +274,8 @@ pub fn library(jobs: std.sync.Channel<Pass>, orders: std.sync.Channel<Order>, ne
 
 priv fn run(p: Pass, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ownplayer.online.web.Web } {
     let halt = Halt.new()
+    // Orders given already count for every lane, whichever starts first.
+    halt.hear(orders)
     scope {
         let albums = fork { look_up_albums(p, halt, orders, news) }
         let artists = fork { look_up_artists(p, halt, orders, news) }

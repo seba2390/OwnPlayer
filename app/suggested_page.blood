@@ -90,7 +90,7 @@ fn reason_of(w: ownplayer.suggest.Why, t: ownplayer.themes.Theme) -> str {
     match w.reason {
         .Lately => t.put("You've played {1} a lot lately", [w.names[0].clone()])
         .With => t.put("With {1}, who you like", [w.names[0].clone()])
-        .Missing => t.put("A {1} song you don't have", [w.names[0].clone()])
+        .Missing => t.put("One by {1} you don't have", [w.names[0].clone()])
         .Like => match w.names.len() {
             1 => t.put("Because you like {1}", [w.names[0].clone()])
             2 => t.put("Because you like {1} and {2}", w.names)

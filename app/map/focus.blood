@@ -1,5 +1,5 @@
-/// What stands out on the map: the song under the pointer and those it is linked to, while the rest goes out of
-/// focus. The window can only blur a whole layer at once, and only on the Mac, so the canvas draws the blur itself.
+/// What stands out on the map: the song under the pointer, or else the chosen one, and those it is linked to. The
+/// rest is out of focus. The window can only blur a whole layer at once, and only on the Mac, so the canvas draws the blur itself.
 /// Once Blood can blur a part of the window anywhere, `hazy_dot` and `hazy_name` are what it replaces.
 namespace ownplayer.app
 
@@ -22,52 +22,39 @@ const MOST_DISCS: u64 = 8000
 const MOST_DISCS_ON_WINDOWS: u64 = 2400
 
 struct Focus {
-    /// The song under the pointer, or the one that was until a moment ago while the rest comes back.
-    pointed: Option<u64> = .None
-    chosen: Option<u64> = .None
+    /// The song in focus, or the one that was until a moment ago while the rest comes back.
+    on: Option<u64> = .None
     /// How far everything else is out of focus, from 0 to 1.
     haze: f32 = 0.0
-    /// How bright the links of the song under the pointer are: at once, and going out with the haze.
+    /// How bright the links of the song in focus are: at once, and going out with the haze.
     glow: f32 = 0.0
-    /// For each song, whether it is linked to the one under the pointer, or is that one.
+    /// For each song, whether it is linked to the one in focus, or is that one.
     linked: Vec<bool> = []
-    /// The same for the chosen song. True for all while there is none.
-    near: Vec<bool> = []
 }
 
 fn App.focus(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) -> Focus {
-    let to: f32 = if a.map.hovered is .Some(_) { 1.0 } else { 0.0 }
-    let haze = if t.calm { to } else { v.spring("haze", to, motion.LEAD) }
-    a.map.focus_at(haze, a.chosen_node())
+    let to: f32 = if a.in_focus() is .Some(_) { 1.0 } else { 0.0 }
+    a.focus_at(if t.calm { to } else { v.spring("haze", to, motion.LEAD) })
 }
 
-fn SoundMap.focus_at(m: SoundMap, haze: f32, chosen: Option<u64>) -> Focus {
-    let pointed = m.pointed
-    let gone = if pointed is .None { 0.0f32 } else { ui.clamp01(haze) }
-    Focus { pointed, chosen, haze: gone, glow: if m.hovered is .Some(_) { 1.0 } else { gone }, linked: m.around(pointed), near: m.around(chosen) }
+fn App.in_focus(a: App) -> Option<u64> { if a.map.hovered is .Some(n) { .Some(n) } else { a.chosen_node() } }
+
+fn App.focus_at(a: App, haze: f32) -> Focus {
+    let now = a.in_focus()
+    let on = if now is .Some(_) { now } else { a.map.last }
+    let .Some(n) = on else { return Focus {} }
+    let linked: Vec<bool> = Vec.filled(a.map.graph.nodes.len(), false)
+    linked[n] = true
+    for (other, _) in a.map.graph.neighbors(n) { linked[other] = true }
+    let gone = ui.clamp01(haze)
+    Focus { on, haze: gone, glow: if now is .Some(_) { 1.0 } else { gone }, linked }
 }
 
-/// Moves the pointer to a song, or off all of them. The last song stays in focus until the rest is back.
-fn SoundMap.point_at(mut m: SoundMap, node: Option<u64>) {
-    m.hovered = node
-    if node is .Some(_) { m.pointed = node }
-}
-
-/// For each song, whether it is linked to `node`, or is it.
-priv fn SoundMap.around(m: SoundMap, node: Option<u64>) -> Vec<bool> {
-    let out: Vec<bool> = Vec.filled(m.graph.nodes.len(), node is .None)
-    if node is .Some(n) {
-        out[n] = true
-        for (other, _) in m.graph.neighbors(n) { out[other] = true }
-    }
-    out
-}
+/// Keeps the song in focus for when there is none any more, so that the rest can come back gently.
+fn App.keep_focus(mut a: App) { if a.in_focus() is .Some(n) { a.map.last = .Some(n) } }
 
 /// How far a song is out of focus.
-fn Focus.haze_on(f: Focus, i: u64) -> f32 { if f.pointed is .None || f.linked[i] { 0.0 } else { f.haze } }
-
-/// Whether a song in focus is drawn in full color: all are, but for those not linked to a chosen song.
-fn Focus.is_near(f: Focus, i: u64) -> bool { f.near[i] || f.glow > 0.0 && f.linked[i] }
+fn Focus.haze_on(f: Focus, i: u64) -> f32 { if f.on is .None || f.linked[i] { 0.0 } else { f.haze } }
 
 /// How things look out of focus on a map of so many songs. Light on dark shows more, so there it is fainter.
 struct Blur {

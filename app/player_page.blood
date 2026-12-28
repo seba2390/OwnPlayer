@@ -26,7 +26,7 @@ fn player_page(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         v.row("middle", ui.Box { w: .Fill, h: .Fill, gap: 48.0, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
             let song = if a.playing_id() is .Some(id) { a.place_of(id) } else { Option<u64>.None }
             v.row("stage", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
-                if !(a.dance is .Off) { visualizer(a, song, size, t, mut v) }
+                if !(a.dance is .Off) { visualizer(a, size, t, mut v) }
                 else if song is .Some(i) { cover(mut v, "cover", a, i, size, 14.0) }
                 else { blank_cover(mut v, "cover", size, 14.0, t) }
             }
@@ -45,9 +45,9 @@ priv fn top_bar(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         pill(mut v, "back", t.tr("Back to library"), .Some(.Back), false, 38.0, t, .Back)
         if a.error is .Some(text) { words(mut v, "error", text, .Fill, 13.5, ui.FACE_MEDIUM, t.error) } else { v.spacer("space", .Fill, .Fixed { pt: 1.0 }) }
         if a.dance is .Off { pill(mut v, "dance", t.tr("Visualizer"), .Some(.Bars), false, 38.0, t, .Dance { style: a.last_dance }) } else {
-            choice(mut v, "halo", t.tr("Halo"), a.dance is .Halo, t, .Dance { style: .Halo })
-            choice(mut v, "spectrum", t.tr("Spectrum"), a.dance is .Spectrum, t, .Dance { style: .Spectrum })
-            choice(mut v, "aurora", t.tr("Aurora"), a.dance is .Aurora, t, .Dance { style: .Aurora })
+            choice(mut v, "silk", t.tr("Silk"), a.dance is .Silk, t, .Dance { style: .Silk })
+            choice(mut v, "peaks", t.tr("Peaks"), a.dance is .Peaks, t, .Dance { style: .Peaks })
+            choice(mut v, "bloom", t.tr("Bloom"), a.dance is .Bloom, t, .Dance { style: .Bloom })
             pill(mut v, "cover", t.tr("Show cover"), .Some(.Disc), false, 38.0, t, .Dance { style: .Off })
         }
         if a.playing_id() is .Some(id) && a.track(id) is .Some(s) {

@@ -1,0 +1,56 @@
+namespace ownplayer.figures
+
+priv const PITCHES: u64 = 48
+
+/// Two seconds of the same sound, thirty times a second.
+fn after(loud: f32) -> Heard {
+    let h = Heard {}
+    let sound: Vec<f32> = Vec.filled(PITCHES, loud)
+    for _ in 0..60 { h.follow(sound, 0.033) }
+    h
+}
+
+/// How far from the middle of the grid the marks reach, upwards or downwards.
+fn height(all: [Mark]) -> f32 {
+    let most: f32 = 0.0
+    for m in all { most = std.num.max(most, std.num.max(std.f32.abs(m.ay - MIDDLE), std.f32.abs(m.by - MIDDLE))) }
+    most
+}
+
+fn fits(all: [Mark]) -> bool {
+    for m in all {
+        for n in [m.ax, m.ay, m.cx, m.cy, m.bx, m.by] { if !(n >= 0.0 && n <= GRID) { return false } }
+        for n in [m.tone, m.heat, m.strength] { if !(n >= 0.0 && n <= 1.0) { return false } }
+    }
+    true
+}
+
+test "every figure has something to show before, during and after a sound" {
+    for h in [Heard {}, after(0.0), after(0.6)] {
+        for all in [silk(h), peaks(h), bloom(h)] { assert !all.is_empty() && fits(all) }
+    }
+}
+
+test "loud sound opens the ribbon" { assert height(silk(after(0.7))) > height(silk(after(0.0))) }
+
+test "a moment of sound moves back through the ridges and is then forgotten" {
+    let h = after(0.0)
+    let all: Vec<f32> = Vec.filled(PITCHES, 1.0)
+    let none: Vec<f32> = Vec.filled(PITCHES, 0.0)
+    h.follow(all, 0.05)
+    assert at(h.ago(0.0), 5.0) > 0.5
+    for _ in 0..30 { h.follow(none, 0.033) }
+    assert at(h.ago(0.0), 5.0) == 0.0 && at(h.ago(0.99), 5.0) > 0.5
+    assert !h.is_fading()
+    for _ in 0..120 { h.follow(none, 0.033) }
+    assert h.past.len() < 130 && at(h.ago(3.0), 5.0) == 0.0
+}
+
+fn mark(from: f32, to: f32) -> Mark { bend(P { x: 0.0, y: from }, P { x: 10.0, y: from }, P { x: 20.0, y: to * 2.0 - from }, 1.0, 0.0, 1.0) }
+
+test "a line hides what is behind it" {
+    let low: Vec<f32> = Vec.filled(801, 100.0)
+    assert mark(150.0, 140.0).above(low) is .None
+    assert mark(50.0, 60.0).above(low) is .Some(m) && m.bx == 15.0
+    assert mark(50.0, 150.0).above(low) is .Some(m) && m.ay == 50.0 && m.by < 100.0 && m.by > 90.0
+}

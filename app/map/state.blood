@@ -41,8 +41,8 @@ pub struct SoundMap {
     pub signs: Vec<Sign> = []
     pub camera: ownplayer.camera.Camera = ownplayer.camera.Camera {}
     pub hovered: Option<u64> = .None
-    /// The last song under the pointer. It stays in focus until everything else is back.
-    pointed: Option<u64> = .None
+    /// The last song that was in focus. It stays so until everything else is back.
+    last: Option<u64> = .None
     /// By id, so it survives a new arrangement.
     pub chosen: Option<str> = .None
     /// The song whose similar songs are open.

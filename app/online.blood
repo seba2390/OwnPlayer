@@ -40,6 +40,8 @@ pub enum OnlineStep {
     Wait
     /// Puts away what a finished pass found.
     CloseStrip
+    /// Folds the card at the top away, or brings it back.
+    Fold { on: bool }
     /// Moves a song's lyrics to come this much earlier.
     Shift { song: str, by_ms: i64 }
     Deeper
@@ -60,6 +62,8 @@ pub struct Singing {
     pub words: Load<ownplayer.online.lyrics.Words> = .Idle
     /// What is shown one after another, when the words have times.
     pub steps: Vec<ownplayer.online.flow.Step> = []
+    /// The lines that have times when only some do, in the places of the lines with words in them.
+    pub some: Vec<Option<ownplayer.online.lyrics.Line>> = []
     /// How much earlier the listener made the words come.
     pub shift_ms: i64 = 0
     /// The times this computer found.
@@ -116,6 +120,8 @@ pub struct Online {
     pub asking: Option<Asking> = .None
     /// Whether the line at the top shows what the last pass found, which it does when the listener started it.
     pub told: bool = false
+    /// Whether the card at the top is folded away. Then only a small button says how far things are.
+    pub folded: bool = false
     pub wanted: bool = false
     /// Artists whose details lack a source that was busy, and when to ask it again by itself, in seconds
     /// since 1970, or 0. `retries` counts how often that was done.
@@ -310,6 +316,7 @@ fn App.attend(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     if open is .Some(artist) {
         if artist.id != a.online.person.artist.id { a.meet(artist)? }
         if a.at.page is .Story && a.online.person.profile is .Idle && a.online.is_on(.Details) { a.ask_story() }
+        a.attend_story()?
     }
 }
 
@@ -353,7 +360,7 @@ fn App.downloaded_shift(_a: App, song: str) -> i64 needs { sql.Db } fails { sql.
 /// Lyrics can be moved this far, for a recording that starts later than the one they were timed to.
 const MOST_SHIFT_MS: i64 = 30_000
 
-priv fn App.shift_lyrics(mut a: App, song: str, by_ms: i64) needs { sql.Db } fails { sql.Error } {
+fn App.shift_lyrics(mut a: App, song: str, by_ms: i64) needs { sql.Db } fails { sql.Error } {
     if song.is_empty() { return }
     let to = std.num.clamp(a.shift_of(song)? + by_ms, -MOST_SHIFT_MS, MOST_SHIFT_MS)
     ownplayer.store.set_setting(a.shift_key(song)?, "$to")?
@@ -367,7 +374,9 @@ priv fn App.shift_lyrics(mut a: App, song: str, by_ms: i64) needs { sql.Db } fai
 fn App.sing_words(mut a: App, w: ownplayer.online.lyrics.Words) {
     let song_ms = if a.track(a.online.singing.song) is .Some(s) { s.duration_ms } else { 0 }
     let heard: view ownplayer.timing.store.Timed = a.online.singing.times
-    let lines = if !heard.timed.is_empty() && heard.print == ownplayer.timing.print_of(w) { ownplayer.online.lyrics.parse(heard.timed) } else { ownplayer.online.lyrics.timed(w) }
+    let fits = !heard.timed.is_empty() && heard.print == ownplayer.timing.print_of(w)
+    a.online.singing.some = if fits { ownplayer.timing.partly_read(heard.timed) ?? [] } else { [] }
+    let lines = if fits && a.online.singing.some.is_empty() { ownplayer.online.lyrics.parse(heard.timed) } else { ownplayer.online.lyrics.timed(w) }
     a.online.singing.steps = ownplayer.online.flow.steps(ownplayer.online.lyrics.earlier(lines, a.online.singing.shift_ms), song_ms)
     a.online.singing.words = if w.is_empty() { .Nothing } else { .Found { it: w.clone() } }
 }
@@ -386,6 +395,7 @@ fn song_of(t: ownplayer.track.Track) -> ownplayer.online.lyrics.Song {
 }
 
 priv fn App.meet(mut a: App, artist: ownplayer.online.artists.Artist) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    a.story = StoryView {}
     let now = seconds()
     let p = Person { artist: artist.clone(), bio: ownplayer.online.store.bio(artist.id)? }
     match ownplayer.online.store.profile(artist.id, now)? {
@@ -455,6 +465,7 @@ fn App.do_online(mut a: App, move step: OnlineStep) needs { sql.Db, std.sys.Cloc
         }
         .Wait => {}
         .CloseStrip => { a.online.told = false; a.filter() }
+        .Fold { on } => { a.online.folded = on; a.filter() }
         .Shift { song, by_ms } => a.shift_lyrics(song, by_ms)?
         .Deeper => { a.online.without_bio = 0; a.fill(.Deeper)? }
         .NotDeeper => a.online.without_bio = 0
@@ -680,6 +691,10 @@ fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs {
             .Unasked => {}
         }
         .Cover { key, cover } => a.hear_picture("cover", key, "album:$key", cover, now)?
+        .Release { key, cover } => {
+            if a.story.covering == key { a.story.covering = "" }
+            a.hear_picture("release", key, ownplayer.online.store.release_key(key), cover, now)?
+        }
         .Photo { artist, photo } => a.hear_picture("photo", artist, ownplayer.online.store.artist_key(artist), photo, now)?
         .Bio { artist, bio, deep } => match bio {
             .Found { it } => {
@@ -693,6 +708,7 @@ fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs {
         }
         .Profile { artist, profile } => {
             let here = a.online.person.artist.id == artist
+            if here { a.story.stale = true }
             match profile {
                 .Found { it } => {
                     ownplayer.online.store.save_profile(it.profile, it.cut_short, now)?

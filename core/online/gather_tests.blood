@@ -65,3 +65,15 @@ test "Wikidata names the members when MusicBrainz is busy" {
         assert g.cut_short && [(m.name.clone(), m.now) for m in g.profile.members] == [("Thom Yorke", true), ("Someone Else", false)]
     }
 }
+
+test "an artist whose other names have entries of their own is taken by the main one" {
+    // Wikidata lists 2Pac's Makaveli first.
+    let makaveli = "{\"mainsnak\":{\"datavalue\":{\"value\":\"e263a1d8-31ba-4a70-8a89-d1b9a4d1a4a0\"}}},"
+    let pages: Vec<(str, u64, str)> = [
+        (p.0.clone(), p.1, if p.0.contains("theaudiodb") { "{\"artists\":[{\"idArtist\":\"1\",\"strArtist\":\"Radiohead\",\"strMusicBrainzID\":\"$MBID\"}]}" } else { p.2.replace("\"P434\":[", "\"P434\":[$makaveli") })
+        for p in world()
+    ]
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages) } {
+        assert profile(radiohead(), "", Keys {}, |_s: Stage| {})?.profile.mbid == MBID
+    }
+}

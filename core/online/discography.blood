@@ -1,0 +1,108 @@
+/// An artist's releases, put in order: each one once, under what it is, and dated when it first came out.
+namespace ownplayer.online.discography
+
+/// What tells a collection or a soundtrack by its title, for sources that call everything an album.
+const COLLECTIONS: str = "greatest hits|best of|very best|anthology|the essential|the collection|platinum collection"
+const SOUNDTRACKS: str = "soundtrack|music from|motion picture"
+/// How the title of a concert begins. Further in, "live" is mostly the verb: "I Could Live in Hope".
+const CONCERTS: [str; 4] = ["live at ", "live from ", "live in ", "mtv unplugged"]
+
+/// The releases that `all` comes to, oldest first and undated last. `story` is what was written about the artist,
+/// where albums are often named with the year they came out in, and `began` the artist's first date.
+pub fn tidy(all: [ownplayer.online.profile.Release], story: [ownplayer.online.profile.Section], began: str) -> Vec<ownplayer.online.profile.Release> {
+    let said = years_in(story)
+    let born = ownplayer.track.parse_year(began)
+    let out: Vec<ownplayer.online.profile.Release> = []
+    let places: Map<str, u64> = Map.new()
+    for raw in all {
+        let r = raw.clone()
+        r.kind = kind_of(r)
+        let title = title_key(r.title)
+        if (try said.get(title)) is .Ok(year) && year >= born && is_earlier("$year", r.date) { r.date = "$year" }
+        // A single is often named like its album, and is something else.
+        let name = "$title\n${if r.kind == "Single" { "single" } else { "" }}"
+        let .Ok(at) = try places.get(name) else {
+            let _ = places.insert(name, out.len())
+            out.push(r)
+            continue
+        }
+        let date = if is_earlier(r.date, out[at].date) { r.date.clone() } else { out[at].date.clone() }
+        // The plain edition stands for the others.
+        if r.title.char_count() < out[at].title.char_count() { out[at] = r }
+        out[at].date = date
+    }
+    out.sort_by(|a: ownplayer.online.profile.Release, b: ownplayer.online.profile.Release| -> Ordering { dated(a.date).cmp(dated(b.date)) })
+    out
+}
+
+/// What a title is compared by, whatever its edition.
+pub fn title_key(title: str) -> str {
+    let plain = ownplayer.online.text.key(ownplayer.online.first.plain(title))
+    if plain.is_empty() { std.text.lower(title) } else { plain }
+}
+
+/// Whether `a` says an earlier year than `b`, or says one where `b` doesn't. Within a year the longer date tells more.
+pub fn is_earlier(a: str, b: str) -> bool {
+    let (x, y) = (ownplayer.track.parse_year(a), ownplayer.track.parse_year(b))
+    x > 0 && (y == 0 || x < y || (x == y && a.len() >= b.len() && a.cmp(b) is .Less))
+}
+
+priv fn dated(d: str) -> str { if d.is_empty() { "9999" } else { d.clone() } }
+
+priv fn kind_of(r: ownplayer.online.profile.Release) -> str {
+    if r.kind != "Album" { return r.kind.clone() }
+    let low = std.text.lower(r.title)
+    for c in CONCERTS { if low.starts_with(c) { return "Live" } }
+    if low.contains("(live") || names_tour(low) { return "Live" }
+    if ownplayer.online.text.has_word(r.title, COLLECTIONS) { "Compilation" } else if ownplayer.online.text.has_word(r.title, SOUNDTRACKS) { "Soundtrack" } else { "Album" }
+}
+
+/// Whether it says "live" and then a year, as in "Live 2012".
+priv fn names_tour(low: str) -> bool {
+    let words = low.split_whitespace()
+    for i in 1..words.len() { if words[i - 1] == "live" && words[i].len() == 4 && (std.num.parse_u64(words[i]) ?? 0) >= 1900 { return true } }
+    false
+}
+
+/// Words a title may have.
+const LONGEST: u64 = 12
+
+/// The years written behind names, as in "All Eyez on Me (1996)", by every name that may be meant: "me", "on me" and so on.
+/// The earliest counts.
+priv fn years_in(story: [ownplayer.online.profile.Section]) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    for s in story { for p in s.paragraphs {
+        let at: u64 = 0
+        while (try p.find_from(" (", at)) is .Ok(i) {
+            at = i + 2
+            if at + 5 > p.len() || p.byte(at + 4) != ')' { continue }
+            let year = std.num.parse_u64(p[at..at + 4]) ?? 0
+            if year < 1900 { continue }
+            let words = p[p.char_start_before(i.saturating_sub(120) + 1)..i].split_whitespace()
+            let name = ""
+            for n in 1..std.num.min(words.len(), LONGEST) + 1 {
+                let first: str = words[words.len() - n].clone()
+                name = if name.is_empty() { first } else { "$first $name" }
+                // One word alone is mostly the end of a longer title: "Life" in "Pac's Life".
+                if n == 1 && words.len() > 1 && !ends_name(words[words.len() - 2]) { continue }
+                let key = ownplayer.online.text.key(name)
+                if (if (try out.get(key)) is .Ok(had) { had <= year } else { false }) { continue }
+                let _ = out.insert(key, year)
+            }
+        }
+    } }
+    out
+}
+
+/// Whether a title can begin after this word: a small one, or one that ends a part of the sentence.
+priv fn ends_name(word: str) -> bool { word.ends_with(",") || word.ends_with(")") || (word.byte(0) >= 'a' && word.byte(0) <= 'z') }
+
+/// The groups that releases are shown in, in their order.
+@derive(Copy, Eq, Show)
+pub enum Shelf { Albums, Compilations, Live, Singles, Others }
+
+pub const SHELVES: [Shelf; 5] = [.Albums, .Compilations, .Live, .Singles, .Others]
+
+pub fn shelf_of(r: ownplayer.online.profile.Release) -> Shelf {
+    match r.kind { "Album" => .Albums, "Compilation" => .Compilations, "Live" => .Live, "EP" | "Single" => .Singles, _ => .Others }
+}

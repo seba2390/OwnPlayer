@@ -11,7 +11,7 @@ pub struct Member { pub name: str, pub role: str = "", pub now: bool = true, pub
 pub struct Release {
     pub key: str
     pub title: str
-    /// "Album", "EP", "Single" or "Other".
+    /// "Album", "EP", "Single", "Compilation", "Live", "Soundtrack", "Mixtape", "Remixes" or "Other".
     pub kind: str = "Album"
     pub date: str = ""
     /// Its page, and the address of its cover.
@@ -108,8 +108,15 @@ pub fn assemble(id: str, name: str, parts: [Part]) -> Profile {
     for o in RELEASES { for part in parts {
         if part.from == o && p.releases.len() < FEW_RELEASES && part.releases.len() > p.releases.len() { p.releases = part.releases.clone() }
     } }
-    p.career = career(p.facts, p.releases)
+    p.put_right()
     p
+}
+
+/// Cleans up the releases and tells a person from a group. Also done to stored profiles, which may be older than this.
+pub fn Profile.put_right(mut p: Profile) {
+    if p.facts.kind.is_empty() && p.facts.seems_person() { p.facts.kind = "Person" }
+    p.releases = ownplayer.online.discography.tidy(p.releases, p.sections, p.facts.began)
+    p.career = career(p.facts, p.releases)
 }
 
 priv fn has_other_members(parts: [Part]) -> bool {
@@ -150,13 +157,28 @@ priv fn merge(mut into: Facts, more: Facts) {
 
 pub fn Facts.is_person(f: Facts) -> bool { std.text.lower(f.kind) == "person" }
 
-priv fn career(f: Facts, releases: [Release]) -> Vec<Event> {
+const GROUPS: str = "band|group|duo|trio|quartet|quintet|sextet|orchestra|ensemble|choir|collective|supergroup"
+const PEOPLE: str = "rapper|singer|songwriter|singer-songwriter|musician|composer|guitarist|drummer|bassist|pianist|violinist|saxophonist|trumpeter|cellist|vocalist|dj|producer|actor|actress"
+
+/// Whether this is a person, going by what is said of them where no source says so outright. Only people have occupations.
+priv fn Facts.seems_person(f: Facts) -> bool {
+    !f.occupations.is_empty() || (ownplayer.online.text.has_word(f.about, PEOPLE) && !ownplayer.online.text.has_word(f.about, GROUPS))
+}
+
+/// Fewer albums than this don't make a career, so shorter records are told of too.
+const FEW_ALBUMS: u64 = 2
+
+/// The turning points: where it began and ended, and the albums. Collections, concerts and singles are left to the
+/// list of releases.
+pub fn career(f: Facts, releases: [Release]) -> Vec<Event> {
     let out: Vec<Event> = []
     if !f.began.is_empty() { out.push(Event { date: f.began.clone(), title: if f.is_person() { "Born" } else { "Formed" }, detail: f.origin.clone() }) }
     if !f.ended.is_empty() { out.push(Event { date: f.ended.clone(), title: if f.is_person() { "Died" } else { "Disbanded" } }) }
     let n: u64 = 0
+    let albums: u64 = 0
+    for r in releases { if r.kind == "Album" && !r.date.is_empty() { albums += 1 } }
     for r in releases {
-        if r.date.is_empty() || n == 80 { continue }
+        if r.date.is_empty() || n == 80 || !(r.kind == "Album" || (albums < FEW_ALBUMS && (r.kind == "EP" || r.kind == "Single"))) { continue }
         n += 1
         out.push(Event { date: r.date.clone(), title: r.title.clone(), detail: r.kind.clone() })
     }

@@ -21,18 +21,18 @@ test "the language is the computer's until one is chosen, and changes at once" {
     } }
 }
 
-test "a theme for light and one for dark take turns with the computer" {
+test "a theme for light and one for dark take turns with the computer, unless that is switched off" {
     provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
-        let _ = r.app.sit_on("en", .Some(false))
-        r.send(.Paint { theme: "plum" })
-        r.set(.MatchSystem { on: true })
-        // Plum stays for the dark, and the computer is light now.
-        assert r.app.theme.key == "mistral" && r.app.prefs.dark == "plum"
-        r.send(.Paint { theme: "glacier" })
-        assert r.app.theme.key == "glacier" && r.app.sit_on("en", .Some(true)) && r.app.theme.key == "plum"
+        assert r.app.theme.key == ownplayer.themes.LIGHT
+        assert r.app.sit_on("en", .Some(true)) && r.app.theme.key == ownplayer.themes.DARK
+        assert r.app.sit_on("en", .Some(false)) && r.app.theme.key == ownplayer.themes.LIGHT
         // Choosing for the other kind changes nothing yet.
+        r.send(.Paint { theme: "plum" })
+        assert r.app.theme.key == ownplayer.themes.LIGHT && r.app.sit_on("en", .Some(true)) && r.app.theme.key == "plum"
+        // One failed answer changes nothing.
+        assert !r.app.sit_on("en", .None) && r.app.theme.key == "plum"
         r.send(.Paint { theme: "paper" })
         assert r.app.theme.key == "plum" && r.app.sit_on("en", .Some(false)) && r.app.theme.key == "paper"
         let again = App.open()?
@@ -40,11 +40,47 @@ test "a theme for light and one for dark take turns with the computer" {
         assert again.theme.key == "plum"
         r.set(.MatchSystem { on: false })
         assert r.app.theme.key == "paper" && !r.app.sit_on("en", .Some(true)) && r.app.theme.key == "paper"
-        // Where the computer doesn't tell, the one theme is worn.
-        assert r.app.computer.dark == .Some(true)
+        assert !App.open()?.prefs.match_system
         r.set(.MatchSystem { on: true })
-        let _ = r.app.sit_on("en", .None)
-        assert !r.app.follows_system()
+        assert r.app.follows_system() && r.app.theme.key == "plum"
+    } }
+}
+
+test "the button goes between light and dark, and the computer has the last word when it changes" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let _ = r.app.sit_on("en", .Some(false))
+        r.set(.ChangeLight)
+        assert r.app.theme.key == ownplayer.themes.DARK && !r.app.sit_on("en", .Some(false)) && r.app.theme.dark
+        r.set(.ChangeLight)
+        assert r.app.theme.key == ownplayer.themes.LIGHT
+        r.set(.ChangeLight)
+        // The next start is like the computer.
+        let again = App.open()?
+        let _ = again.sit_on("en", .Some(false))
+        assert !again.theme.dark
+        let _ = r.app.sit_on("en", .Some(true))
+        assert r.app.theme.dark && r.app.sit_on("en", .Some(false)) && !r.app.theme.dark
+        // Switched off, what the button chose is kept.
+        r.set(.MatchSystem { on: false })
+        r.set(.ChangeLight)
+        assert r.app.theme.dark && App.open()?.theme.key == ownplayer.themes.DARK
+    } }
+}
+
+test "where the computer doesn't say, the button's choice is kept, and a theme from before stays" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.set(.ChangeLight)
+        assert !r.app.follows_system() && r.app.theme.dark && App.open()?.theme.dark
+        for key in [LIGHT, DARK] { ownplayer.store.forget_setting(key)? }
+        ownplayer.store.set_setting(THEME, "fjord")?
+        let old = App.open()?
+        assert old.theme.key == "fjord" && old.prefs.dark == "fjord" && old.prefs.light == ownplayer.themes.LIGHT
+        let _ = old.sit_on("en", .Some(false))
+        assert old.theme.key == ownplayer.themes.LIGHT
     } }
 }
 
@@ -121,10 +157,10 @@ test "starting over puts the settings back and leaves the music, folders, playli
         r.set(.Ask { what: .Settings })
         r.set(.Clear)
         let a = App.open()?
-        assert a.theme.key == "mistral" && !a.theme.calm && a.prefs.lyrics is .Medium && a.prefs.by_word && a.prefs.scan && !a.prefs.listen && a.prefs.tongue is .None
+        assert a.theme.key == ownplayer.themes.LIGHT && !a.theme.calm && a.prefs.lyrics is .Medium && a.prefs.by_word && a.prefs.scan && !a.prefs.listen && a.prefs.tongue is .None && a.prefs.match_system
         assert a.presets.now.is_flat() && a.presets.is_custom("user:mine") && a.player.volume == 0.3
         assert a.folders == ["/m"] && a.tracks.len() == 3
-        assert r.app.theme.key == "mistral" && r.app.tracks[0].favorite && !r.app.map.listening
+        assert r.app.theme.key == ownplayer.themes.LIGHT && r.app.tracks[0].favorite && !r.app.map.listening
     } }
 }
 

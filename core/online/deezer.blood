@@ -82,4 +82,4 @@ priv fn albums(id: str) -> Vec<ownplayer.online.profile.Release> needs { ownplay
     out
 }
 
-priv fn kind_of(s: str) -> str { match s { "ep" => "EP", "single" => "Single", _ => "Album" } }
+priv fn kind_of(s: str) -> str { match s { "ep" => "EP", "single" => "Single", "compile" => "Compilation", _ => "Album" } }

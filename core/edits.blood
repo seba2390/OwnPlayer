@@ -78,6 +78,9 @@ pub fn Edits.set(mut e: Edits, f: Field, value: str) {
     e.values.push((f, value.clone()))
 }
 
+/// Takes a change back.
+pub fn Edits.drop(mut e: Edits, f: Field) { e.values.retain(|v: (Field, str)| -> bool { v.0 != f }) }
+
 /// Lays the changes over what the library shows.
 pub fn Edits.apply(e: Edits, mut t: ownplayer.track.Track) {
     for v in e.values {

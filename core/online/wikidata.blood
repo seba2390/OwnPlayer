@@ -5,7 +5,8 @@ const API: str = "https://www.wikidata.org/w/api.php"
 
 pub struct Found {
     pub part: ownplayer.online.profile.Part
-    pub mbid: str
+    /// Every MusicBrainz entry it gives. Some artists have one for each of their names.
+    pub mbids: Vec<str>
     /// The address of a photo, or "".
     pub picture: str
 }
@@ -23,7 +24,9 @@ pub fn artist(id: str) -> Found needs { ownplayer.online.web.Web, std.sys.Clock 
     let claims = "$at.claims"
     let names = labels(n, claims)?
     let part = ownplayer.online.profile.Part { from: .Wikidata, page: "https://www.wikidata.org/wiki/$id" }
+    let person = ownplayer.online.json.text(n, "$claims.P31.0.mainsnak.datavalue.value.id") == "Q5"
     part.facts = ownplayer.online.profile.Facts {
+        kind: if person { "Person" } else { "" }
         about: ownplayer.online.json.text(n, "$at.descriptions.en.value")
         origin: first(named(n, claims, ["P740", "P19", "P495"], names))
         country: first(named(n, claims, ["P27", "P495"], names))
@@ -34,7 +37,7 @@ pub fn artist(id: str) -> Found needs { ownplayer.online.web.Web, std.sys.Clock 
         labels: named(n, claims, ["P264"], names)
     }
     // A person has no parts.
-    if ownplayer.online.json.text(n, "$claims.P31.0.mainsnak.datavalue.value.id") != "Q5" {
+    if !person {
         for i in 0..ownplayer.online.json.count(n, "$claims.P527") {
             let at = "$claims.P527.$i"
             if (try names.get(ownplayer.online.json.text(n, "$at.mainsnak.datavalue.value.id"))) is .Ok(name) {
@@ -43,7 +46,7 @@ pub fn artist(id: str) -> Found needs { ownplayer.online.web.Web, std.sys.Clock 
         }
     }
     if ownplayer.online.links.tidy(value(n, claims, "P856")) is .Some(url) { part.links.push(ownplayer.online.profile.Link { label: "Official website", url }) }
-    Found { part, mbid: ownplayer.online.musicbrainz.id_of(value(n, claims, "P434")), picture: photo(value(n, claims, "P18")) }
+    Found { part, mbids: [ownplayer.online.musicbrainz.id_of(x) for x in ownplayer.online.json.texts(n, "$claims.P434", "mainsnak.datavalue.value") if !ownplayer.online.musicbrainz.id_of(x).is_empty()], picture: photo(value(n, claims, "P18")) }
 }
 
 priv fn first(list: [str]) -> str { if list.is_empty() { "" } else { list[0].clone() } }

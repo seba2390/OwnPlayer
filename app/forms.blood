@@ -152,7 +152,7 @@ pub fn App.pasted(mut a: App, text: str) {
 
 fn Form.get(f: Form, which: ownplayer.edits.Field) -> str { value_of(f.values, which) }
 
-priv fn value_of(list: [(ownplayer.edits.Field, str)], which: ownplayer.edits.Field) -> str {
+fn value_of(list: [(ownplayer.edits.Field, str)], which: ownplayer.edits.Field) -> str {
     for v in list { if v.0 == which { return v.1.clone() } }
     ""
 }
@@ -172,7 +172,7 @@ priv fn Form.take(mut f: Form, r: ownplayer.online.musicbrainz.Recording) {
     ] { if !v.1.is_empty() { f.set(v.0, v.1) } }
 }
 
-priv fn App.open_form(mut a: App, id: str) needs { sql.Db } fails { sql.Error } {
+fn App.open_form(mut a: App, id: str) needs { sql.Db } fails { sql.Error } {
     let .Some(i) = a.place_of(id) else { a.online.form.open = Form {}; return }
     let words = ownplayer.online.store.lyrics(id)? ?? ownplayer.online.lyrics.Words {}
     let edits = (try a.online.edits.get(id)).ok() ?? ownplayer.edits.Edits {}

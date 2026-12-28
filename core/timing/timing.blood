@@ -17,6 +17,11 @@ const SURE_ALONE: f32 = -6.0
 /// Less of a song than this and it is another recording, or a language the listener can't follow.
 const LEAST_PART: f32 = 0.4
 const LEAST_PART_ALONE: f32 = 0.5
+/// Above this the clear lines are still right 96 times in 100, by 7 songs with known times, but not those between
+/// them. So only the clear ones get times.
+const LEAST_PART_CLEAR: f32 = 0.25
+/// That many lines have to be clear at the least.
+const LEAST_CLEAR: u64 = 3
 
 /// What the listener has to listen for: every letter of the lyrics once, and the space that parts words.
 pub fn letters_of(lines: [str]) -> Vec<str> {
@@ -67,24 +72,43 @@ pub fn timed(lines: [ownplayer.online.lyrics.Line], h: Heard, letters: [str], m:
     .Some(laid([lines[i].earlier(at[i].to_i64() - near[i].to_i64()) for i in 0..lines.len()], second, sure, m))
 }
 
-/// The same for lyrics that never had times.
-pub fn timed_alone(texts: [str], h: Heard, letters: [str], m: ownplayer.listener.Model) -> Option<Vec<ownplayer.online.lyrics.Line>> {
-    if texts.is_empty() || h.steps() == 0 { return .None }
+/// What was found for lyrics that never had times: all lines, or only the clear ones, in their places.
+@derive(Eq, Show)
+pub enum Alone { Whole { lines: Vec<ownplayer.online.lyrics.Line> }, Partly { lines: Vec<Option<ownplayer.online.lyrics.Line>> }, Nothing }
+
+/// The same for lyrics that never had times. The clear lines are found first. They leave little room for those
+/// between them, which are then found there although they are less clear, or else shown in between.
+pub fn timed_alone(texts: [str], h: Heard, letters: [str], m: ownplayer.listener.Model) -> Alone {
+    if texts.is_empty() || h.steps() == 0 { return .Nothing }
     let end = h.steps() * m.step_ms
-    let found = find(texts, Vec.filled(texts.len(), 0u64), end, h, letters, m)
-    let sure: Vec<bool> = [f.sure > SURE_ALONE && start_ms(f, m) is .Some(_) for f in found]
-    if part(texts, sure) < LEAST_PART_ALONE { return .None }
-    // A line that wasn't heard lies between its neighbours.
+    let first = find(texts, Vec.filled(texts.len(), 0u64), end, h, letters, m)
+    let clear: Vec<bool> = [f.sure > SURE_ALONE && start_ms(f, m) is .Some(_) for f in first]
+    let many: u64 = 0
+    for c in clear { if c { many += 1 } }
+    if part(texts, clear) < LEAST_PART_CLEAR || many < std.num.min(LEAST_CLEAR, texts.len()) { return .Nothing }
+    if part(texts, clear) < LEAST_PART_ALONE {
+        let at = between(first, clear, end, m)
+        let all = laid([ownplayer.online.lyrics.Line { at_ms: at[i], text: texts[i].clone() } for i in 0..texts.len()], first, clear, m)
+        return .Partly { lines: [if clear[i] { .Some(all[i].clone()) } else { Option<ownplayer.online.lyrics.Line>.None } for i in 0..texts.len()] }
+    }
+    let second = find(texts, between(first, clear, end, m), FAR_MS, h, letters, m)
+    let sure: Vec<bool> = [f.sure > SURE && start_ms(f, m) is .Some(_) for f in second]
+    let at = between(second, sure, end, m)
+    .Whole { lines: laid([ownplayer.online.lyrics.Line { at_ms: at[i], text: texts[i].clone() } for i in 0..texts.len()], second, sure, m) }
+}
+
+/// Where each line starts. One that isn't sure lies between its neighbours.
+priv fn between(found: [Found], sure: [bool], end: u64, m: ownplayer.listener.Model) -> Vec<u64> {
     let at: Vec<u64> = []
-    for i in 0..texts.len() {
+    for i in 0..found.len() {
         if sure[i] { at.push(start_ms(found[i], m) ?? 0); continue }
         let next = i + 1
-        while next < texts.len() && !sure[next] { next += 1 }
+        while next < found.len() && !sure[next] { next += 1 }
         let before = if i == 0 { 0 } else { at[i - 1] }
-        let after = if next < texts.len() { start_ms(found[next], m) ?? end } else { std.num.min(before + (next - i + 1) * 3_000, end) }
+        let after = if next < found.len() { start_ms(found[next], m) ?? end } else { std.num.min(before + (next - i + 1) * 3_000, end) }
         at.push(before + after.saturating_sub(before) / (next - i + 1))
     }
-    .Some(laid([ownplayer.online.lyrics.Line { at_ms: at[i], text: texts[i].clone() } for i in 0..texts.len()], found, sure, m))
+    at
 }
 
 /// How many of the lines with words in them are sure.
@@ -177,6 +201,27 @@ priv fn filled(starts: Vec<Option<u64>>) -> Vec<u64> {
         })
     }
     out
+}
+
+/// How `Partly` is kept: this row, and then one for each line, which is empty for those without a time.
+const PARTLY: str = "[partly]"
+
+pub fn partly_written(lines: [Option<ownplayer.online.lyrics.Line>]) -> str {
+    let rows: Vec<str> = [PARTLY]
+    for l in lines { rows.push(if l is .Some(it) { ownplayer.online.lyrics.written([it.clone()]).trim() } else { "" }) }
+    std.text.join(rows, "\n")
+}
+
+/// The lines that `partly_written` kept, or None when `text` has a time for every line.
+pub fn partly_read(text: str) -> Option<Vec<Option<ownplayer.online.lyrics.Line>>> {
+    let rows: Vec<str> = [l.clone() for l in text.split("\n")]
+    if rows.is_empty() || rows[0] != PARTLY { return .None }
+    let out: Vec<Option<ownplayer.online.lyrics.Line>> = []
+    for i in 1..rows.len() {
+        let one = ownplayer.online.lyrics.parse(rows[i])
+        out.push(if one.is_empty() { .None } else { .Some(one[0].clone()) })
+    }
+    .Some(out)
 }
 
 /// The lines of `w` to listen for, moved `by_ms` earlier when they have times, and whether they do.

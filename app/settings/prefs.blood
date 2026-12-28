@@ -17,11 +17,12 @@ pub struct Prefs {
     /// Whether to start where the listener left off.
     pub last_page: bool = false
     pub calm: bool = false
-    /// Whether the theme goes with the computer's light and dark mode, and the themes for each.
-    pub match_system: bool = false
-    pub theme: str = "mistral"
-    pub light: str = "mistral"
-    pub dark: str = "midnight"
+    /// Whether the theme goes with the computer's light and dark mode.
+    pub match_system: bool = true
+    /// The theme worn when it doesn't, and the light and the dark one to change between.
+    pub theme: str = ownplayer.themes.LIGHT
+    pub light: str = ownplayer.themes.LIGHT
+    pub dark: str = ownplayer.themes.DARK
     pub lyrics: TextSize = .Medium
     pub by_word: bool = true
     /// Whether to look through the folders at every start.
@@ -47,6 +48,8 @@ pub enum SettingStep {
     ByWord { on: bool }
     Scan { on: bool }
     Listen { on: bool }
+    /// Goes from the light theme to the dark one, or back.
+    ChangeLight
     /// Asks before `Clear` does away with something.
     Ask { what: Doomed }
     Keep
@@ -87,10 +90,11 @@ fn App.open_prefs(mut a: App) needs { sql.Db } fails { sql.Error } {
     p.tongue = ownplayer.words.speaks(ownplayer.store.setting(TONGUE)? ?? "")
     p.last_page = switched(LAST_PAGE, false)?
     p.calm = switched(CALM, false)?
-    p.match_system = switched(MATCH, false)?
+    p.match_system = switched(MATCH, true)?
     p.theme = ownplayer.themes.find(ownplayer.store.setting(THEME)? ?? "").key
-    p.light = ownplayer.themes.find(ownplayer.store.setting(LIGHT)? ?? p.light).key
-    p.dark = ownplayer.themes.find(ownplayer.store.setting(DARK)? ?? p.dark).key
+    // Before 0.3.0 a theme could be chosen without being kept as the light or the dark one.
+    p.light = ownplayer.themes.of_kind(ownplayer.store.setting(LIGHT)? ?? p.theme, false)
+    p.dark = ownplayer.themes.of_kind(ownplayer.store.setting(DARK)? ?? p.theme, true)
     let size = ownplayer.store.setting(LYRICS)? ?? ""
     for s in TEXT_SIZES { if s.key() == size { p.lyrics = s } }
     p.by_word = switched(BY_WORD, true)?
@@ -105,7 +109,7 @@ fn App.open_prefs(mut a: App) needs { sql.Db } fails { sql.Error } {
 
 /// Puts on the theme and the language that are chosen now.
 fn App.wear(mut a: App) {
-    let key = if a.follows_system() { if a.computer.dark == .Some(true) { a.prefs.dark.clone() } else { a.prefs.light.clone() } } else { a.prefs.theme.clone() }
+    let key = if a.follows_system() { if a.by_hand ?? a.computer.dark == .Some(true) { a.prefs.dark.clone() } else { a.prefs.light.clone() } } else { a.prefs.theme.clone() }
     let t = ownplayer.themes.find(key)
     t.tongue = a.prefs.tongue ?? a.computer.tongue
     t.calm = a.prefs.calm
@@ -117,7 +121,10 @@ fn App.follows_system(a: App) -> bool { a.prefs.match_system && a.computer.dark 
 
 /// What the computer is set to now. Returns whether that changed how the window looks.
 pub fn App.sit_on(mut a: App, language: str, dark: Option<bool>) -> bool {
-    let now = Computer { tongue: ownplayer.words.speaks(language) ?? .English, dark }
+    // One failed answer is no reason to change the theme.
+    let now = Computer { tongue: ownplayer.words.speaks(language) ?? .English, dark: if dark is .None { a.computer.dark } else { dark } }
+    // The button holds until the computer itself changes.
+    if now.dark != a.computer.dark { a.by_hand = .None }
     let (tongue, key) = (a.theme.tongue, a.theme.key.clone())
     a.computer = now
     a.wear()
@@ -128,13 +135,26 @@ pub fn App.sit_on(mut a: App, language: str, dark: Option<bool>) -> bool {
 pub fn App.watches_system(a: App) -> bool { a.prefs.match_system || (a.at.page is .Settings && a.tab is .Appearance) }
 
 /// A theme for this time only, from the command line.
-pub fn App.dress(mut a: App, key: str) { a.prefs.match_system = false; a.prefs.theme = ownplayer.themes.find(key).key; a.wear() }
+pub fn App.dress(mut a: App, key: str) {
+    let t = ownplayer.themes.find(key)
+    a.prefs.match_system = false
+    a.prefs.theme = t.key.clone()
+    if t.dark { a.prefs.dark = t.key } else { a.prefs.light = t.key }
+    a.wear()
+}
 
-/// While the theme goes with the computer, this chooses the one for its kind.
+/// Goes from the light theme to the dark one, or back. While the theme goes with the computer this isn't kept, so
+/// that the next start is like the computer again.
+fn App.change_light(mut a: App) needs { sql.Db } fails { sql.Error } {
+    let to_dark = !a.theme.dark
+    if a.follows_system() { a.by_hand = .Some(to_dark); a.wear() } else { a.choose_theme(if to_dark { a.prefs.dark.clone() } else { a.prefs.light.clone() })? }
+}
+
+/// Chooses the theme for its kind. It is put on at once, unless the theme goes with the computer and that is of the other kind.
 fn App.choose_theme(mut a: App, key: str) needs { sql.Db } fails { sql.Error } {
     let t = ownplayer.themes.find(key)
     if !a.follows_system() { a.prefs.theme = t.key.clone(); ownplayer.store.set_setting(THEME, t.key)? }
-    else if t.dark { a.prefs.dark = t.key.clone(); ownplayer.store.set_setting(DARK, t.key)? }
+    if t.dark { a.prefs.dark = t.key.clone(); ownplayer.store.set_setting(DARK, t.key)? }
     else { a.prefs.light = t.key.clone(); ownplayer.store.set_setting(LIGHT, t.key)? }
     a.wear()
 }
@@ -152,6 +172,7 @@ fn App.set(mut a: App, step: SettingStep) needs { sql.Db, std.sys.Clock, ownplay
             let now = a.theme.key.clone()
             let dark = a.theme.dark
             a.prefs.match_system = on
+            a.by_hand = .None
             keep_switch(MATCH, on)?
             // The theme in use stays, now or whenever the computer is that way.
             if !on { a.prefs.theme = now.clone(); ownplayer.store.set_setting(THEME, now)? }
@@ -159,6 +180,7 @@ fn App.set(mut a: App, step: SettingStep) needs { sql.Db, std.sys.Clock, ownplay
             else { a.prefs.light = now.clone(); ownplayer.store.set_setting(LIGHT, now)? }
             a.wear()
         }
+        .ChangeLight => a.change_light()?
         .Lyrics { size } => { a.prefs.lyrics = size; ownplayer.store.set_setting(LYRICS, size.key())? }
         .ByWord { on } => { a.prefs.by_word = on; keep_switch(BY_WORD, on)? }
         .Scan { on } => { a.prefs.scan = on; keep_switch(SCAN, on)? }
@@ -204,6 +226,7 @@ priv fn App.clear(mut a: App, what: Doomed) needs { sql.Db, std.sys.Clock, ownpl
 /// Puts back what the settings page changes, and nothing else.
 priv fn App.start_over(mut a: App) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { sql.Error, ownplayer.output.Error } {
     for key in [TONGUE, LAST_PAGE, CALM, MATCH, LIGHT, DARK, THEME, LYRICS, BY_WORD, SCAN, LISTEN] { ownplayer.store.forget_setting(key)? }
+    a.by_hand = .None
     a.open_prefs()?
     a.map.listening = false
     a.forget_online_choice()?

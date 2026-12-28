@@ -32,13 +32,18 @@ pub struct Covers {
     down: bool = false
 }
 
+/// Releases of the open artist that can have a picture, the first ones.
+const RELEASES: u64 = 400
+
 /// What the pictures are of.
 @derive(Copy)
-priv enum Subject { Album { at: u64 }, Artist { at: u64 }, Song { at: u64 }, Genre { at: u64 } }
+priv enum Subject { Album { at: u64 }, Artist { at: u64 }, Song { at: u64 }, Genre { at: u64 }, Release { at: u64 } }
 
 /// Makes room to note what is drawn. Runs whenever the library's groups change.
 fn App.frame_covers(mut a: App) {
-    a.covers.drawn = Vec.zeroed_atomic_u32(a.albums.len() + a.artists.len() + a.tracks.len() + a.genres.len())
+    a.covers.drawn = Vec.zeroed_atomic_u32(a.albums.len() + a.artists.len() + a.tracks.len() + a.genres.len() + RELEASES)
+    // They say which of the library's albums they are.
+    a.story.forget()
 }
 
 /// The picture of a song's album. Songs that name no album each have their own.
@@ -84,6 +89,9 @@ fn App.portrait_of(a: App, artist: ownplayer.browse.Group) -> ui.ImageId {
 /// The picture on the card of the genre at `at`.
 fn App.genre_picture(a: App, at: u64) -> ui.ImageId { a.hung_as(.Genre { at }, false) }
 
+/// The cover of the open artist's release at `at`, which isn't in the library.
+fn App.release_picture(a: App, at: u64) -> ui.ImageId { a.hung_as(.Release { at }, false) }
+
 /// The picture if it is there, noting that it was wanted either way.
 priv fn App.hung_as(a: App, of: Subject, large: bool) -> ui.ImageId {
     let slot = a.slot(of)
@@ -103,12 +111,13 @@ priv fn App.slot(a: App, of: Subject) -> u64 {
         .Artist { at } => a.albums.len() + at
         .Song { at } => a.albums.len() + a.artists.len() + at
         .Genre { at } => a.albums.len() + a.artists.len() + a.tracks.len() + at
+        .Release { at } => a.albums.len() + a.artists.len() + a.tracks.len() + a.genres.len() + at
     }
 }
 
 priv fn App.subject(a: App, slot: u64) -> Subject {
     let (albums, artists) = (a.albums.len(), a.artists.len())
-    if slot < albums { .Album { at: slot } } else if slot < albums + artists { .Artist { at: slot - albums } } else if slot < albums + artists + a.tracks.len() { .Song { at: slot - albums - artists } } else { .Genre { at: slot - albums - artists - a.tracks.len() } }
+    if slot < albums { .Album { at: slot } } else if slot < albums + artists { .Artist { at: slot - albums } } else if slot < albums + artists + a.tracks.len() { .Song { at: slot - albums - artists } } else if slot < albums + artists + a.tracks.len() + a.genres.len() { .Genre { at: slot - albums - artists - a.tracks.len() } } else { .Release { at: slot - albums - artists - a.tracks.len() - a.genres.len() } }
 }
 
 priv fn App.cover_key(a: App, of: Subject) -> str {
@@ -116,6 +125,7 @@ priv fn App.cover_key(a: App, of: Subject) -> str {
         .Album { at } => "album:${a.albums[at].key}"
         .Artist { at } => "artist:${a.artists[at].key}"
         .Song { at } => "song:${a.tracks[at].id}"
+        .Release { at } => ownplayer.online.store.release_key(a.story.records[at].release.key)
         // Genres of one family share theirs.
         .Genre { at } => { let (p, color) = ownplayer.genres.picture_for(a.genres[at].title); "genre:${p.key}:${color}" }
     }
@@ -125,7 +135,7 @@ priv fn App.cover_key(a: App, of: Subject) -> str {
 priv fn App.carriers(a: App, of: Subject) -> Vec<str> {
     match of {
         .Album { at } => [a.tracks[i].path.clone() for i in a.albums[at].songs]
-        .Artist { .. } | .Genre { .. } => []
+        .Artist { .. } | .Genre { .. } | .Release { .. } => []
         .Song { at } => [a.tracks[at].path.clone()]
     }
 }
@@ -135,6 +145,7 @@ priv fn App.stored_name(a: App, of: Subject) -> str {
     match of {
         .Album { at } => ownplayer.online.store.album_key(a.album_named(a.albums[at]))
         .Artist { at } => if a.lead(a.artists[at].title) is .Some(x) { ownplayer.online.store.artist_key(x.id) } else { "" }
+        .Release { .. } => a.cover_key(of)
         .Song { .. } | .Genre { .. } => ""
     }
 }
@@ -150,6 +161,7 @@ priv fn App.found_online(a: App, of: Subject) -> Vec<u8> needs { sql.Db } {
 fn App.picture_came(mut a: App, name: str) {
     let of: Vec<Subject> = [Subject.Album { at: i } for i in 0..a.albums.len()]
     for i in 0..a.artists.len() { of.push(.Artist { at: i }) }
+    for i in 0..std.num.min(a.story.records.len(), RELEASES) { of.push(.Release { at: i }) }
     for s in of { if a.stored_name(s) == name { a.forget_cover(a.cover_key(s)) } }
 }
 
@@ -177,6 +189,8 @@ pub fn App.hang(mut a: App, mut w: ui.Window, jobs: std.sync.Channel<ownplayer.a
         if a.covers.drawn[slot].load(.Relaxed) == 0 { continue }
         let sizes = a.covers.drawn[slot].swap(0, .Relaxed)
         let of = a.subject(slot)
+        // Another artist was opened since.
+        if of is .Release { at } && at >= a.story.records.len() { continue }
         let key = a.cover_key(of)
         for (bit, edge, name) in [(DREW_SMALL, SMALL_PX, key.clone()), (DREW_LARGE, LARGE_PX, large_name(key))] {
             if sizes & bit == 0 { continue }

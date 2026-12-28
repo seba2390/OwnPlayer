@@ -26,10 +26,15 @@ CREATE TABLE song_fixes (track_id TEXT NOT NULL, field TEXT NOT NULL, was TEXT N
 DELETE FROM lookups WHERE kind = 'cover';
 """
 
+/// Later: profiles tell collections and concerts from albums, and leave out bootlegs. Those that are kept show until
+/// their artist is opened, and are then asked for again.
+pub const PROFILES: str = "UPDATE artist_profiles SET stale_at = 0;"
+
 // Pictures are filed under what they show.
 
 pub fn album_key(a: ownplayer.online.albums.Album) -> str { "album:${a.key()}" }
 pub fn artist_key(id: str) -> str { "artist:$id" }
+pub fn release_key(key: str) -> str { "release:$key" }
 
 pub fn picture(key: str) -> Option<Vec<u8>> needs { sql.Db } fails { sql.Error } { sql"SELECT image FROM pictures WHERE key = $key".scalar_opt<Vec<u8>>()? }
 
@@ -110,9 +115,16 @@ pub fn edits() -> Map<str, ownplayer.edits.Edits> needs { sql.Db } fails { sql.E
 
 /// Makes `e` the song's whole set of changes. An empty set brings back what the file says.
 pub fn save_edits(track: str, e: ownplayer.edits.Edits) needs { sql.Db } fails { sql.Error } {
+    save_all_edits([(track.clone(), e.clone())])?
+}
+
+/// `save_edits` for several songs: all of them, or none if it fails.
+pub fn save_all_edits(all: [(str, ownplayer.edits.Edits)]) needs { sql.Db } fails { sql.Error } {
     sql.tx_write { mut tx =>
-        let _ = tx.exec(sql"DELETE FROM song_edits WHERE track_id = $track")?
-        for v in e.values { let _ = tx.exec(sql"INSERT INTO song_edits(track_id, field, value) VALUES($track, ${v.0.key()}, ${v.1})")? }
+        for s in all {
+            let _ = tx.exec(sql"DELETE FROM song_edits WHERE track_id = ${s.0}")?
+            for v in s.1.values { let _ = tx.exec(sql"INSERT INTO song_edits(track_id, field, value) VALUES(${s.0}, ${v.0.key()}, ${v.1})")? }
+        }
     }?
 }
 
@@ -168,7 +180,7 @@ priv struct ProfileRow { profile: str, stale_at: u64 }
 /// read is as good as none.
 pub fn profile(artist: str, now: u64) -> Option<(ownplayer.online.profile.Profile, bool)> needs { sql.Db } fails { sql.Error } {
     let .Some(r) = sql"SELECT profile, stale_at FROM artist_profiles WHERE artist_id = $artist".query_opt<ProfileRow>()? else { return .None }
-    match try std.json.decode<ownplayer.online.profile.Profile>(r.profile) { .Ok(p) => .Some((p, r.stale_at <= now)), .Err(_) => .None }
+    match try std.json.decode<ownplayer.online.profile.Profile>(r.profile) { .Ok(p) => { let q = move p; q.put_right(); .Some((q, r.stale_at <= now)) }, .Err(_) => .None }
 }
 
 const DAY: u64 = 86_400

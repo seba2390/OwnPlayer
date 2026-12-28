@@ -1,0 +1,315 @@
+/// The shapes that the visualizer draws, worked out from what was heard. All of them lie on a grid of 400 by 400,
+/// low pitches first, and are made of strokes, since that is what a canvas draws with smooth edges.
+namespace ownplayer.figures
+
+pub const GRID: f32 = 400.0
+const MIDDLE: f32 = 200.0
+const TURN: f32 = 6.2831853
+
+/// One stroke: a curve from `a` to `b` that bends towards `c`.
+@derive(Copy)
+pub struct Mark {
+    pub ax: f32, pub ay: f32, pub cx: f32, pub cy: f32, pub bx: f32, pub by: f32
+    pub width: f32
+    /// From the first of the two colours to the second, from 0 to 1.
+    pub tone: f32
+    /// How much of the brightest colour is in it.
+    pub heat: f32
+    /// How clearly it stands out from the page, from 0 to 1.
+    pub strength: f32
+}
+
+@derive(Copy)
+priv struct P { x: f32, y: f32 }
+
+priv struct Moment { at: f64, levels: Vec<f32> }
+
+/// What was heard in the last few seconds.
+pub struct Heard {
+    /// How strong each pitch is now.
+    pub levels: Vec<f32> = []
+    past: Vec<Moment> = []
+    /// Seconds of sound shown so far, and a clock that runs faster when it is loud.
+    time: f64 = 0.0
+    flow: f64 = 0.0
+}
+
+/// As long as the oldest line of any figure.
+const KEPT: f64 = 3.6
+/// After a longer pause between pictures, the figures go on from where they were.
+const LONGEST_STEP: f32 = 0.1
+
+/// Takes in what is heard `seconds` after the last time.
+pub fn Heard.follow(mut h: Heard, now: [f32], seconds: f32) {
+    let step = std.num.clamp(seconds, 0.0, LONGEST_STEP)
+    ownplayer.spectrum.settle(mut h.levels, now, step)
+    h.time += step.to_f64()
+    h.flow += (step * (0.7 + 1.6 * part(h.levels, 0, h.levels.len() / 2))).to_f64()
+    h.past.push(Moment { at: h.time, levels: h.levels.clone() })
+    // One older than needed stays, so there is always something to go from.
+    let old: u64 = 0
+    while old + 1 < h.past.len() && h.past[old + 1].at < h.time - KEPT { old += 1 }
+    if old > 0 { h.past = [Moment { at: h.past[i].at, levels: h.past[i].levels.clone() } for i in old..h.past.len()] }
+}
+
+/// Whether anything still moves once the music has stopped.
+pub fn Heard.is_fading(h: Heard) -> bool {
+    for l in h.levels { if l > 0.0 { return true } }
+    false
+}
+
+/// The levels as they were `age` seconds ago, in between two pictures where need be.
+fn Heard.ago(h: Heard, age: f32) -> Vec<f32> {
+    let when = h.time - age.to_f64()
+    let i = h.past.len()
+    while i > 1 {
+        i -= 1
+        let (a, b) = (h.past[i - 1].at, h.past[i].at)
+        if a > when { continue }
+        let f = if b > a { std.num.clamp(((when - a) / (b - a)).to_f32(), 0.0, 1.0) } else { 1.0 }
+        return [h.past[i - 1].levels[k] * (1.0 - f) + h.past[i].levels[k] * f for k in 0..h.levels.len()]
+    }
+    Vec.filled(h.levels.len(), 0.0)
+}
+
+/// The mean of some neighbouring levels.
+fn part(l: [f32], from: u64, to: u64) -> f32 {
+    let end = std.num.min(to, l.len())
+    if end <= from { return 0.0 }
+    let sum: f32 = 0.0
+    for i in from..end { sum += l[i] }
+    sum / (end - from).to_f32()
+}
+
+/// Levels with their edges taken off, so that an outline flows.
+fn calm(l: [f32]) -> Vec<f32> {
+    if l.is_empty() { return [] }
+    let last = l.len() - 1
+    [(l[i.saturating_sub(2)] + 2.0 * l[i.saturating_sub(1)] + 3.0 * l[i] + 2.0 * l[std.num.min(i + 1, last)] + l[std.num.min(i + 2, last)]) / 9.0 for i in 0..l.len()]
+}
+
+/// The level at a place between two pitches.
+fn at(l: [f32], place: f32) -> f32 {
+    if l.is_empty() { return 0.0 }
+    let last = l.len() - 1
+    let x = std.num.clamp(place, 0.0, last.to_f32())
+    let i = std.f32.floor(x).to_u64()
+    let f = x - i.to_f32()
+    l[i] + (l[std.num.min(i + 1, last)] - l[i]) * f * f * (3.0 - 2.0 * f)
+}
+
+/// The levels around a time, so that what follows from them changes without a jerk.
+fn Heard.softly(h: Heard, age: f32) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(h.levels.len(), 0.0)
+    for (back, much) in [(-0.12f32, 0.1f32), (-0.06, 0.22), (0.0, 0.36), (0.06, 0.22), (0.12, 0.1)] {
+        let l = h.ago(std.num.max(age + back, 0.0))
+        for k in 0..out.len() { out[k] += l[k] * much }
+    }
+    out
+}
+
+fn share(i: u64, n: u64) -> f32 { i.to_f32() / n.to_f32() }
+
+/// The piece of a smooth line around `b`: from halfway after the point before it to halfway before the next.
+fn bend(a: P, b: P, d: P, width: f32, tone: f32, strength: f32) -> Mark {
+    Mark {
+        ax: (a.x + b.x) / 2.0, ay: (a.y + b.y) / 2.0, cx: b.x, cy: b.y, bx: (b.x + d.x) / 2.0, by: (b.y + d.y) / 2.0
+        width, tone: std.num.clamp(tone, 0.0, 1.0), heat: 0.0, strength: std.num.clamp(strength, 0.0, 1.0)
+    }
+}
+
+const THREADS: u64 = 46
+const THREAD_PARTS: u64 = 24
+
+/// A ribbon of fine threads. It is open where the sound is, low pitches on the left, and folds over itself in time.
+pub fn silk(h: Heard) -> Vec<Mark> {
+    let l = calm(calm(h.levels))
+    let (low, middle, high) = (part(h.levels, 0, 10), part(h.levels, 12, 28), part(h.levels, 28, 44))
+    let t = h.flow.to_f32()
+    let out: Vec<Mark> = Vec.with_capacity(THREADS * THREAD_PARTS)
+    for o in 0..THREADS {
+        // From the middle of the ribbon out, so that its bright hems lie on top.
+        let n = if o % 2 == 1 { THREADS / 2 + o / 2 } else { THREADS / 2 - 1 - o / 2 }
+        let q = share(n, THREADS - 1)
+        let line: Vec<P> = []
+        for m in 0..(THREAD_PARTS + 1) {
+            let u = share(m, THREAD_PARTS)
+            let ends = std.f32.pow(std.num.max(std.f32.sin(TURN * 0.5 * u), 0.0), 1.15)
+            let spine = std.f32.sin(TURN * 0.72 * u + t * 0.55) * (26.0 + 46.0 * low) + std.f32.sin(TURN * 1.35 * u - t * 0.38 + 1.3) * (12.0 + 34.0 * middle)
+            let open = 16.0 + 150.0 * at(l, u * 40.0 + 2.0) * (0.55 + 0.45 * low) + 26.0 * middle
+            let twist = std.f32.cos(TURN * 0.8 * u + t * 0.32 + q * 1.5)
+            let fold = std.f32.sin(TURN * 2.1 * u + t * 0.8 + q * 3.4) * (5.0 + 30.0 * high)
+            line.push(P { x: 4.0 + 392.0 * u, y: MIDDLE + ends * (spine + (q - 0.5) * 2.0 * open * twist + fold) })
+        }
+        let hem = (q - 0.5) * (q - 0.5) * 4.0
+        for m in 1..THREAD_PARTS {
+            out.push(bend(line[m - 1], line[m], line[m + 1], 0.9 + 0.9 * hem, q * 0.7 + share(m, THREAD_PARTS) * 0.45 - 0.08, 0.34 + 0.62 * hem))
+        }
+    }
+    out
+}
+
+const RIDGES: u64 = 58
+const RIDGE_PARTS: u64 = 44
+/// Seconds from one ridge to the next.
+const RIDGE_STEP: f32 = 0.058
+/// Places across the grid at which the skyline is known, for each step of the grid.
+const FINE: f32 = 2.0
+
+/// A hill: where its top is from -1 to 1, how wide it is, the pitches that raise it, and how much they do.
+@derive(Copy)
+priv struct Hill { at: f32, wide: f32, from: u64, to: u64, tall: f32 }
+
+/// Low pitches in the middle, higher ones further out.
+const HILLS: [Hill; 7] = [
+    Hill { at: 0.0, wide: 0.115, from: 0, to: 6, tall: 0.78 }
+    Hill { at: 0.27, wide: 0.10, from: 6, to: 12, tall: 0.95 }
+    Hill { at: -0.29, wide: 0.105, from: 11, to: 17, tall: 1.0 }
+    Hill { at: 0.52, wide: 0.095, from: 16, to: 23, tall: 1.05 }
+    Hill { at: -0.55, wide: 0.095, from: 21, to: 28, tall: 1.1 }
+    Hill { at: 0.76, wide: 0.085, from: 27, to: 35, tall: 1.1 }
+    Hill { at: -0.78, wide: 0.085, from: 33, to: 42, tall: 1.1 }
+]
+
+/// Hills that roll from the front towards the horizon: each line is a moment, and as high as that was loud.
+/// What a nearer line covers is left out.
+pub fn peaks(h: Heard) -> Vec<Mark> {
+    let out: Vec<Mark> = Vec.with_capacity(RIDGES * RIDGE_PARTS)
+    let slide = (h.time / RIDGE_STEP.to_f64() - std.f64.floor(h.time / RIDGE_STEP.to_f64())).to_f32()
+    let skyline: Vec<f32> = Vec.filled((GRID * FINE).to_u64() + 1, 999.0)
+    for r in 0..RIDGES {
+        let age = r.to_f32() + slide
+        let away = age / RIDGES.to_f32()
+        let deep = 1.0 - std.f32.pow(away, 0.8)
+        let (foot, half, tall) = (150.0 + 222.0 * deep, 196.0 * (0.7 + 0.3 * deep), 0.55 + 0.45 * deep)
+        let shown = std.num.min(age / 5.0, 1.0) * std.num.min((1.0 - away) * 3.2, 1.0)
+        // Everything that sways goes by the time a line began, so it stays with the line.
+        let born = (h.time - (age * RIDGE_STEP).to_f64()).to_f32()
+        let l = h.softly(age * RIDGE_STEP)
+        let hills: Vec<Hill> = []
+        for n in 0..HILLS.len() {
+            let (hill, i) = (HILLS[n], n.to_f32())
+            hills.push(Hill {
+                at: hill.at + 0.06 * std.f32.sin(born * (0.7 + i * 0.09) + i * 2.1)
+                wide: hill.wide * (1.0 + 0.18 * std.f32.sin(born * 0.8 + i))
+                tall: std.f32.pow(part(l, hill.from, hill.to), 1.7) * hill.tall * (0.8 + 0.2 * std.f32.sin(born * 1.3 + i * 1.9))
+                ..hill
+            })
+        }
+        let line: Vec<P> = []
+        let warm: Vec<f32> = []
+        for p in 0..(RIDGE_PARTS + 1) {
+            let u = share(p, RIDGE_PARTS) * 2.0 - 1.0
+            let d = std.f32.abs(u)
+            let ends = std.f32.pow(std.num.max(1.0 - d * d * d * d * d, 0.0), 1.5)
+            let sum: f32 = 0.0
+            for g in hills { sum += g.tall * std.f32.exp(-(u - g.at) * (u - g.at) / (2.0 * g.wide * g.wide)) }
+            let high = 1.6 * (1.0 - std.f32.exp(-sum * 0.8)) * ends
+            line.push(P { x: MIDDLE + u * half, y: foot - high * 165.0 * tall - 3.0 * std.f32.sin(u * 5.0 + born * 0.9) * ends })
+            warm.push(std.num.clamp(high * 1.05, 0.0, 1.0))
+        }
+        for p in 1..RIDGE_PARTS {
+            let glow = warm[p]
+            let d = share(p, RIDGE_PARTS) * 2.0 - 1.0
+            let strength = shown * (1.0 - d * d * d * d) * (0.32 + 0.8 * glow)
+            if strength < 0.02 { continue }
+            let whole = bend(line[p - 1], line[p], line[p + 1], 0.8 + 0.75 * glow * (0.5 + 0.5 * deep), away * 0.75 + (1.0 - glow) * 0.35, strength)
+            whole.heat = glow * glow * 0.45
+            if whole.above(skyline) is .Some(m) { out.push(m) }
+        }
+        // Raised only now, or a line would cover itself.
+        for p in 1..RIDGE_PARTS {
+            let m = bend(line[p - 1], line[p], line[p + 1], 0.0, 0.0, 0.0)
+            let x = std.f32.ceil(m.ax * FINE).to_u64()
+            while x < skyline.len() && x.to_f32() <= m.bx * FINE {
+                // The points of a line are evenly spaced, so it moves across as evenly.
+                skyline[x] = std.num.min(skyline[x], m.point((x.to_f32() / FINE - m.ax) / (m.bx - m.ax)).y)
+                x += 1
+            }
+        }
+    }
+    out
+}
+
+/// A place along the curve, from 0 to 1.
+fn Mark.point(m: Mark, f: f32) -> P {
+    let g = 1.0 - f
+    P { x: g * g * m.ax + 2.0 * f * g * m.cx + f * f * m.bx, y: g * g * m.ay + 2.0 * f * g * m.cy + f * f * m.by }
+}
+
+/// The piece of the curve from one place along it to another.
+fn Mark.cut(m: Mark, from: f32, to: f32) -> Mark {
+    let (a, b) = (m.point(from), m.point(to))
+    let (g, e) = (1.0 - from, 1.0 - to)
+    Mark {
+        ax: a.x, ay: a.y, bx: b.x, by: b.y
+        cx: g * (e * m.ax + to * m.cx) + from * (e * m.cx + to * m.bx), cy: g * (e * m.ay + to * m.cy) + from * (e * m.cy + to * m.by)
+        ..m
+    }
+}
+
+fn clears(skyline: [f32], p: P) -> bool { p.y < skyline[std.f32.round(std.num.clamp(p.x, 0.0, GRID) * FINE).to_u64()] - 0.25 }
+
+/// The part of a curve that stands clear of the skyline.
+fn Mark.above(m: Mark, skyline: [f32]) -> Option<Mark> {
+    let (from, to) = (clears(skyline, m.point(0.0)), clears(skyline, m.point(1.0)))
+    if !from && !to { return .None }
+    if from && to { return .Some(m) }
+    // Halving finds where it goes behind the skyline.
+    let (lo, hi) = (0.0f32, 1.0f32)
+    for _ in 0..6 {
+        let half = (lo + hi) / 2.0
+        if clears(skyline, m.point(half)) == from { lo = half } else { hi = half }
+    }
+    .Some(if from { m.cut(0.0, lo) } else { m.cut(hi, 1.0) })
+}
+
+const STRANDS: u64 = 44
+const STRAND_PARTS: u64 = 48
+
+/// A point in space, with how loud its pitch is.
+@derive(Copy)
+priv struct Knot { p: P, z: f32, loud: f32 }
+
+/// A loop of silk that turns in space and swells where the sound is. The nearest parts come last.
+pub fn bloom(h: Heard) -> Vec<Mark> {
+    let l = calm(calm(calm(calm(h.levels))))
+    let (low, middle) = (part(h.levels, 0, 10), part(h.levels, 12, 28))
+    let t = h.flow.to_f32()
+    let (lean, sway) = (0.62 + 0.16 * std.f32.sin(t * 0.21), 0.3 * std.f32.sin(t * 0.17))
+    let (lc, ls, sc, ss) = (std.f32.cos(lean), std.f32.sin(lean), std.f32.cos(sway), std.f32.sin(sway))
+    let knots: Vec<Knot> = Vec.with_capacity(STRANDS * STRAND_PARTS)
+    for n in 0..STRANDS {
+        for m in 0..STRAND_PARTS {
+            let along = share(m, STRAND_PARTS)
+            let a = along * TURN
+            let loud = at(l, (1.0 - std.f32.abs(along * 2.0 - 1.0)) * 40.0 + 1.0)
+            let tube = 20.0 + 12.0 * low + 38.0 * loud + 7.0 * std.f32.sin(3.0 * a + t * 0.6)
+            let around = share(n, STRANDS) * TURN + 1.5 * a + 1.2 * std.f32.sin(2.0 * a - t * 0.4) + t * 0.35
+            let r = 98.0 + 7.0 * std.f32.sin(2.0 * a + t * 0.5) * (1.0 + middle * 2.0) + tube * std.f32.cos(around)
+            let z = tube * std.f32.sin(around) + 30.0 * std.f32.sin(2.0 * a + t * 0.43)
+            let (x, y) = (std.f32.cos(a + t * 0.08) * r, std.f32.sin(a + t * 0.08) * r)
+            // Leaned back, swayed sideways, and a little larger the nearer it is.
+            let (y1, z1) = (y * lc - z * ls, y * ls + z * lc)
+            let (x2, z2) = (x * sc + z1 * ss, z1 * sc - x * ss)
+            let near = 620.0 / (620.0 - z2)
+            knots.push(Knot { p: P { x: MIDDLE + x2 * near, y: MIDDLE + y1 * near }, z: z2 / 150.0, loud })
+        }
+    }
+    let marks: Vec<(f32, Mark)> = Vec.with_capacity(knots.len())
+    for n in 0..STRANDS {
+        // A strand winds round the loop one and a half times, so it goes on as the one halfway across.
+        let other = (n + STRANDS / 2) % STRANDS
+        for m in 0..STRAND_PARTS {
+            let here = knots[n * STRAND_PARTS + m]
+            let before = if m > 0 { knots[n * STRAND_PARTS + m - 1] } else { knots[other * STRAND_PARTS + STRAND_PARTS - 1] }
+            let after = if m + 1 < STRAND_PARTS { knots[n * STRAND_PARTS + m + 1] } else { knots[other * STRAND_PARTS] }
+            let near = std.num.clamp(here.z * 0.5 + 0.5, 0.0, 1.0)
+            let mark = bend(before.p, here.p, after.p, 0.7 + 0.9 * near, 0.5 + 0.5 * std.f32.sin(share(m, STRAND_PARTS) * TURN + 1.0), 0.24 + 0.76 * near * near)
+            mark.heat = here.loud * near * 0.6
+            marks.push((here.z, mark))
+        }
+    }
+    marks.sort_by(|x: (f32, Mark), y: (f32, Mark)| -> Ordering { if x.0 < y.0 { .Less } else if x.0 > y.0 { .Greater } else { .Equal } })
+    [m.1 for m in marks]
+}

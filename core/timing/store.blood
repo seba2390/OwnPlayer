@@ -5,6 +5,9 @@ pub const SCHEMA: str = """
 CREATE TABLE timed_lyrics (track_id TEXT PRIMARY KEY, model TEXT NOT NULL, print TEXT NOT NULL, timed TEXT NOT NULL);
 """
 
+/// Later: songs that couldn't be followed are listened to once more, as more of them can be now.
+pub const AGAIN: str = "DELETE FROM timed_lyrics WHERE timed = '';"
+
 /// `timed` is written like an LRC file, or "" when the song could not be followed. `print` says which words
 /// it was made for.
 @derive(Eq, Show)

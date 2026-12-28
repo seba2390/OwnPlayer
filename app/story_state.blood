@@ -1,0 +1,177 @@
+/// What an artist's page of its own holds: the short biography, the releases, the turning points, and which part shows.
+namespace ownplayer.app
+
+/// The parts of the page, which the links at its top lead to.
+@derive(Copy, Eq, Show)
+pub enum Part { Biography, Discography, Timeline }
+
+@derive(Copy, Eq, Show)
+pub enum StoryStep {
+    /// Scrolls to a part.
+    Jump { to: Part }
+    /// Shows all of the opening of the article, or a few sentences again.
+    Longer { on: bool }
+    Shelve { shelf: ownplayer.online.discography.Shelf }
+    AllReleases { on: bool }
+    AllYears { on: bool }
+}
+
+/// A release, and which of the library's albums it is.
+pub struct Record { pub release: ownplayer.online.profile.Release, pub album: Option<u64> = .None }
+
+/// A line of the timeline. `record` is the release it tells of.
+pub struct Moment { pub event: ownplayer.online.profile.Event, pub record: Option<u64> = .None }
+
+pub struct StoryView {
+    /// Whether the rest has to be worked out from the profile again.
+    pub stale: bool = true
+    pub records: Vec<Record> = []
+    pub moments: Vec<Moment> = []
+    pub opening: Vec<str> = []
+    pub short: Vec<str> = []
+    pub longer: bool = false
+    pub shelf: ownplayer.online.discography.Shelf = .Albums
+    /// Whether the listener chose that shelf.
+    shelved: bool = false
+    pub all_releases: bool = false
+    pub all_years: bool = false
+    /// The part in sight.
+    pub part: Part = .Biography
+    /// Where the page is gliding to, where it was last put, and when.
+    gliding: Option<Part> = .None
+    put_at: f32 = -1.0
+    put_ns: u64 = 0
+    /// The release whose cover is being fetched, or "", and those that were asked for.
+    pub covering: str = ""
+    tried: Set<str> = Set.new()
+}
+
+/// Rows of covers, and lines of the timeline, before the rest is asked for.
+const RECORD_ROWS: u64 = 2
+const YEARS_SHOWN: u64 = 10
+const RECORD_W: f32 = 140.0
+const RECORD_GAP: f32 = 18.0
+
+fn App.records_across(a: App) -> u64 { std.num.max(((a.page_w() + RECORD_GAP) / (RECORD_W + RECORD_GAP)).to_u64(), 2) }
+
+/// The library's albums have moved, so what points at them is worked out again.
+fn StoryView.forget(mut s: StoryView) { s.records = []; s.moments = []; s.stale = true }
+
+/// The places in `records` of what is on a shelf.
+fn StoryView.on_shelf(s: StoryView, shelf: ownplayer.online.discography.Shelf) -> Vec<u64> {
+    [i for i in 0..s.records.len() if ownplayer.online.discography.shelf_of(s.records[i].release) == shelf]
+}
+
+/// Those of them that show.
+fn App.on_show(a: App) -> Vec<u64> {
+    let all = a.story.on_shelf(a.story.shelf)
+    if !a.story.all_releases { all.truncate(a.records_across() * RECORD_ROWS) }
+    all
+}
+
+fn App.turn_story(mut a: App, step: StoryStep) {
+    match step {
+        .Jump { to } => { a.story.gliding = .Some(to); a.story.part = to; a.story.put_at = -1.0; a.story.put_ns = 0 }
+        .Longer { on } => a.story.longer = on
+        .Shelve { shelf } => { a.story.shelf = shelf; a.story.shelved = true; a.story.all_releases = false }
+        .AllReleases { on } => a.story.all_releases = on
+        .AllYears { on } => a.story.all_years = on
+    }
+}
+
+/// Works the page out when something changed, and asks for the next cover. Runs after every action.
+fn App.attend_story(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if !(a.at.page is .Story) { return }
+    if a.story.stale && a.online.person.profile is .Found { it } { a.tell_story(it.clone()) }
+    if !a.story.covering.is_empty() || !a.online.is_on(.Covers) || a.story.stale { return }
+    let next: Option<u64> = .None
+    let wanted = a.on_show()
+    for m in a.story.moments { if m.record is .Some(i) { wanted.push(i) } }
+    for i in wanted {
+        let r: view Record = a.story.records[i]
+        if r.album is .None && !a.story.tried.contains(r.release.key) && !a.online.pictures.contains(ownplayer.online.store.release_key(r.release.key)) { next = .Some(i); break }
+    }
+    let .Some(i) = next else { return }
+    let r = a.story.records[i].release.clone()
+    let _ = a.story.tried.insert(r.key.clone())
+    if ownplayer.online.store.missed("release", seconds())?.contains(r.key) { return }
+    a.story.covering = r.key.clone()
+    let album = ownplayer.online.albums.Album { artist: a.online.person.artist.name.clone(), name: ownplayer.online.first.plain(r.title) }
+    // One at a time, so that the words of a song that begins don't wait for all of them.
+    a.online.ask.push(.Release { key: r.key.clone(), album, known: r.cover.clone() })
+}
+
+priv fn App.tell_story(mut a: App, p: ownplayer.online.profile.Profile) {
+    a.story.stale = false
+    a.story.opening = ownplayer.online.digest.opening(p)
+    a.story.short = ownplayer.online.digest.short(a.story.opening)
+    let mine: Vec<u64> = []
+    for g in a.artists { if g.key == a.at.open { for i in g.songs { if !mine.contains(a.on_album[i]) { mine.push(a.on_album[i]) } } } }
+    let have = [(ownplayer.online.discography.title_key(a.albums[k].title), k) for k in mine]
+    let records: Vec<Record> = []
+    for r in p.releases {
+        let it = Record { release: r.clone() }
+        if r.kind != "Single" {
+            let title = ownplayer.online.discography.title_key(r.title)
+            for h in have { if h.0 == title { it.album = .Some(h.1); break } }
+        }
+        // The library may know better when it first came out.
+        if it.album is .Some(k) && r.kind == "Album" && ownplayer.online.discography.is_earlier("${a.albums[k].year}", r.date) { it.release.date = "${a.albums[k].year}" }
+        records.push(it)
+    }
+    records.sort_by(|x: Record, y: Record| -> Ordering { year_first(x.release.date).cmp(year_first(y.release.date)) })
+    let events = ownplayer.online.profile.career(p.facts, [r.release.clone() for r in records])
+    a.story.moments = [Moment { event: e.clone(), record: if is_turn(e.title) { .None } else { records.find_index({ r => r.release.title == e.title && r.release.date == e.date && r.release.kind == e.detail }) } } for e in events]
+    a.story.records = move records
+    if !a.story.shelved { for s in ownplayer.online.discography.SHELVES { if !a.story.on_shelf(s).is_empty() { a.story.shelf = s; break } } }
+}
+
+priv fn year_first(date: str) -> str { if date.is_empty() { "9999" } else { date.clone() } }
+
+/// What isn't a release on the timeline.
+fn is_turn(title: str) -> bool { title == "Born" || title == "Formed" || title == "Died" || title == "Disbanded" }
+
+/// What of the page scrolls, and where a part begins in it.
+pub fn story_id() -> ui.Id { ui.key("root").child("window").child("main").child("content").child("under").child("story").child("reading") }
+
+fn Part.id(p: Part) -> ui.Id {
+    match p { .Biography => story_id().child("top"), .Discography => story_id().child("records"), .Timeline => story_id().child("life") }
+}
+
+/// How long a glide takes to come most of the way.
+const GLIDE_NS: f32 = 70_000_000.0
+/// A part is in sight once its title is this close to the top.
+const NEAR_TOP: f32 = 140.0
+
+/// Runs between frames: glides to the part that was asked for, and finds out which one is in sight. True when the
+/// window has to be drawn again.
+pub fn App.measure_story(mut a: App, mut w: ui.Scene<Msg>) -> bool {
+    if !(a.at.page is .Story) { return false }
+    let .Some(box) = w.rect_of(story_id()) else { return false }
+    let at = w.scroll_of(story_id())
+    let most: f32 = 0.0
+    for b in a.scrolls.bars { if b.of.id == story_id() { most = b.most() } }
+    if a.story.gliding is .Some(to) {
+        let .Some(there) = w.rect_of(to.id()) else { a.story.gliding = .None; return false }
+        // Someone who scrolls meanwhile wants to be elsewhere.
+        if a.story.put_at >= 0.0 && std.f32.abs(at - a.story.put_at) > 1.5 { a.story.gliding = .None; return false }
+        let goal = if to is .Biography { 0.0 } else { std.num.clamp(there.y - box.y + at, 0.0, most) }
+        let since = if a.story.put_ns == 0 { 16_000_000.0 } else { std.num.clamp((w.now_ns - a.story.put_ns).to_f32(), 4_000_000.0, 50_000_000.0) }
+        let left = goal - at
+        let over = a.theme.calm || std.f32.abs(left) < 1.0
+        let step = if over { left } else { left * std.num.min(since / GLIDE_NS, 1.0) }
+        if step != 0.0 { let _ = w.eph.scroll_by(story_id(), step, most, w.now_ns) }
+        a.story.put_at = w.scroll_of(story_id())
+        a.story.put_ns = w.now_ns
+        if over { a.story.gliding = .None }
+        return true
+    }
+    // The last part may be too short to reach the top, so what was asked for counts until the page is scrolled.
+    if a.story.put_at >= 0.0 && std.f32.abs(at - a.story.put_at) < 1.5 { return false }
+    a.story.put_at = -1.0
+    let part = Part.Biography
+    for p in [Part.Discography, .Timeline] { if w.rect_of(p.id()) is .Some(r) && (r.y - box.y < NEAR_TOP || (at > 0.0 && at >= most - 1.0)) { part = p } }
+    if part == a.story.part { return false }
+    a.story.part = part
+    true
+}

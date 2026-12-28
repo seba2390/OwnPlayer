@@ -13,6 +13,10 @@
 | Option+Left, Option+Right (Alt), or Cmd+[, Cmd+] (Ctrl) | Back, forward |
 | Cmd+comma (Ctrl+comma) | Settings |
 
+## Changing song details
+
+Point at a song and press the three dots at its right: **Edit metadata** opens a card for that song, and **Edit the whole album** one for its album. Albums have the same dots, on their covers, in the list and beside Play on an open one. On an album's card, album, artist, genre and year go for every song at once, and each song's number and title can be changed below. Where the songs differ, for example in artist, they stay as they are until you type something. The changes are kept in the app's library, the files stay as they are, and **Undo changes** takes them back.
+
 ## Where it plays
 
 The button at the end of the play bar, beside the volume, chooses the speakers or headphones. **Same as the Mac** (or **Same as the system**) follows the computer's own choice. When headphones disconnect, the music pauses instead of going on in the speakers. If you chose them in OwnPlayer, they are used again once they are back, and the music waits for you to press Play. New Bluetooth devices are connected in the computer's own settings, which the button opens.
@@ -28,7 +32,7 @@ Capitals are otherwise left alone, as many artists choose odd ones.
 
 ## Timing lyrics on this computer
 
-Settings, under Online, has "Time every word on this computer". It downloads a small speech model once, 301 MB on a Mac, which then listens to the songs that have lyrics and finds when each word is sung, the playing song first. Nothing leaves the computer. On 26 songs, 16 of them Danish, 86 of 100 lines then started within 0.3 seconds of the voice, up from 40.
+The button under the lyrics in the full-screen player opens a panel that moves the words earlier or later, and has every word timed on this computer; the second is also in Settings, under Online. It downloads a small speech model once, 301 MB on a Mac, which then listens to the songs that have lyrics and finds when each word is sung, the playing song first. Nothing leaves the computer. On 26 songs, 16 of them Danish, 86 of 100 lines then started within 0.3 seconds of the voice, up from 40.
 
 ## Command line
 

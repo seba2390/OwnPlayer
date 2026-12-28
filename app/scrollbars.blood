@@ -76,7 +76,7 @@ fn Scrolls.note(s: Scrolls, it: Scroller) {
 
 /// A column that scrolls, with a bar at its right. `foot` is the space under the last thing in it, if its style gives it that.
 fn scroller(a: App, mut v: ui.View<Msg>, key: str, b: ui.Box, off: f32, front: bool, body: |mut ui.View<Msg>| -> ()) {
-    let under = if off == BAR_INSIDE && key.starts_with("page") { a.strip_h() } else { 0.0 }
+    let under = if off == BAR_INSIDE && key.starts_with("page") { a.top() - TOP } else { 0.0 }
     a.scrolls.note(Scroller { id: v.scope_id().child(key), keeper: .Window { foot: b.pad.bottom }, off, under, front })
     v.scroll(key, b) { mut v =>
         body(mut v)
@@ -151,7 +151,7 @@ fn scrollbars(a: App, front: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg
 
 priv fn scrollbar(a: App, b: ScrollBar, key: str, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let (x, y) = (b.box.x + b.box.w + b.of.off, b.box.y + b.of.under + BAR_GAP)
-    let layer = v.style(ui.Style { overlay: b.of.front, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } })
+    let layer = v.style(ui.Style { overlay: b.of.front, blocks_input: false, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } })
     v.col(key, ui.Box { w: .Fill, h: .Fill, style: layer }) { mut v =>
         v.stack("bar", ui.Box { w: .Fixed { pt: BAR_REACH }, h: .Fixed { pt: b.reach() } }) { mut v =>
             let over = lit(mut v, "grab")

@@ -93,6 +93,7 @@ pub enum Msg {
     Equalize { step: Tuning }
     List { step: ListStep }
     Online { step: OnlineStep }
+    Story { step: StoryStep }
     Timing { step: TimingStep }
     Dismiss
     /// Plays through the device with this name, or through the system's default.
@@ -107,6 +108,9 @@ pub enum Msg {
     Jump { at: u64 }
     /// Anything on the sound map or in Similar songs.
     Map { msg: MapMsg }
+    /// The three dots beside a song or an album, and what they open.
+    Menu { step: MenuStep }
+    Edit { step: EditStep }
 }
 
 const DOUBLE_CLICK_NS: u64 = 450_000_000
@@ -141,6 +145,8 @@ pub struct App {
     pub scrolls: Scrolls = Scrolls {}
     pub selected: Option<u64> = .None
     pub theme: ownplayer.themes.Theme = ownplayer.themes.find("")
+    /// Whether the listener asked for dark while the theme goes with the computer, until the computer changes.
+    by_hand: Option<bool> = .None
     pub w: f32 = 1280.0
     pub h: f32 = 800.0
     /// Files read and files to read, while a scan runs.
@@ -180,6 +186,7 @@ pub struct App {
     /// Ticks to go before an idle window slows down.
     awake: u64 = AWAKE
     pub online: Online = Online {}
+    pub story: StoryView = StoryView {}
     pub timing: Timing = Timing {}
     pub devices: Devices = Devices {}
     /// The databases of the first OwnPlayer on this computer, and what was brought in from them.
@@ -187,14 +194,18 @@ pub struct App {
     pub brought: str = ""
     pub dance: Dance = .Off
     /// The visualizer to show when it is turned on again.
-    pub last_dance: Dance = .Halo
-    /// How strong each pitch is in what is heard, while the visualizer shows.
-    pub levels: Vec<f32> = []
+    pub last_dance: Dance = .Silk
+    /// What the visualizer has heard, and when it last listened.
+    pub heard: ownplayer.figures.Heard = ownplayer.figures.Heard {}
+    listened_ms: u64 = 0
     pub next_open: bool = false
     /// The dots of the opening screen.
     pub ripples: ownplayer.ripples.Field = ownplayer.ripples.Field {}
     pub covers: Covers = Covers {}
     pub map: SoundMap = SoundMap {}
+    pub menu: Option<Menu> = .None
+    pub pointed: Pointed = Pointed {}
+    pub editor: Editor = Editor {}
     by_id: Map<str, u64> = Map.new()
     /// For each track, the place of its album in `albums`.
     on_album: Vec<u64> = []
@@ -218,7 +229,7 @@ pub fn App.open() -> App needs { sql.Db, ownplayer.output.AudioOut } fails { sql
     a.waves.known = ownplayer.waves.load()?
     a.devices.chosen = ownplayer.store.setting("output")? ?? ""
     ownplayer.output.AudioOut.choose(a.devices.chosen)
-    a.last_dance = match dance_from(ownplayer.store.setting("visualizer")? ?? "") { .Off => .Halo, d => d }
+    a.last_dance = match dance_from(ownplayer.store.setting("visualizer")? ?? "") { .Off => .Silk, d => d }
     a.player.equalizer = a.presets.now
     a.lists.all = ownplayer.playlists.load()?
     a.open_online()?
@@ -249,8 +260,8 @@ const AWAKE: u64 = 8
 /// Milliseconds until the next look at the player and at finished work. Every look draws the window, so an
 /// idle one hardly looks.
 pub fn App.tempo(a: App) -> i64 {
-    if a.is_starting() || a.is_flowing() || (a.is_opening() && !a.ripples.is_alone()) { 16 } else if a.is_opening() { 33 } else if a.is_dancing() { 30 } else if a.player.playing { 50 } else if a.awake > 0 || a.is_busy() || a.timing.fetching is .Some(_) || !a.covers.asked.is_empty() { 120 } else { 1_000 }
+    if a.is_starting() || a.is_flowing() || a.is_dancing() || (a.is_opening() && !a.ripples.is_alone()) { 16 } else if a.is_opening() { 33 } else if a.player.playing { 50 } else if a.awake > 0 || a.is_busy() || a.timing.fetching is .Some(_) || !a.covers.asked.is_empty() { 120 } else { 1_000 }
 }
 
 /// Whether a worker still has something to do.
-pub fn App.is_busy(a: App) -> bool { a.scanning is .Some(_) || a.player.loading is .Some(_) || a.map.is_busy() || a.online.is_busy() }
+pub fn App.is_busy(a: App) -> bool { a.scanning is .Some(_) || a.player.loading is .Some(_) || a.map.is_busy() || a.online.is_busy() || !a.story.covering.is_empty() }

@@ -1,0 +1,164 @@
+/// The three dots, their menu, and the card that changes a song or an album.
+namespace ownplayer.app
+
+/// Draws the window, measures, and draws it as it then is.
+priv fn show(mut a: App, mut w: ui.Scene<Msg>, mut shell: ui.FakeShell) {
+    for _ in 0..3 {
+        w.invalidate()
+        let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw)
+        let _ = a.measure_scrolls(mut w)
+        let _ = a.measure_pointed(w)
+    }
+}
+
+/// Where something is, or nowhere.
+priv fn place(w: ui.Scene<Msg>, id: ui.Id) -> ui.Rect { w.rect_of(id) ?? ui.Rect.zero() }
+
+/// Does only what the menu does, and closes the card, without the workers.
+priv fn click(mut a: App, move msg: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Menu { step } => a.on_menu(move step)
+        .Edit { step } => if step is .Close { a.editor = Editor {} }
+        _ => {}
+    }
+    c
+}
+
+priv fn albums() -> Vec<ownplayer.track.Track> {
+    let out: Vec<ownplayer.track.Track> = []
+    for n in [("One", "Ann", 1u64), ("Two", "Ann", 2), ("Three", "Ann and Bo", 3)] {
+        out.push(ownplayer.track.from_file("/m/${n.0}.flac", 10, ownplayer.track.Tags { title: n.0.clone(), artist: n.1.clone(), album: "Tres", genre: "Folk", number: n.2, duration_ms: 1000 }))
+    }
+    out
+}
+
+test "the dots of a row open a menu by them, and a symbol under the pointer says what it does" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+        let shell = ui.FakeShell {}
+        show(mut r.app, mut w, mut shell)
+        let row = ui.key("root").child("window").child("main").child("content").child("under").child("page").child("body").child("table").child("songs").index(1)
+        let heart = row.child("heart").child("press")
+        let h = place(w, heart)
+        assert h.w > 0.0
+        w.input_with(mut r.app, .Move { x: h.x + 5.0, y: h.y + 5.0 }, draw, click)
+        show(mut r.app, mut w, mut shell)
+        assert r.app.pointed.noted.get() == Noted { id: heart, tip: .Like }
+        let said = place(w, ui.key("root").child("tip").child("box"))
+        assert said.y + said.h <= h.y && said.y > 0.0
+        let d = place(w, row.child("more").child("press"))
+        assert d.x > h.x
+        let (x, y) = (d.x + d.w / 2.0, d.y + d.h / 2.0)
+        w.input_with(mut r.app, .Move { x, y }, draw, click)
+        show(mut r.app, mut w, mut shell)
+        w.input_with(mut r.app, .Down { x, y }, draw, click)
+        w.input_with(mut r.app, .Up { x, y }, draw, click)
+        assert r.app.menu is .Some(m) && m.of is .Song { id } && id == r.app.tracks[r.app.shown[1]].id
+        show(mut r.app, mut w, mut shell)
+        assert w.rect_of(ui.key("root").child("menu").child("place").child("card")) is .Some(card) && card.y >= d.y + d.h && card.x + card.w <= r.app.w
+        // The words don't cover the menu, and anything else that is done puts it away.
+        assert w.rect_of(ui.key("root").child("tip")) is .None
+        r.send(.Tick)
+        assert r.app.menu is .Some(_)
+        r.send(.Show { page: .Albums })
+        assert r.app.menu is .None
+    } }
+}
+
+test "a menu stays in the window" {
+    let low = ui.Rect { x: 1200.0, y: 760.0, w: 30.0, h: 30.0 }
+    let (x, y) = menu_place(low, 3, 1280.0, 800.0)
+    assert x + MENU_W <= 1280.0 && y + 3.0 * MENU_ROW < 760.0
+    let (left, top) = menu_place(ui.Rect { x: 20.0, y: 100.0, w: 30.0, h: 30.0 }, 3, 1280.0, 800.0)
+    assert left == EDGE_GAP && top == 134.0
+}
+
+test "a song is changed in the card without leaving the page, and what was typed isn't lost by a click beside it" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let id = at("Aspen")
+        r.send(.Edit { step: .Song { id: id.clone() } })
+        assert r.app.at.page is .Songs && r.app.editor.what is .Song && !r.app.has_typed()
+        r.send(form_msg(.Type { field: .Title, text: "" }))
+        r.send(.Edit { step: .Save })
+        assert r.app.editor.what is .Song && r.app.online.form.open.wrong == .Some(.Title)
+        r.send(form_msg(.Type { field: .Title, text: "Zelkova" }))
+        r.send(.Edit { step: .Away })
+        assert r.app.editor.what is .Song && !r.app.online.form.open.note.is_empty()
+        r.send(.Edit { step: .Save })
+        assert r.app.editor.what is .Nothing && !r.app.is_filling() && r.titles() == ["Birch", "Cedar", "Zelkova"]
+        r.send(.Edit { step: .Song { id: id.clone() } })
+        assert !r.app.has_typed() && r.app.online.form.open.changed
+        r.send(.Edit { step: .Revert })
+        r.send(.Edit { step: .Away })
+        assert r.app.editor.what is .Nothing && r.titles() == ["Aspen", "Birch", "Cedar"]
+    } }
+}
+
+test "an album is changed as one, songs that differ stay as they are, and the open page follows it" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        ownplayer.store.save(albums())?
+        let r = rig()?
+        defer r.close()
+        let key = ""
+        for g in r.app.albums { if g.title == "Tres" { key = g.key.clone() } }
+        r.send(.Open { page: .Albums, key: key.clone() })
+        assert r.titles() == ["One", "Two", "Three"]
+        r.send(.Edit { step: .Album { key: key.clone() } })
+        let f: view AlbumForm = r.app.editor.album
+        assert [s.text.clone() for s in f.shared] == ["Tres", "", "Folk", ""] && [s.mixed for s in f.shared] == [false, true, false, false]
+        r.send(.Edit { step: .Number { nth: 2, text: "x" } })
+        r.send(.Edit { step: .Save })
+        assert r.app.editor.album.wrong == .Some((ownplayer.edits.Field.Number, .Some(2u64))) && r.app.online.edits.is_empty()
+        r.send(.Edit { step: .Number { nth: 2, text: "3" } })
+        r.send(.Edit { step: .Shared { nth: 0, text: "Trees" } })
+        r.send(.Edit { step: .Shared { nth: 3, text: "1999" } })
+        r.send(.Edit { step: .Title { nth: 1, text: "Second" } })
+        r.send(.Edit { step: .Save })
+        assert r.app.editor.what is .Nothing && r.titles() == ["One", "Second", "Three"]
+        for i in r.app.shown { assert r.app.tracks[i].album == "Trees" && r.app.tracks[i].year == 1999 && r.app.tracks[i].genre == "Folk" }
+        assert r.app.tracks[r.app.shown[2]].artist == "Ann and Bo" && App.open()?.track(at("Two")) is .Some(s) && s.title == "Second"
+        // Undoing it all leaves no trace.
+        r.send(.Edit { step: .Album { key: key.clone() } })
+        assert r.app.editor.album.changed
+        r.send(.Edit { step: .Revert })
+        assert r.app.online.edits.is_empty() && !r.app.editor.album.changed && r.titles() == ["One", "Two", "Three"]
+        r.send(.Edit { step: .Close })
+        // A genre that is left empty is no page to stay on.
+        r.send(.Open { page: .Genre, key: "folk" })
+        r.send(.Edit { step: .Album { key: key.clone() } })
+        r.send(.Edit { step: .Shared { nth: 2, text: "Jazz" } })
+        r.send(.Edit { step: .Save })
+        assert r.app.at.open == "jazz" && r.app.shown.len() == 3
+    } }
+}
+
+/// Its bar is drawn over the whole window, and must leave the rest of it alone.
+priv fn a_bar_in_front(a: App) -> bool { for b in a.scrolls.bars { if b.of.front { return true } }; false }
+
+test "the card takes clicks and typing, for a song and for an album" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+        let shell = ui.FakeShell {}
+        let card = ui.key("root").child("editor").child("middle").child("card")
+        for album in [false, true] {
+            let i = r.app.shown[0]
+            let key = if r.app.album_of(i) is .Some(g) { g.key.clone() } else { "" }
+            if album { r.send(.Edit { step: .Album { key } }) } else { r.send(.Edit { step: .Song { id: r.app.tracks[i].id.clone() } }) }
+            show(mut r.app, mut w, mut shell)
+            let cancel = place(w, card.child("buttons").child("cancel"))
+            assert cancel.w > 0.0 && (album || a_bar_in_front(r.app))
+            for ev in [ui.Input.Move { x: cancel.x + 9.0, y: cancel.y + 9.0 }, .Down { x: cancel.x + 9.0, y: cancel.y + 9.0 }, .Up { x: cancel.x + 9.0, y: cancel.y + 9.0 }] {
+                w.input_with(mut r.app, ev, draw, click)
+            }
+            assert r.app.editor.what is .Nothing
+            r.send(.Edit { step: .Close })
+        }
+    } }
+}

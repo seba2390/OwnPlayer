@@ -51,6 +51,8 @@ ALTER TABLE tracks ADD COLUMN reader INTEGER NOT NULL DEFAULT 0;
 """
         },
         sql.Migration { version: 10, name: "corrections", up: ownplayer.online.store.FIXES },
+        sql.Migration { version: 11, name: "timing once more", up: ownplayer.timing.store.AGAIN },
+        sql.Migration { version: 12, name: "tidy releases", up: ownplayer.online.store.PROFILES },
     ]
 }
 

@@ -5,10 +5,14 @@ pub const SIDE_W: f32 = 252.0
 pub const BAR_H: f32 = 96.0
 /// Between a page's edge and what is on it.
 pub const PAD: f32 = 32.0
-const TOP: f32 = 26.0
+const TOP: f32 = 4.0
 
 /// How far the window's own buttons reach into its upper left corner. Only on a Mac are they inside the window.
 fn corner_w() -> f32 { if std.os.target() is .MacOs { 82.0 } else { 0.0 } }
+
+/// The line at the top of the window, over the page. What scrolls ends under it. On a Mac the title bar takes the clicks
+/// in its upper part, so there it is higher.
+fn head_h() -> f32 { if corner_w() > 0.0 { 52.0 } else { 44.0 } }
 
 /// A song's row, and an album's or artist's when they are listed.
 pub const ROW_H: f32 = 52.0
@@ -29,10 +33,13 @@ fn rows_of(n: u64, view: f32, row: f32) -> ui.VList {
 /// How wide a page's contents are.
 pub fn App.page_w(a: App) -> f32 { std.num.max(a.w - SIDE_W - PAD * 2.0, 320.0) }
 
+/// Whether the line that asks for a folder or reports an error is there.
+fn App.has_notice(a: App) -> bool { a.typing is .Some(_) || a.error is .Some(_) }
+
 /// How high the page is, between the line that reports and the playback bar.
 pub fn App.page_h(a: App) -> f32 {
-    let notice = if a.typing is .Some(_) || a.error is .Some(_) { NOTICE_H } else { 0.0 }
-    std.num.max(a.h - BAR_H - notice - a.strip_h(), 200.0)
+    let notice = if a.has_notice() { NOTICE_H } else { 0.0 }
+    std.num.max(a.h - BAR_H - head_h() - notice - a.strip_h(), 200.0)
 }
 
 /// The cover at the top of an open album, artist or playlist.

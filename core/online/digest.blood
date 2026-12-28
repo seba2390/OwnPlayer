@@ -1,0 +1,47 @@
+/// A biography in a few sentences, out of a whole article.
+namespace ownplayer.online.digest
+
+/// Paragraphs of the short version, and how long each may be.
+const PARTS: u64 = 3
+const FIRST: u64 = 300
+const REST: u64 = 210
+/// A sentence may go on this far past that.
+const STRETCH: u64 = 190
+
+/// What the article opens with, without the brackets behind the name.
+pub fn opening(p: ownplayer.online.profile.Profile) -> Vec<str> {
+    let out: Vec<str> = []
+    if !p.sections.is_empty() { for q in p.sections[0].paragraphs { if !q.trim().is_empty() { out.push(q.trim()) } } }
+    if out.is_empty() && !p.summary.is_empty() { out.push(p.summary.clone()) }
+    if !out.is_empty() { out[0] = without_brackets(out[0]) }
+    out
+}
+
+/// The first sentences of its first paragraphs.
+pub fn short(opening: [str]) -> Vec<str> {
+    [{ let most = if i == 0 { FIRST } else { REST }; ownplayer.online.bio.fit(opening[i], most, most + STRETCH) } for i in 0..std.num.min(opening.len(), PARTS)]
+}
+
+/// How far into the text the brackets behind the name may begin.
+const NEAR: u64 = 90
+
+/// "Tupac Shakur (TOO-pahk; June 16, 1971 – September 13, 1996) was" as "Tupac Shakur was". How a name is said and
+/// the dates of a life interrupt the first sentence, and the dates are shown beside it.
+pub fn without_brackets(s: str) -> str {
+    let .Ok(from) = try s.find(" (") else { return s.clone() }
+    if from > NEAR || s[0..from].contains(". ") { return s.clone() }
+    let deep: u64 = 0
+    let i = from + 1
+    while i < s.len() {
+        if s.byte(i) == '(' { deep += 1 }
+        if s.byte(i) == ')' { deep -= 1; if deep == 0 { break } }
+        i += 1
+    }
+    if i >= s.len() { return s.clone() }
+    let inside: str = s[from + 2..i].clone()
+    let digits: u64 = 0
+    for b in std.bytes.of_str(inside) { if b >= '0' && b <= '9' { digits += 1 } }
+    // A short name, such as "(OMD)", belongs to the sentence.
+    if digits < 4 && !inside.contains(";") { return s.clone() }
+    "${s[0..from]}${s[i + 1..s.len()]}"
+}

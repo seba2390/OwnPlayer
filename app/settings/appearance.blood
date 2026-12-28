@@ -10,9 +10,9 @@ fn appearance(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         }
     }
     if a.computer.dark is .Some(_) { card_title(mut v, "light_title", t.tr("Light themes"), t) } else { first_title(mut v, "light_title", t.tr("Light themes"), t) }
-    theme_cards(a, "light", false, if a.follows_system() { a.prefs.light } else { a.prefs.theme }, t, mut v)
+    theme_cards(a, "light", false, a.prefs.light, t, mut v)
     card_title(mut v, "dark_title", t.tr("Dark themes"), t)
-    theme_cards(a, "dark", true, if a.follows_system() { a.prefs.dark } else { a.prefs.theme }, t, mut v)
+    theme_cards(a, "dark", true, a.prefs.dark, t, mut v)
     card_title(mut v, "lyrics_title", t.tr("Lyrics#many"), t)
     plate(mut v, "lyrics", t) { mut v =>
         setting(mut v, "size", t.tr("Text size"), t.tr("In the full-screen player."), true, t) { mut v =>

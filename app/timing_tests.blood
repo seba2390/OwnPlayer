@@ -94,3 +94,27 @@ test "switching it on downloads what is missing, and off stops that" {
         assert r.app.timing.here && r.app.timing.trouble is .None
     } }
 }
+
+test "the panel moves the words, and says how far the timing of the song is" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        ownplayer.online.store.save_lyrics(at("Aspen"), ownplayer.online.lyrics.Words { plain: "La\nLi" })?
+        r.app = App.open()?
+        r.app.open_timing(M, true)?
+        r.app.timing.size = .Some(100)
+        r.app.go(.Songs, "")
+        r.send(.PlayRow { row: 0 })
+        r.send(.Tick)
+        assert r.app.exact() == .Off { here: true } && r.app.online.singing.steps.is_empty()
+        r.send(.Timing { step: .Switch { on: true } })
+        r.send(.Tick)
+        let (id, print) = asked(mut r)
+        say_back(mut r, .Heard { id: id.clone(), part: 0.5 })
+        assert r.app.exact() == .Listening { part: 0.5 }
+        say_back(mut r, .Timed { id: id.clone(), print, timed: "[00:01.100]<00:01.100>La<00:01.300>\n[00:02.200]<00:02.200>Li<00:02.400>" })
+        assert r.app.exact() == .Heard
+        for r_at in [0.2f32, 0.25] { r.send(.Timing { step: .Place { ms: shift_at(r_at) } }) }
+        assert r.app.online.singing.shift_ms == 1_500 && place_on(1_500) == 0.25 && shift_at(0.503) == 0
+    } }
+}

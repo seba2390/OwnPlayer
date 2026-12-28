@@ -10,6 +10,8 @@ pub enum Quick {
     /// A short biography and a photo, for an artist's page.
     Artist { artist: ownplayer.online.artists.Artist, bio: bool, photo: bool, keys: ownplayer.online.gather.Keys }
     Profile { artist: ownplayer.online.artists.Artist, short: str, keys: ownplayer.online.gather.Keys }
+    /// The cover of a release that isn't in the library. `known` is the address its source gave, or "".
+    Release { key: str, album: ownplayer.online.albums.Album, known: str }
     /// What a file says that the library doesn't keep.
     Extras { id: str, path: str }
     /// Recordings that could be this song.
@@ -94,6 +96,7 @@ pub enum Found {
     Fixed { id: str, fixes: Got<Vec<ownplayer.online.fixes.Fix>> }
     /// `Nothing` is also the answer for an album whose files have a cover.
     Cover { key: str, cover: Got<ownplayer.online.gather.Photo> }
+    Release { key: str, cover: Got<ownplayer.online.gather.Photo> }
     Photo { artist: str, photo: Got<ownplayer.online.gather.Photo> }
     Bio { artist: str, bio: Got<ownplayer.online.gather.Bio>, deep: bool }
     Profile { artist: str, profile: Got<ownplayer.online.gather.Gathered> }
@@ -141,6 +144,14 @@ priv fn answer_all(jobs: std.sync.Channel<Quick>, news: std.sync.Channel<ownplay
                 if photo { tell(news, .Photo { artist: artist.id.clone(), photo: photo_of(artist, page) }) }
             }
             .Profile { artist, short, keys } => tell_profile(artist, short, keys, news)
+            .Release { key, album, known } => {
+                let found = match try ownplayer.online.albums.small_cover(album, known) {
+                    .Ok(.Some(c)) => Got<ownplayer.online.gather.Photo>.Found { it: ownplayer.online.gather.Photo { data: c.data.clone(), url: c.url.clone() } }
+                    .Ok(.None) => Got<ownplayer.online.gather.Photo>.Nothing
+                    .Err(_) => Got<ownplayer.online.gather.Photo>.Unasked
+                }
+                tell(news, .Release { key, cover: found })
+            }
             .Extras { id, path } => {
                 let extras = ownplayer.extras.read(path)
                 let beside = ownplayer.extras.beside(path)

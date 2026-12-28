@@ -52,8 +52,8 @@ const PIECE_S: u64 = 16
 const CONTEXT_S: u64 = 2
 
 /// Hears a whole song piece by piece, so the memory it takes doesn't grow with the song. `go_on` is asked
-/// before each piece; None when it says no.
-pub fn whole(sound: [f32], letters: [str], go_on: || -> bool) -> Option<Vec<f32>> needs { Listener } fails { Unavailable } {
+/// before each piece, and told how much is done, from 0 to 1; None when it says no.
+pub fn whole(sound: [f32], letters: [str], go_on: f32 -> bool) -> Option<Vec<f32>> needs { Listener } fails { Unavailable } {
     let m = Listener.model()
     let width = letters.len() + 2
     let out: Vec<f32> = []
@@ -62,7 +62,7 @@ pub fn whole(sound: [f32], letters: [str], go_on: || -> bool) -> Option<Vec<f32>
     let hop = PIECE_S - 2 * CONTEXT_S
     let at: u64 = 0
     while at * rate < sound.len() {
-        if !go_on() { return .None }
+        if !go_on((at * rate).to_f32() / sound.len().to_f32()) { return .None }
         let from = at.saturating_sub(CONTEXT_S)
         let until = std.num.min((at + hop + CONTEXT_S) * rate, sound.len())
         let row = Listener.hear(evened(sound[(from * rate)..until], rate), letters)?

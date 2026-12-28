@@ -78,6 +78,7 @@ priv fn timing_card(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     card_title(mut v, "timing_title", t.tr("Exact timing"), t)
     plate(mut v, "timing", t) { mut v =>
         setting(mut v, "words", t.tr("Time every word on this computer"), a.timing_note(size), false, t) { mut v =>
+            if a.timing.fetching is .Some(f) { progress_bar(mut v, "bar", t.tr("Downloading"), f.0.to_f32() / std.num.max(f.1, 1).to_f32(), 160.0, t) }
             if a.timing.trouble is .Some(_) { plain_button(mut v, "again", t.tr("Try again"), t, .Timing { step: .Again }) }
             if !a.timing.on && a.timing.here { plain_button(mut v, "remove", t.tr("Remove the download"), t, .Timing { step: .Remove }) }
             toggle(mut v, "switch", t.tr("Time every word on this computer"), a.timing.on, t, .Timing { step: .Switch { on: !a.timing.on } })

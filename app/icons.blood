@@ -4,7 +4,7 @@ namespace ownplayer.app
 @derive(Copy, Eq)
 pub enum Icon {
     Play, Pause, Next, Previous, Shuffle, Repeat, RepeatOne, Heart, HeartFull, Speaker, Muted, Plus, Close, Restore
-    Home, Note, Person, Disc, Bars, Search, Sliders, Equalizer, Down, Up, Back, Forward, Grid, Lines, AddToList, Queue, Folder, Check, Pencil, Map, Expand, Gear, Skip, Stop, Headphones, Loudspeaker, Screen
+    Home, Note, Person, Disc, Bars, Search, Sliders, Equalizer, Down, Up, Back, Forward, Grid, Lines, AddToList, Queue, Folder, Check, Pencil, Map, Expand, Gear, Skip, Stop, Headphones, Loudspeaker, Screen, Sun, Moon, Timing, Dots
 }
 
 /// Each icon is laid out on a 20 by 20 grid and scaled to `size`.
@@ -56,6 +56,7 @@ pub fn icon(mut v: ui.View<Msg>, key: str, which: Icon, size: f32, ink: ui.Color
                     c.line(pt(k, 18.0, 7.5), pt(k, 13.5, 12.5), pen)
                 }
             }
+            .Dots => for y in [4.0f32, 10.0, 16.0] { c.line(pt(k, 10.0, y - 0.05), pt(k, 10.0, y + 0.05), ui.canvas.StrokeStyle { width: 3.4 * k, ink, caps: ui.CAP_ROUND }) }
             .Home => { c.line(pt(k, 3.0, 9.6), pt(k, 10.0, 3.6), pen); c.line(pt(k, 10.0, 3.6), pt(k, 17.0, 9.6), pen); c.line(pt(k, 5.0, 8.4), pt(k, 5.0, 16.4), pen); c.line(pt(k, 15.0, 8.4), pt(k, 15.0, 16.4), pen); c.line(pt(k, 5.0, 16.4), pt(k, 15.0, 16.4), pen) }
             .Note => { c.arc(pt(k, 6.4, 14.6), 2.3 * k, 0.0, 6.2832, pen); c.arc(pt(k, 14.0, 12.8), 2.3 * k, 0.0, 6.2832, pen); c.line(pt(k, 8.7, 14.6), pt(k, 8.7, 5.4), pen); c.line(pt(k, 16.3, 12.8), pt(k, 16.3, 3.6), pen); c.line(pt(k, 8.7, 5.4), pt(k, 16.3, 3.6), pen) }
             .Person => { c.arc(pt(k, 10.0, 6.8), 3.2 * k, 0.0, 6.2832, pen); c.cubic_bezier(pt(k, 3.8, 17.0), pt(k, 4.4, 10.8), pt(k, 15.6, 10.8), pt(k, 16.2, 17.0), pen) }
@@ -115,6 +116,22 @@ pub fn icon(mut v: ui.View<Msg>, key: str, which: Icon, size: f32, ink: ui.Color
                 c.line(pt(k, 10.0, 6.3), pt(k, 10.0, 6.3), ui.canvas.StrokeStyle { width: 2.6 * k, ink, caps: ui.CAP_ROUND })
             }
             .Screen => { frame(mut c, k, (2.6, 4.0), (17.4, 13.6), pen); c.line(pt(k, 6.6, 16.8), pt(k, 13.4, 16.8), pen) }
+            .Sun => {
+                c.arc(pt(k, 10.0, 10.0), 3.4 * k, 0.0, 6.2832, pen)
+                for (x, y) in [(1.0f32, 0.0f32), (0.707, 0.707), (0.0, 1.0), (-0.707, 0.707), (-1.0, 0.0), (-0.707, -0.707), (0.0, -1.0), (0.707, -0.707)] {
+                    c.line(pt(k, 10.0 + x * 6.3, 10.0 + y * 6.3), pt(k, 10.0 + x * 8.0, 10.0 + y * 8.0), ui.canvas.StrokeStyle { caps: ui.CAP_ROUND, ..pen })
+                }
+            }
+            .Moon => {
+                let round = ui.canvas.StrokeStyle { caps: ui.CAP_ROUND, ..pen }
+                c.arc(pt(k, 10.0, 10.0), 7.5 * k, 0.088, 4.625, round)
+                c.arc(pt(k, 14.0, 6.0), 5.83 * k, 0.93, 3.785, round)
+            }
+            // A line of words, with a clock.
+            .Timing => {
+                c.line(pt(k, 2.6, 4.6), pt(k, 16.4, 4.6), pen); c.line(pt(k, 2.6, 9.6), pt(k, 7.0, 9.6), pen); c.line(pt(k, 2.6, 14.6), pt(k, 6.0, 14.6), pen)
+                c.arc(pt(k, 13.2, 13.0), 4.6 * k, 0.0, 6.2832, pen); c.line(pt(k, 13.2, 10.6), pt(k, 13.2, 13.2), pen); c.line(pt(k, 13.2, 13.2), pt(k, 15.0, 14.2), pen)
+            }
             .Close => { c.line(pt(k, 5.5, 5.5), pt(k, 14.5, 14.5), pen); c.line(pt(k, 14.5, 5.5), pt(k, 5.5, 14.5), pen) }
         }
     }

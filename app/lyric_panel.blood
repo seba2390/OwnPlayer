@@ -1,0 +1,206 @@
+/// The button at the foot of the lyrics, and the panel it opens: moving the words earlier or later, and having each
+/// one timed by listening to the song.
+namespace ownplayer.app
+
+const PANEL_W: f32 = 372.0
+const PANEL_PAD: f32 = 20.0
+const PANEL_IN: f32 = PANEL_W - PANEL_PAD * 2.0
+const CHIP_H: f32 = 34.0
+/// As far as the slider goes to each side. The buttons beside it go on from there.
+const SLIDE_MS: i64 = 3_000
+/// Within this of the middle the slider stands for no change.
+const HOLD_MS: i64 = 60
+
+/// How far the words of the playing song are timed.
+@derive(Eq, Show)
+enum Exact {
+    /// This kind of computer has no model.
+    Unable
+    /// Every word had a time already.
+    Given
+    /// They were found by listening.
+    Heard
+    /// The same, for some of the lines.
+    Partly
+    Off { here: bool }
+    /// How much of the download is done, from 0 to 1.
+    Fetching { part: f32 }
+    Listening { part: f32 }
+    Waiting
+    /// Listening didn't help.
+    Lost
+    Trouble { why: str }
+}
+
+fn App.exact(a: App) -> Exact {
+    if a.timing.size is .None { return .Unable }
+    if !a.online.singing.some.is_empty() { return .Partly }
+    if !a.online.singing.times.timed.is_empty() { return .Heard }
+    if a.online.singing.words is .Found { it } && ownplayer.online.lyrics.is_worded(it.synced) && !a.timing.on { return .Given }
+    if !a.timing.on { return .Off { here: a.timing.here } }
+    if a.timing.trouble is .Some(why) { return .Trouble { why: why.clone() } }
+    if a.timing.fetching is .Some(f) { return .Fetching { part: f.0.to_f32() / std.num.max(f.1, 1).to_f32() } }
+    let song = a.online.singing.song.clone()
+    if a.timing.busy == .Some(song.clone()) { return .Listening { part: a.timing.heard } }
+    if a.timing.done.contains(song) { return if a.online.singing.words is .Found { it } && ownplayer.online.lyrics.is_worded(it.synced) { .Given } else { .Lost } }
+    .Waiting
+}
+
+/// Whether the words move with the song at all.
+priv fn App.follows(a: App) -> bool { !a.online.singing.steps.is_empty() }
+
+priv fn percent(part: f32) -> str { "${(ui.clamp01(part) * 100.0).to_u64()}%" }
+
+/// The button. While something is being done for this song it says how far that is.
+fn lyric_button(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let state = a.exact()
+    let busy: Option<f32> = match state { .Fetching { part } => .Some(part), .Listening { part } => .Some(part), _ => .None }
+    // What the listener would want to know without opening it.
+    let calls = !a.follows() && busy is .None && state is .Off { .. }
+    let label = match state {
+        .Fetching { part } => t.put("Downloading, {1}", [percent(part)])
+        .Listening { part } => t.put("Timing the words, {1}", [percent(part)])
+        _ => if calls { t.tr("Make the words follow") } else if a.follows() && a.online.singing.shift_ms != 0 { shift_said(a.online.singing.shift_ms, t) } else { t.tr("Lyrics timing") }
+    }
+    let ink = if calls || a.timing.open { t.accent_text } else { t.soft }
+    let st = feel(mut v, "timing", t, ui.Style {
+        corners: .Capsule, pad: ui.Insets.xy(12.0, 0.0), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line))
+        bg: .Some(if a.timing.open { ownplayer.themes.ink(t.selected) } else { ui.Color.clear() })
+    })
+    v.row("timing", ui.Box { w: .Hug, h: .Fixed { pt: CHIP_H }, gap: 8.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Timing { step: .Show { on: !a.timing.open } })
+        v.describe(if a.timing.open { ui.SELECTED } else { 0 }, t.tr("Lyrics timing"))
+        if busy is .Some(part) { progress_ring(mut v, "ring", part, 16.0, t) } else { icon(mut v, "mark", .Timing, 16.0, ownplayer.themes.ink(ink)) }
+        words(mut v, "label", label, .Hug, 13.0, ui.FACE_SEMIBOLD, ink)
+    }
+}
+
+/// A ring that fills as `part` goes from 0 to 1.
+priv fn progress_ring(mut v: ui.View<Msg>, key: str, part: f32, size: f32, t: ownplayer.themes.Theme) {
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
+        let middle = ui.canvas.Pt.new(size / 2.0, size / 2.0)
+        let (r, width) = (size / 2.0 - 1.5, 2.6f32)
+        c.arc(middle, r, 0.0, 6.2832, ui.canvas.StrokeStyle { width, ink: ownplayer.themes.ink(t.line) })
+        // A little shows from the start, so it can be seen that it runs.
+        c.arc(middle, r, -1.5708, -1.5708 + 6.2832 * std.num.max(ui.clamp01(part), 0.04), ui.canvas.StrokeStyle { width, ink: ownplayer.themes.ink(t.accent) })
+    }
+    v.decorative()
+}
+
+/// A bar `w` wide that fills as `part` goes from 0 to 1.
+fn progress_bar(mut v: ui.View<Msg>, key: str, label: str, part: f32, w: f32, t: ownplayer.themes.Theme) {
+    let shown = if t.calm { ui.clamp01(part) } else { v.spring(key, ui.clamp01(part), motion.SETTLE) }
+    let track = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.line)), clip_children: true })
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 6.0 }, style: track }) { mut v =>
+        v.describe(0, label)
+        let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.accent)) })
+        v.col("fill", ui.Box { w: .Fixed { pt: std.num.max(w * shown, 6.0) }, h: .Fill, style: fill }) { mut _v => }
+    }
+}
+
+/// The panel over the button. A click anywhere else closes it.
+fn lyric_panel(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if !a.timing.open || a.next_open || !a.has_words() { return }
+    let whole = v.style(ui.Style { overlay: true })
+    v.stack("lyric_panel", ui.Box { w: .Fill, h: .Fill, style: whole }) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: unseen() })
+        v.button_box("away", t.tr("Close"), .Fill, .Fill, clear, .Timing { step: .Show { on: false } })
+        v.key(.Escape, ui.Mods {}, .Timing { step: .Show { on: false } })
+        let foot = BOTTOM_BAR + (a.h - TOP_BAR - BOTTOM_BAR - a.stage()) / 2.0
+        v.col("place", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: EDGE, bottom: std.num.max(foot, 0.0) + CHIP_H + 10.0 } }) { mut v =>
+            let st = v.style(ui.Style {
+                radius: 20.0, bg: .Some(ownplayer.themes.ink(t.page)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), pad: ui.Insets.all(PANEL_PAD)
+                shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: 0.28
+            })
+            v.stack("card", ui.Box { w: .Fixed { pt: PANEL_W }, h: .Hug, style: st }) { mut v =>
+                // A press between the controls is none beside the panel.
+                v.button_box("still", "", .Fill, .Fill, clear, .Online { step: .Wait })
+                v.decorative()
+                v.col("inside", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v =>
+                    if a.follows() {
+                        shifting(a, t, mut v)
+                        let line = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.line)) })
+                        if a.timing.size is .Some(_) { v.rect("rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line }) }
+                    }
+                    exactness(a, t, mut v)
+                }
+            }
+        }
+    }
+}
+
+/// Moves the words. To the left they come earlier.
+priv fn shifting(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let song = a.online.singing.song.clone()
+    let now = a.online.singing.shift_ms
+    v.col("shift", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 10.0, align: .Center }) { mut v =>
+            words(mut v, "title", t.tr("Do the words fit the singing?"), .Fill, 15.0, ui.FACE_BOLD, t.text)
+            if now != 0 { text_button(mut v, "reset", t.tr("Reset"), t, .Online { step: .Shift { song: song.clone(), by_ms: -now } }) }
+        }
+        v.row("slide", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 8.0, align: .Center }) { mut v =>
+            icon_button(mut v, "earlier", t.tr("Earlier"), .Back, 18.0, t.text, t, .Online { step: .Shift { song: song.clone(), by_ms: SHIFT_STEP_MS } })
+            slider(mut v, "slider", t.tr("Lyrics timing"), place_on(now), 0.05 / (SLIDE_MS.to_f32() / 500.0), PANEL_IN - 2.0 * (18.0 * 1.8 + 8.0), t, |r: f32, _done: bool| -> Msg { .Timing { step: .Place { ms: shift_at(r) } } })
+            icon_button(mut v, "later", t.tr("Later"), .Forward, 18.0, t.text, t, .Online { step: .Shift { song: song.clone(), by_ms: -SHIFT_STEP_MS } })
+        }
+        v.row("ends", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+            words(mut v, "left", t.tr("Earlier"), .Fixed { pt: 80.0 }, 12.5, ui.FACE_REGULAR, t.soft)
+            v.row("middle", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v => words(mut v, "how", shift_said(now, t), .Hug, 13.0, ui.FACE_SEMIBOLD, if now == 0 { t.soft } else { t.accent_text }) }
+            words_right(mut v, "right", t.tr("Later"), 80.0, 12.5, t.soft)
+        }
+    }
+}
+
+/// Where the slider stands for words that come `ms` earlier.
+fn place_on(ms: i64) -> f32 { ui.clamp01(0.5 - ms.to_f32() / (2.0 * SLIDE_MS.to_f32())) }
+
+/// How much earlier the words come with the slider at `r`, in steps of a twentieth of a second.
+fn shift_at(r: f32) -> i64 {
+    let ms = ((0.5 - r) * 2.0 * SLIDE_MS.to_f32()).to_i64()
+    if ms > -HOLD_MS && ms < HOLD_MS { 0 } else { (if ms < 0 { ms - 25 } else { ms + 25 }) / 50 * 50 }
+}
+
+/// Having each word timed: what it is, how far it is, and what can be done.
+priv fn exactness(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let state = a.exact()
+    let size = t.size(a.timing.size ?? 0)
+    let (title, note): (str, str) = match state {
+        .Unable => (t.tr("These words have no times"), t.tr("Nobody has timed this song yet, so the words can't follow it."))
+        .Given => (t.tr("Every word is timed"), t.tr("These lyrics came with a time for each word."))
+        .Heard => (t.tr("Every word is timed"), t.tr("OwnPlayer listened to this song and found when each word is sung."))
+        .Partly => (t.tr("Some lines light up"), t.tr("The singing is hard to make out here, so only the lines that were clearly heard light up."))
+        .Off { here } => (t.tr("Light up every word"), if here { t.tr("OwnPlayer listens to your songs on this computer and finds when each word is sung.") } else { t.tr("OwnPlayer listens to your songs on this computer and finds when each word is sung. It needs one download.") })
+        .Fetching { part } => if part >= 1.0 { (t.tr("Unpacking"), t.tr("Then this song comes first.")) } else { (t.tr("Downloading"), t.tr("You can keep listening. Then this song comes first.")) }
+        .Listening { .. } => (t.tr("Listening to this song"), t.tr("The words light up as soon as it is done."))
+        .Waiting => (t.tr("This song is next"), t.tr("The words light up as soon as it is done."))
+        .Lost => (t.tr("This song couldn't be followed"), t.tr("The singing is hard to make out, or these are the words of another version. Other lyrics may work better."))
+        .Trouble { why } => (if a.timing.here { t.tr("Listening didn't work") } else { t.tr("The download broke off") }, why.clone())
+    }
+    v.col("exact", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            if state is .Heard || state is .Given { icon(mut v, "done", .Check, 18.0, ownplayer.themes.ink(t.accent_text)) }
+            words(mut v, "title", title, .Fill, 15.0, ui.FACE_BOLD, t.text)
+            match state {
+                .Fetching { part } => words(mut v, "far", percent(part), .Hug, 14.0, ui.FACE_BOLD, t.text)
+                .Listening { part } => words(mut v, "far", percent(part), .Hug, 14.0, ui.FACE_BOLD, t.text)
+                .Off { here } => pill(mut v, "go", if here { t.tr("Turn on") } else { t.put("Download {1}", [size]) }, .None, true, 34.0, t, .Timing { step: .Switch { on: true } })
+                .Trouble { .. } => pill(mut v, "again", t.tr("Try again"), .None, true, 34.0, t, .Timing { step: .Again })
+                .Lost | .Unable => pill(mut v, "change", t.tr("Change"), .None, false, 34.0, t, form_msg(.Edit { id: a.online.singing.song.clone() }))
+                _ => {}
+            }
+        }
+        match state {
+            .Fetching { part } => {
+                progress_bar(mut v, "bar", title, part, PANEL_IN, t)
+                let f = a.timing.fetching ?? (0, 0)
+                v.row("under", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+                    words(mut v, "bytes", if part < 1.0 { t.put("{1} of {2}", [t.size(f.0), t.size(f.1)]) } else { "" }, .Fill, 13.0, ui.FACE_SEMIBOLD, t.soft)
+                    text_button(mut v, "stop", t.tr("Stop"), t, .Timing { step: .Switch { on: false } })
+                }
+            }
+            .Listening { part } => progress_bar(mut v, "bar", title, part, PANEL_IN, t)
+            _ => {}
+        }
+        paragraph(mut v, "note", note, PANEL_IN, 13.0, ui.FACE_REGULAR, t.soft)
+    }
+}

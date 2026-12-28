@@ -2,7 +2,7 @@
 namespace ownplayer.app
 
 /// Songs of 40 groups on a map, each linked to the five after it in its group.
-priv fn Rig.spread(mut r: Rig) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
+fn Rig.spread(mut r: Rig) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
     let count = r.app.tracks.len()
     let nodes: Vec<ownplayer.graph.Node> = []
     let edges: Vec<ownplayer.graph.Edge> = []
@@ -19,35 +19,64 @@ priv fn Rig.spread(mut r: Rig) needs { sql.Db, std.sys.Clock, ownplayer.output.A
     r.send(.Tick)
 }
 
-test "the song under the pointer and those linked to it are in focus, and nothing else" {
+test "the song under the pointer, or else the chosen one, and those linked to it are in focus, and nothing else" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         ownplayer.store.save([song("Song $i", "Ann") for i in 0..400])?
         let r = rig()?
         defer r.close()
         r.spread()
-        let still = r.app.map.focus_at(1.0, .None)
-        // Before the pointer was on any song, everything is as it is.
-        assert still.haze == 0.0 && still.glow == 0.0 && still.haze_on(3) == 0.0 && still.is_near(3)
-        r.app.map.point_at(.Some(0))
-        let first = r.app.map.focus_at(0.0, .None)
+        let still = r.app.focus_at(1.0)
+        // Before anything was in focus, everything is as it is.
+        assert still.on is .None && still.haze == 0.0 && still.glow == 0.0 && still.haze_on(3) == 0.0
+        r.map(.Hover { node: .Some(0) })
+        let first = r.app.focus_at(0.0)
         // Its links are bright before the rest has begun to fade.
         assert first.glow == 1.0 && first.haze_on(1) == 0.0
-        let f = r.app.map.focus_at(1.0, .Some(1))
-        for i in [0u64, 40, 80, 120, 160, 200] { assert f.haze_on(i) == 0.0 && f.is_near(i) }
-        // The chosen song and what it leads to are out of focus too.
+        let f = r.app.focus_at(1.0)
+        for i in [0u64, 40, 80, 120, 160, 200] { assert f.haze_on(i) == 0.0 }
         for i in [1u64, 41, 240, 399] { assert f.haze_on(i) == 1.0 }
         // Off the song, it stays while the rest comes back.
-        r.app.map.point_at(.None)
-        let going = r.app.map.focus_at(0.5, .Some(1))
-        assert going.pointed == .Some(0) && going.glow == 0.5 && going.haze_on(0) == 0.0 && going.haze_on(1) == 0.5
-        let gone = r.app.map.focus_at(0.0, .Some(1))
-        assert gone.is_near(41) && !gone.is_near(40)
+        r.map(.Hover { node: .None })
+        let going = r.app.focus_at(0.5)
+        assert going.on == .Some(0) && going.glow == 0.5 && going.haze_on(0) == 0.0 && going.haze_on(1) == 0.5
+
+        // A chosen song keeps the rest out of focus once the pointer is gone.
+        r.map(.Choose { id: r.app.map.graph.nodes[1].id.clone() })
+        let picked = r.app.focus_at(1.0)
+        assert picked.on == .Some(1) && picked.glow == 1.0 && picked.haze_on(41) == 0.0 && picked.haze_on(0) == 1.0
+        r.map(.Hover { node: .Some(0) })
+        let over = r.app.focus_at(1.0)
+        assert over.haze_on(0) == 0.0 && over.haze_on(1) == 1.0
+        r.map(.Hover { node: .None })
+        assert r.app.focus_at(1.0).on == .Some(1)
+        r.map(.Clear)
+        assert r.app.in_focus() is .None && r.app.focus_at(0.5).on == .Some(1)
         // A new arrangement has other songs in those places.
         let _ = r.news.send(.Sound { news: .Arranged { stamp: 0, graph: ownplayer.graph.Graph {} } })
         r.send(.Tick)
-        assert r.app.map.focus_at(1.0, .None).haze == 0.0
+        assert r.app.focus_at(1.0).haze == 0.0
     } }
+}
+
+/// How large the box around a line is.
+priv fn around(s: Stroke) -> f32 { (std.f32.abs(s.bx - s.ax) + s.width) * (std.f32.abs(s.by - s.ay) + s.width) }
+
+test "lines are cut to what shows and into pieces, so that little is drawn around them" {
+    let line = Stroke { ax: -300.0, ay: -300.0, bx: 900.0, by: 900.0, width: 2.0, ink: ui.Color.from_rgb(0xffffff, 0.4) }
+    let out: Vec<Stroke> = []
+    in_pieces(mut out, line, 600.0, 600.0)
+    let sum: f32 = 0.0
+    for s in out { sum += around(s) }
+    assert out.len() >= 4 && sum < around(line) / 8.0 && out[0].caps == 0
+    // They meet, and reach from one edge to the other.
+    assert out[0].ax <= 0.0 && out[0].ax > -10.0 && out[out.len() - 1].bx >= 600.0 && out[out.len() - 1].bx < 610.0
+    for i in 1..out.len() { assert std.f32.abs(out[i].ax - out[i - 1].bx) < 0.01 }
+    // A level line has hardly anything around it.
+    let level: Vec<Stroke> = []
+    in_pieces(mut level, Stroke { ay: 50.0, by: 50.0, ..line }, 600.0, 600.0)
+    in_pieces(mut level, Stroke { ay: -50.0, by: -50.0, ..line }, 600.0, 600.0)
+    assert level.len() == 1
 }
 
 test "discs on top of each other fade in from the edge, and make a whole dot when nothing is out of focus" {
@@ -96,7 +125,7 @@ test "pointing at songs on a map of 5,000 is drawn in time, near and far" {
             let times: Vec<u64> = []
             for i in 0..12u64 {
                 let start = std.sys.Clock.now()
-                r.app.map.point_at(.Some(i))
+                r.app.map.hovered = .Some(i)
                 w.invalidate()
                 let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
                 times.push(std.sys.Clock.now() - start)

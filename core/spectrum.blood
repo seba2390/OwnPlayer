@@ -36,8 +36,9 @@ pub fn bands(sound: [f32], rate: u32, n: u64) -> Vec<f32> {
     out
 }
 
-/// Moves `now` towards `to`: up almost at once, down slowly, so a beat can be seen.
-pub fn settle(mut now: Vec<f32>, to: [f32]) {
+/// Moves `now` towards `to` in `seconds`: up almost at once, down slowly, so a beat can be seen.
+pub fn settle(mut now: Vec<f32>, to: [f32], seconds: f32) {
+    let up = 1.0 - std.f32.pow(0.3, seconds * 60.0)
     if now.len() != to.len() { now = to.to_vec(); return }
-    for k in 0..to.len() { now[k] = if to[k] > now[k] { now[k] + (to[k] - now[k]) * 0.7 } else { std.num.max(now[k] - 0.045, to[k]) } }
+    for k in 0..to.len() { now[k] = if to[k] > now[k] { now[k] + (to[k] - now[k]) * up } else { std.num.max(now[k] - 2.0 * seconds, to[k]) } }
 }

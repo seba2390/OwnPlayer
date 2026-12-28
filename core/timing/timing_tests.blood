@@ -45,14 +45,14 @@ test "words that aren't in the song get no times" {
     let lines = [line(3_000, "What else"), line(8_000, "Is it"), line(13_000, "To be")]
     let letters = letters_of([l.text.clone() for l in lines])
     let heard = hearing(SONG, letters, 200)
-    assert timed(lines, heard, letters, M) is .None && timed_alone([l.text.clone() for l in lines], heard, letters, M) is .None
+    assert timed(lines, heard, letters, M) is .None && timed_alone([l.text.clone() for l in lines], heard, letters, M) is .Nothing
     assert timed([], heard, letters, M) is .None
 }
 
 test "lyrics without times get them" {
     let texts = ["Red sun", "Blue moon", "Pale grey sky"]
     let letters = letters_of(texts)
-    let .Some(out) = timed_alone(texts, hearing(SONG, letters, 200), letters, M) else { assert false; return }
+    let .Whole { lines: out } = timed_alone(texts, hearing(SONG, letters, 200), letters, M) else { assert false; return }
     assert [l.at_ms for l in out] == [3_000u64, 8_000, 13_000]
 }
 
@@ -65,4 +65,15 @@ test "the same words have the same print whatever their times" {
     let b = ownplayer.online.lyrics.Words { plain: "La\n\nLi" }
     assert print_of(a) == print_of(b) && print_of(a) != print_of(ownplayer.online.lyrics.Words { plain: "La" })
     assert sheet(a, 500).0[0].at_ms == 500 && sheet(a, 0).1 && !sheet(b, 0).1 && sheet(b, 0).0.len() == 2
+}
+
+test "when few lines are clear, only those get times" {
+    let texts = ["Red sun", "What else", "Is it", "Blue moon", "To be", "Oh well", "Pale grey sky"]
+    let letters = letters_of(texts)
+    let .Partly { lines } = timed_alone(texts, hearing(SONG, letters, 200), letters, M) else { assert false; return }
+    let starts_of: Vec<u64> = [if l is .Some(it) { it.at_ms } else { 0 } for l in lines]
+    assert starts_of == [3_000u64, 0, 0, 8_000, 0, 0, 13_000]
+    let again = partly_read(partly_written(lines)) ?? []
+    assert [if l is .Some(it) { ownplayer.online.lyrics.written([it.clone()]) } else { "" } for l in again] == [if l is .Some(it) { ownplayer.online.lyrics.written([it.clone()]) } else { "" } for l in lines]
+    assert partly_read("[00:01.00]Red sun") is .None && partly_read("") is .None
 }

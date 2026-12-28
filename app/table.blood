@@ -4,11 +4,13 @@ namespace ownplayer.app
 const HEART_W: f32 = 34.0
 const TIME_W: f32 = 58.0
 /// The buttons at the end of a row: add to a playlist and to the queue, or on the queue only remove.
-const TOOLS_W: f32 = 122.0
+const TOOLS_W: f32 = 92.0
+/// The three dots after everything else.
+const DOTS_W: f32 = 30.0
 
 /// How wide the title, artist and album columns are. A narrow table drops the album.
 fn widths(a: App) -> (f32, f32, f32) {
-    let room = std.num.max(a.table_w() - 20.0 - HEART_W - TIME_W - TOOLS_W, 120.0)
+    let room = std.num.max(a.table_w() - 20.0 - HEART_W - TIME_W - TOOLS_W - DOTS_W, 120.0)
     if a.at.page is .Artists { return (room * 0.6, 0.0, room * 0.4) }
     if a.at.page is .Albums || room < 480.0 { (room * 0.62, room * 0.38, 0.0) } else { (room * 0.44, room * 0.28, room * 0.28) }
 }
@@ -111,6 +113,7 @@ fn song_row(a: App, r: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let playing = if a.at.page is .Queue { a.player.queue.at == a.places.get_cloned(r) } else { a.playing_id() == .Some(song.id.clone()) }
     let picked = a.selected == .Some(r)
     let ink = if playing { t.accent_text } else { t.text }
+    let over = v.hover_within(v.scope_id().index(r))
     let st = feel_row(mut v, r, t, ui.Style {
         radius: 10.0, pad: ui.Insets.xy(10.0, 0.0)
         bg: .Some(if picked || playing { ownplayer.themes.ink(t.selected) } else { ui.Color.clear() })
@@ -129,24 +132,23 @@ fn song_row(a: App, r: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         if album > 0.0 { cell(mut v, "album", album - 12.0) { mut v => link(mut v, "name", song.album, album - 12.0, 14.0, ui.FACE_REGULAR, t.soft, t, a.to_album(a.shown[r])) }; gap(mut v, "g3") }
         words(mut v, "time", ownplayer.track.format_duration(song.duration_ms), .Fixed { pt: TIME_W }, 14.0, ui.FACE_REGULAR, t.soft)
         v.row("tools", ui.Box { w: .Fixed { pt: TOOLS_W }, h: .Fill, align: .Center, justify: .End }) { mut v => tools(a, r, song, picked, t, mut v) }
-        icon_button(mut v, "heart", if song.favorite { t.tr("Remove from favorites") } else { t.tr("Add to favorites") }
-            if song.favorite { .HeartFull } else { .Heart }, 17.0, if song.favorite { t.accent_text } else { t.soft }, t, .Favorite { id: song.id.clone() })
+        tip_button(a, mut v, "heart", if song.favorite { .Unlike } else { .Like }, if song.favorite { .HeartFull } else { .Heart }, 17.0, if song.favorite { t.accent_text } else { t.soft }, t, .Favorite { id: song.id.clone() })
+        row_dots(a, mut v, over || picked, t, .Song { id: song.id.clone() })
     }
 }
 
 /// A chosen song of a playlist can be moved or taken out; any other song can go in a playlist or the queue.
 priv fn tools(a: App, r: u64, song: ownplayer.track.Track, picked: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    if a.at.page is .Queue { icon_button(mut v, "drop", t.tr("Remove from queue"), .Close, 15.0, t.soft, t, .Unqueue { row: r }); return }
+    if a.at.page is .Queue { tip_button(a, mut v, "drop", .Unqueue, .Close, 15.0, t.soft, t, .Unqueue { row: r }); return }
     if a.at.page is .Playlist && picked && !a.is_smart() {
-        icon_button(mut v, "up", t.tr("Move up"), .Up, 12.0, t.soft, t, .List { step: .MoveRow { row: r, by: -1 } })
-        icon_button(mut v, "down", t.tr("Move down"), .Down, 12.0, t.soft, t, .List { step: .MoveRow { row: r, by: 1 } })
-        icon_button(mut v, "drop", t.tr("Remove from playlist"), .Close, 12.0, t.soft, t, .List { step: .DropRow { row: r } })
+        tip_button(a, mut v, "up", .Up, .Up, 12.0, t.soft, t, .List { step: .MoveRow { row: r, by: -1 } })
+        tip_button(a, mut v, "down", .Down, .Down, 12.0, t.soft, t, .List { step: .MoveRow { row: r, by: 1 } })
+        tip_button(a, mut v, "drop", .Unlist, .Close, 12.0, t.soft, t, .List { step: .DropRow { row: r } })
         return
     }
-    if picked { icon_button(mut v, "edit", t.tr("Edit song info"), .Pencil, 16.0, t.soft, t, form_msg(.Edit { id: song.id.clone() })) }
-    icon_button(mut v, "similar", t.tr("Similar songs"), .Map, 16.0, t.soft, t, .Map { msg: .Similar { id: song.id.clone() } })
-    icon_button(mut v, "list", t.tr("Add to a playlist"), .AddToList, 16.0, t.soft, t, .List { step: .Offer { song: song.id.clone() } })
-    icon_button(mut v, "queue", t.tr("Add to queue"), .Queue, 16.0, t.soft, t, .Enqueue { id: song.id.clone() })
+    tip_button(a, mut v, "similar", .Similar, .Map, 16.0, t.soft, t, .Map { msg: .Similar { id: song.id.clone() } })
+    tip_button(a, mut v, "list", .List, .AddToList, 16.0, t.soft, t, .List { step: .Offer { song: song.id.clone() } })
+    tip_button(a, mut v, "queue", .Queue, .Queue, 16.0, t.soft, t, .Enqueue { id: song.id.clone() })
 }
 
 /// A column's place in a row, for something that may be narrower.

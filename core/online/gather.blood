@@ -127,8 +127,9 @@ pub fn profile(a: ownplayer.online.artists.Artist, short: str, keys: Keys, tell:
         .Err(e) => trouble = .Some(e)
     }
     let facts = add_wikidata(wikidata, mut trouble, mut parts, mut picture)
-    // Wikidata's word on who this is beats TheAudioDB's, and both beat a search by name.
-    if !facts.is_empty() { mbid = facts }
+    // Wikidata's word on who this is beats TheAudioDB's, and both beat a search by name. Where Wikidata gives several,
+    // TheAudioDB's is the artist, and the others are names used beside it.
+    if !facts.is_empty() && !facts.contains(mbid) { mbid = facts[0].clone() }
     if mbid.is_empty() { mbid = hear(mut trouble, try ownplayer.online.musicbrainz.find(a.lookups), "") }
     if !mbid.is_empty() {
         match try ownplayer.online.musicbrainz.artist(mbid) {
@@ -163,18 +164,18 @@ priv fn has_enough_releases(parts: [ownplayer.online.profile.Part]) -> bool {
     false
 }
 
-/// Adds what Wikidata knows, and answers the MusicBrainz id it gives.
+/// Adds what Wikidata knows, and answers the MusicBrainz ids it gives.
 priv fn add_wikidata(
     id: str, mut trouble: Option<ownplayer.online.web.Unreachable>, mut parts: Vec<ownplayer.online.profile.Part>, mut picture: str
-) -> str needs { ownplayer.online.web.Web, std.sys.Clock } {
-    if id.is_empty() { return "" }
+) -> Vec<str> needs { ownplayer.online.web.Web, std.sys.Clock } {
+    if id.is_empty() { return [] }
     match try ownplayer.online.wikidata.artist(id) {
         .Ok(w) => {
             if picture.is_empty() { picture = w.picture.clone() }
-            let mbid = w.mbid.clone()
+            let mbids = w.mbids.clone()
             parts.push(move w.part)
-            mbid
+            mbids
         }
-        .Err(e) => { trouble = .Some(e); "" }
+        .Err(e) => { trouble = .Some(e); [] }
     }
 }

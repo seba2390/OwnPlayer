@@ -2,7 +2,7 @@ namespace ownplayer.app
 
 test "a tall line starts higher up, so that all of it can be read" {
     assert stand_of(100.0, 560.0) == 560.0 * STAND
-    assert stand_of(400.0, 560.0) == 92.0
+    assert stand_of(400.0, 560.0) == 160.0 - FOOT - EDGE_SPACE
     // As tall as a line can be: it starts at the top and still ends before the foot.
     assert stand_of(560.0 - FOOT - EDGE_SPACE, 560.0) == 0.0 && stand_of(900.0, 560.0) == 0.0
 }
@@ -10,4 +10,13 @@ test "a tall line starts higher up, so that all of it can be read" {
 test "the line being sung always shows, and a sung one is gone soon after it reaches the top" {
     assert edge_of(0.0, 0.0, 1.0, false) == 1.0 && edge_of(-5.0, 300.0, 0.0, false) == 0.0
     assert edge_of(0.0, 300.0, 0.9, true) == 0.9 && edge_of(-40.0, 300.0, 0.9, true) == 0.5 && edge_of(-80.0, 300.0, 0.8, true) == 0.0
+}
+
+priv fn timed_line(at_ms: u64) -> Option<ownplayer.online.lyrics.Line> { .Some(ownplayer.online.lyrics.Line { at_ms, text: "La" }) }
+
+test "words with few times go from one of those lines to the next" {
+    let rows = in_rows(["La", "", "Li", "Lo", "Lu"], [timed_line(10_000), .None, timed_line(40_000)])
+    assert rows.len() == 5 && rows[1] is .None && rows[3] is .Some(_) && rows[4] is .None
+    assert row_at(rows, 10_000, 60_000) == 0 && row_at(rows, 30_000, 60_000) == 2 && row_at(rows, 40_000, 60_000) == 3 && row_at(rows, 70_000, 60_000) == 5
+    assert row_at([], 5_000, 0) == 0
 }

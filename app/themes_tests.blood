@@ -51,5 +51,6 @@ test "text can still be read on what is pointed at or pressed" {
 test "theme keys are unique, and an unknown one falls back to the default" {
     let seen: Set<str> = Set.new()
     for t in THEMES { assert seen.insert(t.key.clone()) }
-    assert find("vinyl").name == "Vinyl" && find("gone").key == "mistral"
+    assert find("vinyl").name == "Vinyl" && find("gone").key == LIGHT
+    assert !find(LIGHT).dark && find(DARK).dark && of_kind("plum", true) == "plum" && of_kind("plum", false) == LIGHT && of_kind("", true) == DARK
 }

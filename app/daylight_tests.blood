@@ -1,0 +1,26 @@
+namespace ownplayer.app
+
+fn flip(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Setting { step: .ChangeLight } { a.theme = ownplayer.themes.find(if a.theme.dark { ownplayer.themes.LIGHT } else { ownplayer.themes.DARK }) }
+    cmds
+}
+
+test "the button at the top right is there on every page but the player, and clicking it changes the theme" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, Deaf } { provide { sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        ownplayer.store.save([song("Cedar", "Ann")])?
+        let a = App.open()?
+        let w = ui.Scene.open<Msg>(64, a.w, a.h)
+        let shell = ui.FakeShell {}
+        let (x, y) = (a.w - PAD, head_h() - 12.0)
+        for (page, changes) in [(Page.Home, true), (.Songs, true), (.Map, true), (.Settings, true), (.Player, false)] {
+            a.start_on(page)
+            w.invalidate()
+            let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw)
+            let was = a.theme.dark
+            w.input_with(mut a, .Down { x, y }, draw, flip)
+            w.input_with(mut a, .Up { x, y }, draw, flip)
+            assert (a.theme.dark != was) == changes
+        }
+    } }
+}

@@ -113,18 +113,23 @@ fn near_portrait(mut v: ui.View<Msg>, key: str, a: App, artist: ownplayer.browse
 
 /// `image`, or a plain sleeve in the album's own colour where there is none.
 priv fn picture(mut v: ui.View<Msg>, key: str, a: App, image: ui.ImageId, song: u64, size: f32, radius: f32, over: f32) {
+    framed(mut v, key, image, sleeve_of(a.tracks[song]), size, radius, over, a.theme)
+}
+
+/// `image`, or a plain sleeve in the two colours of `plain`.
+fn framed(mut v: ui.View<Msg>, key: str, image: ui.ImageId, plain: (u32, u32), size: f32, radius: f32, over: f32, t: ownplayer.themes.Theme) {
     if !image.is_none() {
         let edge = v.style(ui.Style { radius, clip_children: true })
         v.stack(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: edge }) { mut v =>
             v.decorative()
             if over == 0.0 { v.image("picture", ui.Size { w: size, h: size }, image); return }
-            let near = v.style(ui.Style { scale: if a.theme.calm { 1.0 } else { 1.0 + ZOOM * over } })
+            let near = v.style(ui.Style { scale: if t.calm { 1.0 } else { 1.0 + ZOOM * over } })
             v.row("near", ui.Box { w: .Fill, h: .Fill, style: near }) { mut v => v.image("picture", ui.Size { w: size, h: size }, image) }
-            ring(mut v, ownplayer.themes.ink(a.theme.accent), radius, over)
+            ring(mut v, ownplayer.themes.ink(t.accent), radius, over)
         }
         return
     }
-    let (light, dark) = sleeve_of(a.tracks[song])
+    let (light, dark) = plain
     let st = v.style(ui.Style { radius, gradient: .Some(ui.Gradient { from: ownplayer.themes.ink(light), to: ownplayer.themes.ink(dark), vertical: true }) })
     v.row(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, align: .Center, justify: .Center, style: st }) { mut v =>
         v.decorative()

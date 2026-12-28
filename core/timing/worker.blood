@@ -14,6 +14,8 @@ pub enum Job {
 pub enum News {
     /// `timed` is written like an LRC file, or "" when the song could not be followed.
     Timed { id: str, print: str, timed: str }
+    /// How much of a song has been listened to, from 0 to 1.
+    Heard { id: str, part: f32 }
     /// Another job came first.
     Cut { id: str }
     /// The song's file couldn't be read.
@@ -60,7 +62,7 @@ priv fn work(move job: Job, folder: str, mut open: bool, jobs: std.sync.Channel<
                 if (try ownplayer.listener.Listener.open()) is .Err(e) { tell(news, .Deaf { why: e.why.clone() }); return }
                 open = true
             }
-            tell(news, time(id, path, duration_ms, lines, timed, print, jobs))
+            tell(news, time(id, path, duration_ms, lines, timed, print, jobs, news))
         }
         .Fetch => tell(news, fetch(folder, jobs, news))
         .Remove => {
@@ -76,14 +78,14 @@ priv fn tell(news: std.sync.Channel<ownplayer.worker.News>, move item: News) { l
 
 priv fn is_wanted(jobs: std.sync.Channel<Job>) -> bool { !jobs.is_closed() && jobs.len() == 0 }
 
-priv fn time(id: str, path: str, duration_ms: u64, lines: [ownplayer.online.lyrics.Line], timed: bool, print: str, jobs: std.sync.Channel<Job>) -> News needs {
+priv fn time(id: str, path: str, duration_ms: u64, lines: [ownplayer.online.lyrics.Line], timed: bool, print: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) -> News needs {
     std.sys.Fs, ownplayer.clips.ForeignClips, ownplayer.listener.Listener
 } {
     let m = ownplayer.listener.Listener.model()
     let texts: Vec<str> = [l.text.clone() for l in lines]
     let letters = ownplayer.timing.letters_of(texts)
     let row: Option<Vec<f32>> = try {
-        ownplayer.listener.whole(ownplayer.clips.whole(path, m.rate, duration_ms)?, letters, || -> bool { is_wanted(jobs) })?
+        ownplayer.listener.whole(ownplayer.clips.whole(path, m.rate, duration_ms)?, letters, |part: f32| -> bool { tell(news, .Heard { id: id.clone(), part }); is_wanted(jobs) })?
     } catch {
         ownplayer.listener.Unavailable { why } => return .Deaf { why }
         ownplayer.media.Error.Unreadable { .. } | ownplayer.media.Error.Unsupported { .. } => return .Unread { id: id.clone() }
@@ -92,7 +94,14 @@ priv fn time(id: str, path: str, duration_ms: u64, lines: [ownplayer.online.lyri
     let heard = ownplayer.timing.Heard { width: letters.len() + 2, rows }
     let found: Option<Vec<ownplayer.online.lyrics.Line>> = if timed { ownplayer.timing.timed(lines, heard, letters, m) } else { .None }
     // Times made for another recording are no better than none.
-    if found is .None { found = ownplayer.timing.timed_alone([t.clone() for t in texts if !t.is_empty()], heard, letters, m) }
+    if found is .None {
+        match ownplayer.timing.timed_alone([t.clone() for t in texts if !t.is_empty()], heard, letters, m) {
+            .Whole { lines: all } => found = .Some(all.clone())
+            // Downloaded times say more than a few lines do.
+            .Partly { lines: some } => if !timed { return .Timed { id: id.clone(), print: print.clone(), timed: ownplayer.timing.partly_written(some) } }
+            .Nothing => {}
+        }
+    }
     .Timed { id: id.clone(), print: print.clone(), timed: if found is .Some(l) { ownplayer.online.lyrics.written(l) } else { "" } }
 }
 

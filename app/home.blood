@@ -72,6 +72,7 @@ priv fn feature(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
 
 priv fn played(a: App, song: u64, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let s: view ownplayer.track.Track = a.tracks[song]
+    let over = v.hover_within(v.scope_id().child(s.id))
     let st = feel(mut v, s.id, t, ui.Style { radius: 12.0, bg: .Some(ownplayer.themes.ink(t.hover)), pad: ui.Insets { left: 8.0, top: 0.0, right: 14.0, bottom: 0.0 } })
     v.row(s.id, ui.Box { w: .Fixed { pt: w }, h: .Fill, gap: 12.0, align: .Center, style: st }) { mut v =>
         v.on_click(.PlaySong { id: s.id.clone() })
@@ -80,6 +81,8 @@ priv fn played(a: App, song: u64, w: f32, t: ownplayer.themes.Theme, mut v: ui.V
             words(mut v, "title", s.title, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
             artist_link(mut v, "artist", s.artist, w - 150.0, 14.0, ui.FACE_REGULAR, t.soft, t)
         }
-        words(mut v, "time", ownplayer.track.format_duration(s.duration_ms), .Hug, 14.0, ui.FACE_REGULAR, t.soft)
+        // The dots come where the length was.
+        if over || a.is_open(v.scope_id().child("more").child("press")) { row_dots(a, mut v, true, t, .Song { id: s.id.clone() }) }
+        else { words(mut v, "time", ownplayer.track.format_duration(s.duration_ms), .Hug, 14.0, ui.FACE_REGULAR, t.soft) }
     }
 }

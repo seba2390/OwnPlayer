@@ -110,13 +110,13 @@ priv fn label(kind: str, url: str) -> Option<str> {
     if kind.contains("social") || kind == "blog" { .Some(host) } else { .None }
 }
 
-/// Everything the artist released, oldest first and undated last. Each entry stands for all editions.
+/// Everything the artist released, oldest first and undated last, without bootlegs and what was only sent to radio stations. Each entry stands for all editions.
 pub fn releases(mbid: str) -> Vec<ownplayer.online.profile.Release> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
     let out: Vec<ownplayer.online.profile.Release> = []
     let at: u64 = 0
     // A thousand is more than anyone reads through; some catalogues never end.
     while at < 1_000 {
-        let doc = ownplayer.online.web.json("$API/release-group?artist=$mbid&limit=100&offset=$at&fmt=json")?
+        let doc = ownplayer.online.web.json("$API/release-group?artist=$mbid&release-group-status=website-default&limit=100&offset=$at&fmt=json")?
         let n = doc.root()
         let page = ownplayer.online.json.count(n, "release-groups")
         for i in 0..page {
@@ -124,7 +124,7 @@ pub fn releases(mbid: str) -> Vec<ownplayer.online.profile.Release> needs { ownp
             let title = ownplayer.online.json.text(n, "release-groups.$i.title")
             if id.is_empty() || title.is_empty() { continue }
             out.push(ownplayer.online.profile.Release {
-                key: "musicbrainz:$id", title, kind: kind_of(ownplayer.online.json.text(n, "release-groups.$i.primary-type"))
+                key: "musicbrainz:$id", title, kind: kind_of(ownplayer.online.json.text(n, "release-groups.$i.primary-type"), ownplayer.online.json.text(n, "release-groups.$i.secondary-types.0"))
                 date: ownplayer.online.json.text(n, "release-groups.$i.first-release-date")
                 page: "https://musicbrainz.org/release-group/$id", cover: "https://coverartarchive.org/release-group/$id/front-250"
             })
@@ -138,7 +138,14 @@ pub fn releases(mbid: str) -> Vec<ownplayer.online.profile.Release> needs { ownp
 
 priv fn dated(d: str) -> str { if d.is_empty() { "9999" } else { d.clone() } }
 
-priv fn kind_of(s: str) -> str { match s { "Album" => "Album", "EP" => "EP", "Single" => "Single", _ => "Other" } }
+/// A live album is an album of the second type "Live".
+priv fn kind_of(first: str, second: str) -> str {
+    match first {
+        "EP" => "EP", "Single" => "Single"
+        "Album" => match second { "" => "Album", "Compilation" => "Compilation", "Live" => "Live", "Soundtrack" => "Soundtrack", "Mixtape/Street" => "Mixtape", "Remix" | "DJ-mix" => "Remixes", _ => "Other" }
+        _ => "Other"
+    }
+}
 
 /// What MusicBrainz says about a recording. "" and 0 mean it doesn't say.
 @derive(Eq, Show)

@@ -1,33 +1,56 @@
-/// An artist's full biography.
+/// An artist's own page: a short biography, the discography and the career, with links at the top that lead to each.
 namespace ownplayer.app
 
 const STORY_SIDE_W: f32 = 270.0
 const STORY_GAP: f32 = 44.0
-const TIMELINE_ACROSS: u64 = 5
+/// Lines longer than this are hard to follow.
+const STORY_LINE: f32 = 620.0
 
 fn story(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let who: view Person = a.online.person
     let left = std.num.max(a.page_w() - STORY_SIDE_W - STORY_GAP, 280.0)
-    scroller(a, mut v, "page", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets { left: PAD, top: a.top(), right: PAD, bottom: PAD } }, BAR_INSIDE, false) { mut v =>
-        v.row("up", ui.Box { h: .Fixed { pt: 38.0 } }) { mut v => pill(mut v, "back", who.artist.name, .Some(.Back), false, 38.0, t, .Open { page: .Artists, key: a.at.open.clone() }) }
-        v.row("columns", ui.Box { w: .Fill, h: .Hug, gap: STORY_GAP }) { mut v =>
-            v.col("text", ui.Box { w: .Fixed { pt: left }, h: .Hug, gap: 14.0 }) { mut v =>
-                words(mut v, "name", who.artist.name, .Fill, 46.0, ui.FACE_BOLD, t.text)
-                match who.profile {
-                    .Found { it } => told(it, left, t, mut v)
-                    _ => untold(who, t, mut v)
+    v.col("story", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        links(a, t, mut v)
+        scroller(a, mut v, "reading", ui.Box { w: .Fill, h: .Fill, gap: 40.0, pad: ui.Insets { left: PAD, top: 14.0, right: PAD, bottom: PAD } }, BAR_INSIDE, false) { mut v =>
+            v.row("top", ui.Box { w: .Fill, h: .Hug, gap: STORY_GAP }) { mut v =>
+                v.col("text", ui.Box { w: .Fixed { pt: left }, h: .Hug, gap: 12.0 }) { mut v =>
+                    words(mut v, "name", who.artist.name, .Fill, 46.0, ui.FACE_BOLD, t.text)
+                    match who.profile {
+                        .Found { it } => told(a, it, left, t, mut v)
+                        _ => untold(who, std.num.min(left, STORY_LINE), t, mut v)
+                    }
+                }
+                v.col("side", ui.Box { w: .Fixed { pt: STORY_SIDE_W }, h: .Hug, gap: 16.0 }) { mut v =>
+                    for g in a.artists { if g.key == a.at.open { picture(mut v, "photo", a, a.portrait_of(g), g.songs[0], STORY_SIDE_W, 18.0, 0.0); break } }
+                    if who.profile is .Found { it } { glance(it, t, mut v) }
                 }
             }
-            v.col("side", ui.Box { w: .Fixed { pt: STORY_SIDE_W }, h: .Hug, gap: 16.0 }) { mut v =>
-                for g in a.artists { if g.key == a.at.open { picture(mut v, "photo", a, a.portrait_of(g), g.songs[0], STORY_SIDE_W, 18.0, 0.0); break } }
-                if who.profile is .Found { it } { aside(a, it, t, mut v) }
+            if who.profile is .Found { it } {
+                if !a.story.records.is_empty() { discography(a, t, mut v) }
+                v.row("life", ui.Box { w: .Fill, h: .Hug, gap: STORY_GAP }) { mut v =>
+                    v.col("events", ui.Box { w: .Fixed { pt: left }, h: .Hug, gap: 14.0 }) { mut v => if !a.story.moments.is_empty() { timeline(a, it, left, t, mut v) } }
+                    v.col("side", ui.Box { w: .Fixed { pt: STORY_SIDE_W }, h: .Hug, gap: 16.0 }) { mut v => aside(it, t, mut v) }
+                }
             }
         }
     }
 }
 
-priv fn untold(who: Person, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    if who.bio is .Some(b) { paragraph(mut v, "short", b.text, 600.0, 16.5, ui.FACE_REGULAR, t.text) }
+/// Stays at the top while the page scrolls: the way back, and a link to each part that there is.
+priv fn links(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.row("links", ui.Box { h: .Hug, gap: 6.0, align: .Center, pad: ui.Insets { left: PAD, top: a.top(), right: PAD, bottom: 12.0 } }) { mut v =>
+        pill(mut v, "back", a.online.person.artist.name, .Some(.Back), false, 38.0, t, .Open { page: .Artists, key: a.at.open.clone() })
+        if a.story.records.is_empty() && a.story.moments.is_empty() { return }
+        v.spacer("space", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 })
+        let side: f32 = if a.page_w() < 700.0 { 13.0 } else { 16.0 }
+        choice(mut v, "biography", t.tr("Biography"), a.story.part is .Biography, t, .Story { step: .Jump { to: .Biography } }, 38.0, side)
+        if !a.story.records.is_empty() { choice(mut v, "discography", t.tr("Discography"), a.story.part is .Discography, t, .Story { step: .Jump { to: .Discography } }, 38.0, side) }
+        if !a.story.moments.is_empty() { choice(mut v, "timeline", t.tr("Career timeline"), a.story.part is .Timeline, t, .Story { step: .Jump { to: .Timeline } }, 38.0, side) }
+    }
+}
+
+priv fn untold(who: Person, wide: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if who.bio is .Some(b) { paragraph(mut v, "short", b.text, wide, 16.5, ui.FACE_REGULAR, t.text) }
     let note = match who.profile {
         .Looking => match who.stage { .Story => t.put("Reading about {1}", ["${who.artist.name}"]), .Facts => t.tr("Looking up dates, members and places"), .Releases => t.tr("Looking up releases") }
         .Nothing => t.put("Nobody seems to have written about {1} yet.", ["${who.artist.name}"])
@@ -38,89 +61,197 @@ priv fn untold(who: Person, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     if !(who.profile is .Looking) { v.row("ask", ui.Box { h: .Fixed { pt: 42.0 } }) { mut v => pill(mut v, "look", t.tr("Look it up"), .Some(.Search), true, 42.0, t, .Online { step: .Story }) } }
 }
 
-priv fn told(p: ownplayer.online.profile.Profile, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    let wide = std.num.min(w, 600.0)
-    if p.sections.is_empty() { paragraph(mut v, "summary", p.summary, wide, 16.5, ui.FACE_REGULAR, t.text) }
-    for i in 0..p.sections.len() {
-        v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
-            if !p.sections[i].heading.is_empty() { section(mut v, "heading", t.tr(p.sections[i].heading), t) }
-            for n in 0..p.sections[i].paragraphs.len() { paragraph(mut v, "p${n}", p.sections[i].paragraphs[n], wide, 16.5, ui.FACE_REGULAR, t.text) }
-        }
+/// Who it is in a line, the genres, and a few sentences that can grow into the opening of the article.
+priv fn told(a: App, p: ownplayer.online.profile.Profile, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let wide = std.num.min(w, STORY_LINE)
+    if !p.facts.about.is_empty() { paragraph(mut v, "about", capital(p.facts.about), wide, 16.0, ui.FACE_SEMIBOLD, t.soft) }
+    if !p.facts.genres.is_empty() { kinds(a, p.facts.genres, w, t, mut v) }
+    v.spacer("space", .Fill, .Fixed { pt: 2.0 })
+    let shown: view Vec<str> = if a.story.longer { a.story.opening } else { a.story.short }
+    for i in 0..shown.len() { paragraph(mut v, "p$i", shown[i], wide, if i == 0 { 17.0 } else { 15.0 }, ui.FACE_REGULAR, if i == 0 { t.text } else { t.soft }) }
+    v.row("more", ui.Box { h: .Fixed { pt: 38.0 }, gap: 16.0, align: .Center }) { mut v =>
+        if a.story.opening != a.story.short { plain_button(mut v, "longer", if a.story.longer { t.tr("Read less") } else { t.tr("Read more") }, t, .Story { step: .Longer { on: !a.story.longer } }) }
+        for s in p.sources { if s.url.contains("wikipedia.org/") { link(mut v, "article", t.tr("The whole article on Wikipedia"), w - 140.0, 14.0, ui.FACE_MEDIUM, t.accent_text, t, .Online { step: .Visit { url: s.url.clone() } }); break } }
     }
-    if !p.career.is_empty() { timeline(p.career, w, t, mut v) }
-    if !p.releases.is_empty() { releases(p.releases, t, mut v) }
 }
 
-/// What isn't a release on the timeline.
-priv fn is_turn(title: str) -> bool { title == "Born" || title == "Formed" || title == "Died" || title == "Disbanded" }
+priv fn capital(s: str) -> str {
+    let n = s.decode_char(0).len
+    "${std.text.upper(s[0..n])}${s[n..s.len()]}"
+}
 
-priv fn timeline(events: [ownplayer.online.profile.Event], w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    v.spacer("timeline_space", .Fill, .Fixed { pt: 8.0 })
-    section(mut v, "timeline", t.tr("Career timeline"), t)
-    let each = (w - 14.0 * (TIMELINE_ACROSS - 1).to_f32()) / TIMELINE_ACROSS.to_f32()
-    let row: u64 = 0
-    while row * TIMELINE_ACROSS < events.len() {
-        let rule = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.accent)) })
-        v.rect("rule${row}", ui.Box { w: .Fill, h: .Fixed { pt: 3.0 }, style: rule })
-        v.row("events${row}", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
-            for i in (row * TIMELINE_ACROSS)..std.num.min((row + 1) * TIMELINE_ACROSS, events.len()) {
-                let e: view ownplayer.online.profile.Event = events[i]
-                v.col_ix(i, ui.Box { w: .Fixed { pt: each }, h: .Hug, gap: 2.0 }) { mut v =>
-                    words(mut v, "date", ownplayer.online.profile.show_date(e.date, t.tongue), .Fill, 17.0, ui.FACE_BOLD, t.text)
-                    words(mut v, "title", if is_turn(e.title) { t.tr(e.title) } else { e.title.clone() }, .Fill, 13.0, ui.FACE_SEMIBOLD, t.text)
-                    if !e.detail.is_empty() { paragraph(mut v, "detail", t.tr(e.detail), each, 13.0, ui.FACE_REGULAR, t.soft) }
-                }
+/// The artist's genres, as many as fit in a line. One that songs in the library have opens them.
+priv fn kinds(a: App, genres: [str], room: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.row("genres", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 8.0, align: .Center }) { mut v =>
+        let left = room
+        for name in genres {
+            let label = capital(name)
+            let w = std.f32.ceil(v.measure_text(label, face(13.0, ui.FACE_MEDIUM))) + 25.0
+            if w > left { break }
+            left -= w + 8.0
+            let here = a.has(.Genre, std.text.lower(name))
+            let plain = ui.Style { corners: .Capsule, pad: ui.Insets.xy(12.0, 0.0), bg: .Some(ownplayer.themes.ink(t.bar)) }
+            let st = if here { feel(mut v, name, t, plain) } else { v.style(plain) }
+            v.row(name, ui.Box { w: .Fixed { pt: w }, h: .Fill, align: .Center, style: st }) { mut v =>
+                if here { v.on_click(to_genre(name)) }
+                words(mut v, "label", label, .Fill, 13.0, ui.FACE_MEDIUM, if here { t.accent_text } else { t.soft })
             }
         }
-        row += 1
     }
 }
 
-const RELEASES_SHOWN: u64 = 60
+// The discography
 
-priv fn releases(all: [ownplayer.online.profile.Release], t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    v.spacer("releases_space", .Fill, .Fixed { pt: 8.0 })
-    section(mut v, "releases", t.tr("Releases"), t)
-    v.col("list", ui.Box { w: .Fill, h: .Hug }) { mut v => for i in 0..std.num.min(all.len(), RELEASES_SHOWN) { release(i, all[i], t, mut v) } }
-    if all.len() > RELEASES_SHOWN { words(mut v, "more", t.put("and {1} more", ["${all.len() - RELEASES_SHOWN}"]), .Fill, 13.0, ui.FACE_REGULAR, t.soft) }
+priv fn shelf_name(s: ownplayer.online.discography.Shelf, t: ownplayer.themes.Theme) -> str {
+    match s { .Albums => t.tr("Albums"), .Compilations => t.tr("Compilations"), .Live => t.tr("Live"), .Singles => t.tr("Singles and EPs"), .Others => t.tr("Other") }
 }
 
-priv fn release(i: u64, r: ownplayer.online.profile.Release, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    let st = feel_row(mut v, i, t, ui.Style { radius: 10.0, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(ui.Color.clear()) })
-    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 12.0, align: .Center, style: st }) { mut v =>
-        if !r.page.is_empty() { v.on_click(.Online { step: .Visit { url: r.page.clone() } }) }
-        words(mut v, "year", ownplayer.online.profile.show_date(r.date, t.tongue), .Fixed { pt: 140.0 }, 14.0, ui.FACE_REGULAR, t.soft)
-        words(mut v, "title", r.title, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
-        words(mut v, "kind", t.tr(r.kind), .Hug, 13.0, ui.FACE_REGULAR, t.soft)
+priv fn discography(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.col("records", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v =>
+        section(mut v, "title", t.tr("Discography"), t)
+        v.row("shelves", ui.Box { h: .Fixed { pt: 36.0 }, gap: 4.0 }) { mut v =>
+            let side: f32 = if a.page_w() < 700.0 { 11.0 } else { 15.0 }
+            for s in ownplayer.online.discography.SHELVES {
+                let n = a.story.on_shelf(s).len()
+                if n > 0 { choice(mut v, "$s", "${shelf_name(s, t)}  $n", a.story.shelf == s, t, .Story { step: .Shelve { shelf: s } }, 36.0, side) }
+            }
+        }
+        let shown = a.on_show()
+        let across = a.records_across()
+        let w = (a.page_w() - RECORD_GAP * (across - 1).to_f32()) / across.to_f32()
+        let row: u64 = 0
+        while row * across < shown.len() {
+            v.row_ix(row, ui.Box { w: .Fill, h: .Hug, gap: RECORD_GAP }) { mut v =>
+                for i in (row * across)..std.num.min((row + 1) * across, shown.len()) { record(a, shown[i], w, t, mut v) }
+            }
+            row += 1
+        }
+        let all = a.story.on_shelf(a.story.shelf).len()
+        if all > across * RECORD_ROWS { rest(mut v, all, a.story.all_releases, t, .Story { step: .AllReleases { on: !a.story.all_releases } }) }
     }
 }
 
-priv fn aside(a: App, p: ownplayer.online.profile.Profile, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+/// The button that shows all of a long list, or its beginning again.
+priv fn rest(mut v: ui.View<Msg>, all: u64, on: bool, t: ownplayer.themes.Theme, move msg: Msg) {
+    v.row("rest", ui.Box { h: .Fixed { pt: 38.0 } }) { mut v => plain_button(mut v, "all", if on { t.tr("Show fewer") } else { t.put("Show all {1}", [t.number(all)]) }, t, move msg) }
+}
+
+/// What a click on a release opens: its songs where the library has it, or else its page on the web.
+priv fn App.opens(a: App, r: Record) -> Option<Msg> {
+    if r.album is .Some(k) { return .Some(.Open { page: .Albums, key: a.albums[k].key.clone() }) }
+    if r.release.page.is_empty() { .None } else { .Some(.Online { step: .Visit { url: r.release.page.clone() } }) }
+}
+
+priv fn record_cover(mut v: ui.View<Msg>, a: App, i: u64, size: f32, radius: f32, over: f32) {
+    let r: view Record = a.story.records[i]
+    if r.album is .Some(k) { near_cover(mut v, "cover", a, a.albums[k].songs[0], size, radius, over); return }
+    framed(mut v, "cover", a.release_picture(i), sleeve(r.release.title), size, radius, over, a.theme)
+}
+
+/// A release as its cover over its name and year. What is in the library says how many songs of it there are.
+priv fn record(a: App, i: u64, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let r: view Record = a.story.records[i]
+    let year = r.release.date.split("-")[0].clone()
+    let key = r.release.key.clone()
+    let over = lit(mut v, key)
+    let st = v.style(ui.Style { radius: 12.0, bg: .Some(ui.Color.clear()), pressed_opacity: .Some(HELD) })
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 1.0, style: st }) { mut v =>
+        if a.opens(r) is .Some(msg) { v.on_click(msg) }
+        record_cover(mut v, a, i, w, 12.0, over)
+        v.spacer("space", .Fill, .Fixed { pt: 7.0 })
+        words(mut v, "name", r.release.title, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
+        v.row("note", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            if !year.is_empty() { words(mut v, "year", year, .Hug, 13.0, ui.FACE_REGULAR, t.soft) }
+            if r.album is .Some(k) { words(mut v, "songs", t.count(a.albums[k].songs.len(), "song"), .Fill, 13.0, ui.FACE_MEDIUM, t.accent_text) }
+        }
+    }
+}
+
+// The timeline
+
+const MOMENT_H: f32 = 62.0
+
+priv fn timeline(a: App, p: ownplayer.online.profile.Profile, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    section(mut v, "title", t.tr("Career timeline"), t)
+    let all = a.story.moments.len()
+    // One or two left over aren't worth a button.
+    let long = all > YEARS_SHOWN + 2
+    let n = if long && !a.story.all_years { YEARS_SHOWN } else { all }
+    v.col("moments", ui.Box { w: .Fill, h: .Hug }) { mut v => for i in 0..n { moment(a, p, i, i + 1 == n, w, t, mut v) } }
+    if long { rest(mut v, all, a.story.all_years, t, .Story { step: .AllYears { on: !a.story.all_years } }) }
+}
+
+/// A line of the timeline: the year, a dot on the line through all of them, and what happened.
+priv fn moment(a: App, p: ownplayer.online.profile.Profile, i: u64, last: bool, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let m: view Moment = a.story.moments[i]
+    let year = m.event.date.split("-")[0].clone()
+    let again = i > 0 && a.story.moments[i - 1].event.date.split("-")[0] == year
+    let turn = m.record is .None
+    let st = if turn { v.style(ui.Style { radius: 10.0 }) } else { feel_row(mut v, i, t, ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()) }) }
+    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: MOMENT_H }, gap: 12.0, align: .Center, style: st }) { mut v =>
+        if m.record is .Some(k) { if a.opens(a.story.records[k]) is .Some(msg) { v.on_click(msg) } }
+        v.spacer("edge", .Fixed { pt: 0.0 }, .Fixed { pt: 1.0 })
+        words(mut v, "year", if again { "" } else { year.clone() }, .Fixed { pt: 44.0 }, 16.0, ui.FACE_BOLD, if turn { t.accent_text } else { t.text })
+        v.stack("spine", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fill }) { mut v =>
+            v.decorative()
+            let line = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.line)) })
+            let half = MOMENT_H / 2.0
+            v.col("line", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: if i == 0 { half } else { 0.0 }, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.rect("through", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: (if i == 0 { 0.0 } else { half }) + (if last { 0.0 } else { half }) }, style: line })
+            }
+            v.row("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                let size: f32 = if turn { 14.0 } else { 10.0 }
+                let dot = v.style(ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(if turn { t.accent } else { t.page })), border_w: 2.0, border: .Some(ownplayer.themes.ink(t.accent)) })
+                v.rect("dot", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: dot })
+            }
+        }
+        if m.record is .Some(k) { record_cover(mut v, a, k, 46.0, 7.0, 0.0) }
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            words(mut v, "title", if turn { t.tr(m.event.title) } else { m.event.title.clone() }, .Fill, 15.0, ui.FACE_SEMIBOLD, t.text)
+            let detail = about_moment(m, p.facts, t)
+            if !detail.is_empty() { words(mut v, "detail", detail, .Fill, 13.0, ui.FACE_REGULAR, t.soft) }
+        }
+    }
+}
+
+/// The whole date where it is known, and the place or what kind of release it is.
+priv fn about_moment(m: Moment, f: ownplayer.online.profile.Facts, t: ownplayer.themes.Theme) -> str {
+    let parts: Vec<str> = []
+    if m.event.date.contains("-") { parts.push(ownplayer.online.profile.show_date(m.event.date, t.tongue)) }
+    if m.record is .None { if !m.event.detail.is_empty() { parts.push(m.event.detail.clone()) } }
+    else if f.is_person() && !f.ended.is_empty() && m.event.date.split("-")[0].cmp(f.ended.split("-")[0]) is .Greater { parts.push(t.tr("Released posthumously")) }
+    else if m.event.detail != "Album" || parts.is_empty() { parts.push(t.tr(m.event.detail)) }
+    std.text.join(parts, " · ")
+}
+
+// Beside the text
+
+/// Who it is, by dates and places.
+priv fn glance(p: ownplayer.online.profile.Profile, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let f: view ownplayer.online.profile.Facts = p.facts
-    let facts = [
-        (t.tr("Type"), t.tr(f.kind)), (t.tr("Origin"), if f.origin.is_empty() { f.country.clone() } else { f.origin.clone() }), (t.tr("Active"), f.years(t.tongue))
-        (t.tr("Label"), std.text.join(first(f.labels, 2), ", ")), (t.tr("Also"), std.text.join(first(f.aliases, 2), ", "))
-    ]
+    let place = if f.origin.is_empty() { f.country.clone() } else { f.origin.clone() }
+    let facts: Vec<(str, str)> = if f.is_person() { [(t.tr("Born"), ownplayer.online.profile.show_date(f.began, t.tongue)), (t.tr("Died"), ownplayer.online.profile.show_date(f.ended, t.tongue)), (t.tr("Origin"), place)] } else { [(t.tr("Origin"), place), (t.tr("Active"), f.years(t.tongue)), (t.tr("Type"), t.tr(f.kind))] }
+    facts.push((t.tr("Label"), std.text.join(first(f.labels, 2), ", ")))
     let known: Vec<(str, str)> = [(x.0.clone(), x.1.clone()) for x in facts if !x.1.is_empty()]
-    if !known.is_empty() { card(mut v, "facts", t.tr("At a glance"), known, 76.0, t) }
-    if !f.genres.is_empty() { kinds(a, first(f.genres, 6), t, mut v) }
-    if !p.members.is_empty() { card(mut v, "members", t.tr("Members"), [(m.name.clone(), if m.role.is_empty() && !m.now { t.tr("Former") } else { m.role.clone() }) for m in p.members], 118.0, t) }
+    if !known.is_empty() { card(mut v, "facts", t.tr("At a glance"), known, 60.0, t) }
+}
+
+/// Members beyond this many are only counted. Those who play now come first.
+const MEMBERS: u64 = 10
+
+priv fn aside(p: ownplayer.online.profile.Profile, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if !p.members.is_empty() {
+        let lines: Vec<(str, str)> = []
+        for now in [true, false] { for m in p.members { if m.now == now { lines.push((m.name.clone(), if m.role.is_empty() && !m.now { t.tr("Former") } else { m.role.clone() })) } } }
+        let more = lines.len().saturating_sub(MEMBERS)
+        lines.truncate(MEMBERS)
+        if more > 0 { lines.push((t.put("and {1} more", ["$more"]), "")) }
+        card(mut v, "members", t.tr("Members"), lines, 118.0, t)
+    }
     if p.sources.is_empty() { return }
     v.col("sources", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
         words(mut v, "title", t.tr("Sources"), .Fill, 13.0, ui.FACE_SEMIBOLD, t.soft)
         for i in 0..p.sources.len() { source(mut v, "source${i}", p.sources[i], t) }
-    }
-}
-
-/// The artist's genres. One that songs in the library have opens them.
-priv fn kinds(a: App, genres: [str], t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    let st = v.style(ui.Style { radius: 16.0, bg: .Some(ownplayer.themes.ink(t.bar)), pad: ui.Insets.all(18.0) })
-    v.col("genres", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: st }) { mut v =>
-        words(mut v, "title", t.tr("Genres"), .Fill, 15.0, ui.FACE_BOLD, t.text)
-        for name in genres {
-            if a.has(.Genre, std.text.lower(name)) { link(mut v, name, name, STORY_SIDE_W - 36.0, 13.0, ui.FACE_SEMIBOLD, t.text, t, to_genre(name)) }
-            else { words(mut v, name, name, .Fill, 13.0, ui.FACE_REGULAR, t.soft) }
-        }
     }
 }
 

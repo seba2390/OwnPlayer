@@ -9,8 +9,8 @@ const AWAY: f32 = 0.62
 const LINE_GAP: f32 = 24.0
 /// Where the line being sung stands, as a part of the height.
 const STAND: f32 = 0.3
-/// The height at the foot that is for moving the lyrics, and over how much of the edges a line fades.
-const FOOT: f32 = 28.0
+/// The height at the foot that is for the button there, and over how much of the edges a line fades.
+const FOOT: f32 = 40.0
 const EDGE_SPACE: f32 = 40.0
 /// Room at the left for the patch behind a line's first word, and how far that reaches past the word.
 const INSET: f32 = 10.0
@@ -27,26 +27,72 @@ fn App.has_words(a: App) -> bool {
 }
 
 /// Whether colour is running through words, which needs the window redrawn for every picture the screen shows.
-fn App.is_flowing(a: App) -> bool { a.at.page is .Player && a.player.playing && !a.next_open && !a.online.singing.steps.is_empty() }
+fn App.is_flowing(a: App) -> bool { a.at.page is .Player && a.player.playing && !a.next_open && !(a.online.singing.steps.is_empty() && a.online.singing.some.is_empty()) }
 
 /// Draws the lyrics `w` wide and `h` high. Returns false when the song has none.
 fn lyric_lines(a: App, t: ownplayer.themes.Theme, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
     if !a.has_words() { return false }
-    if a.online.singing.steps.is_empty() { still(a, t, w, mut v) } else { flow(a, t, w, h, mut v) }
+    if a.online.singing.steps.is_empty() { still(a, t, w, h, mut v) } else { flow(a, t, w, h, mut v) }
     true
 }
 
-/// Words without times. They move along with the song.
-priv fn still(a: App, t: ownplayer.themes.Theme, w: f32, mut v: ui.View<Msg>) {
+/// Words without times. They move along with the song, and where a few lines have times, those light up.
+priv fn still(a: App, t: ownplayer.themes.Theme, w: f32, h: f32, mut v: ui.View<Msg>) {
     let .Found { it } = a.online.singing.words else { return }
     let text = ownplayer.online.lyrics.untimed(it)
+    let some = in_rows(text, a.online.singing.some)
+    let now = a.shown_ms()
     let last = text.len().saturating_sub(LYRIC_LINES)
-    let from = std.num.min(a.shown_ms() * (last + 1) / std.num.max(a.player.duration_ms(), 1), last)
-    v.col("words", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 18.0 }) { mut v =>
-        for i in from..std.num.min(from + LYRIC_LINES, text.len()) { paragraph(mut v, "line${i}", text[i], w, 28.0 * a.prefs.lyrics.scale(), ui.FACE_BOLD, t.text) }
-        v.row("credits", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v => credits(a, t, mut v); exactness(a, t, mut v) }
+    let from = std.num.min(row_at(some, now, a.player.duration_ms()).saturating_sub(1), last)
+    let pt = 28.0 * a.prefs.lyrics.scale()
+    let kind = Type { pt, row: std.f32.ceil(pt * 1.2), space: v.measure_text("n n", face(pt, ui.FACE_BOLD)) - v.measure_text("nn", face(pt, ui.FACE_BOLD)) }
+    v.stack("still", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+        v.col("words", ui.Box { w: .Fill, h: .Fill, gap: 18.0, justify: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: FOOT } }) { mut v =>
+            // Without times nothing is lit, as nobody knows where the song is. The outer lines are fainter, so it reads
+            // as a part of them.
+            let to = std.num.min(from + LYRIC_LINES, text.len())
+            for i in from..to {
+                if some[i] is .Some(l) && is_lit(l, now) {
+                    let s = ownplayer.online.flow.Step { at_ms: l.at_ms, end_ms: end_of(l), words: l.words.clone() }
+                    let rows = wrap(s, w - INSET * 2.0, kind, mut v)
+                    v.col("lit${i}", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: rows.len().to_f32() * kind.row } }) { mut v => line_of(s, rows, .Some(now), 0.0, a.prefs.by_word, kind, t, mut v) }
+                } else {
+                    let faint = !a.online.singing.some.is_empty() || (i == from && from > 0) || (i + 1 == to && to < text.len())
+                    v.row("row${i}", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: INSET, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => paragraph(mut v, "line", text[i], w - INSET * 2.0, pt, ui.FACE_BOLD, if faint { t.soft } else { t.text }) }
+                }
+            }
+        }
+        foot(a, t, mut v)
     }
 }
+
+/// `some`, which has the lines with words in them, as one for each row of `text`.
+fn in_rows(text: [str], some: [Option<ownplayer.online.lyrics.Line>]) -> Vec<Option<ownplayer.online.lyrics.Line>> {
+    let out: Vec<Option<ownplayer.online.lyrics.Line>> = []
+    let n: u64 = 0
+    for l in text {
+        if l.is_empty() || n >= some.len() { out.push(.None) } else { out.push(some[n].clone()); n += 1 }
+    }
+    out
+}
+
+/// Which row the song is likely at: on its way from one line with a time to the next, or through all of them.
+fn row_at(rows: [Option<ownplayer.online.lyrics.Line>], now: u64, song_ms: u64) -> u64 {
+    let (from, from_ms): (u64, u64) = (0, 0)
+    let (to, to_ms) = (rows.len(), std.num.max(song_ms, 1))
+    for i in 0..rows.len() {
+        let .Some(l) = rows[i] else { continue }
+        if l.at_ms <= now { from = i; from_ms = l.at_ms } else { to = i; to_ms = l.at_ms; break }
+    }
+    from + (to - from) * std.num.min(now.saturating_sub(from_ms), to_ms.saturating_sub(from_ms)) / std.num.max(to_ms.saturating_sub(from_ms), 1)
+}
+
+priv fn end_of(l: ownplayer.online.lyrics.Line) -> u64 { if l.words.is_empty() { l.at_ms } else { l.words[l.words.len() - 1].end_ms } }
+
+/// How long before and after it is sung a line in the midst of others stays lit.
+const LIT_MS: u64 = 400
+
+priv fn is_lit(l: ownplayer.online.lyrics.Line, now: u64) -> bool { now + LIT_MS >= l.at_ms && now <= end_of(l) + LIT_MS }
 
 /// How the type of a line stands: its size, the height of one row, and the space between words.
 @derive(Copy)
@@ -96,7 +142,7 @@ priv fn flow(a: App, t: ownplayer.themes.Theme, w: f32, h: f32, mut v: ui.View<M
                 }
             }
         }
-        foot(a, t, h > 420.0, mut v)
+        foot(a, t, mut v)
     }
 }
 
@@ -110,13 +156,12 @@ fn edge_of(top: f32, below: f32, near: f32, sung: bool) -> f32 {
 /// Where the line being sung starts, which is higher up when it is so tall that it wouldn't fit.
 fn stand_of(tall: f32, h: f32) -> f32 { std.num.max(std.num.min(h * STAND, h - FOOT - EDGE_SPACE - tall), 0.0) }
 
-/// Who the words are from, where that is to be said, and a way to move them.
-priv fn foot(a: App, t: ownplayer.themes.Theme, roomy: bool, mut v: ui.View<Msg>) {
+/// Who the words are from, where that is to be said, and the button for their timing.
+priv fn foot(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     v.row("foot", ui.Box { w: .Fill, h: .Fill, gap: 16.0, align: .End }) { mut v =>
         credits(a, t, mut v)
-        exactness(a, t, mut v)
         v.space()
-        if roomy { timing(a, t, mut v) }
+        lyric_button(a, t, mut v)
     }
 }
 
@@ -125,27 +170,6 @@ priv fn credits(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     for i in 0..it.credit.len() {
         let c = it.credit[i].clone()
         link(mut v, "credit$i", if i == 0 { t.put("Lyrics from {1}", [c.0]) } else { t.put("sent in by {1}", [c.0]) }, 190.0, 13.0, ui.FACE_REGULAR, t.soft, t, .Online { step: .Visit { url: c.1 } })
-    }
-}
-
-/// Where the words have no times of their own, an offer to find them, and how far that is.
-priv fn exactness(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    let .Some(size) = a.timing.size else { return }
-    let .Found { it } = a.online.singing.words else { return }
-    if ownplayer.online.lyrics.is_worded(it.synced) || !a.online.singing.times.timed.is_empty() { return }
-    if !a.timing.on { link(mut v, "exact", if a.timing.here { t.tr("Time every word exactly") } else { t.put("Time every word exactly ({1} download)", [t.size(size)]) }, 330.0, 13.0, ui.FACE_SEMIBOLD, t.accent_text, t, .Timing { step: .Switch { on: true } }); return }
-    if a.timing.trouble is .Some(_) { return }
-    let said = if a.timing.fetching is .Some(f) { t.put("Downloading {1} of {2}", [t.size(f.0), t.size(f.1)]) } else if a.timing.busy == .Some(a.online.singing.song.clone()) { t.tr("Finding when each word is sung") } else { return }
-    words(mut v, "exact", said, .Hug, 13.0, ui.FACE_REGULAR, t.soft)
-}
-
-/// For a song whose words come too soon or too late, at the foot of them.
-priv fn timing(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    let song = a.online.singing.song.clone()
-    v.row("timing", ui.Box { w: .Hug, h: .Hug, gap: 16.0, align: .End }) { mut v =>
-        words(mut v, "how", if a.online.singing.shift_ms == 0 { t.tr("Lyrics out of time?") } else { shift_said(a.online.singing.shift_ms, t) }, .Hug, 13.0, ui.FACE_REGULAR, t.soft)
-        link(mut v, "earlier", t.tr("Earlier"), 80.0, 13.0, ui.FACE_SEMIBOLD, t.text, t, .Online { step: .Shift { song: song.clone(), by_ms: SHIFT_STEP_MS } })
-        link(mut v, "later", t.tr("Later"), 80.0, 13.0, ui.FACE_SEMIBOLD, t.text, t, .Online { step: .Shift { song, by_ms: -SHIFT_STEP_MS } })
     }
 }
 

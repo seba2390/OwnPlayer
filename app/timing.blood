@@ -2,7 +2,15 @@
 /// the found times reach the player page. The listening itself is in core/timing.
 namespace ownplayer.app
 
-pub enum TimingStep { Switch { on: bool }, Again, Remove }
+pub enum TimingStep {
+    Switch { on: bool }
+    Again
+    Remove
+    /// Opens or closes the panel beside the lyrics.
+    Show { on: bool }
+    /// Has the playing song's words come this much earlier.
+    Place { ms: i64 }
+}
 
 pub struct Timing {
     /// Whether the listener wants it.
@@ -18,6 +26,10 @@ pub struct Timing {
     pub trouble: Option<str> = .None
     /// The song being listened to.
     pub busy: Option<str> = .None
+    /// How much of it has been listened to, from 0 to 1.
+    pub heard: f32 = 0.0
+    /// Whether the panel beside the lyrics is open.
+    pub open: bool = false
     /// Songs that need no more listening.
     pub done: Set<str> = Set.new()
     /// Still to be timed, the next one last. Made anew when `changed`.
@@ -64,6 +76,8 @@ fn App.do_timing(mut a: App, step: TimingStep) needs { sql.Db } fails { sql.Erro
             a.sing_again()?
         }
         .Again => { a.timing.trouble = .None; a.timing.changed = true; a.fetch_timing() }
+        .Show { on } => a.timing.open = on
+        .Place { ms } => { let song = a.online.singing.song.clone(); a.shift_lyrics(song, ms - a.online.singing.shift_ms)? }
         .Remove => if !a.timing.on { a.timing.jobs.push(.Remove) }
     }
 }
@@ -128,6 +142,7 @@ priv fn App.time_song(mut a: App, id: str) -> bool needs { sql.Db } fails { sql.
     let .Some(i) = a.place_of(id) else { return false }
     if lines.is_empty() || known { let _ = a.timing.done.insert(id.clone()); return false }
     a.timing.busy = .Some(id.clone())
+    a.timing.heard = 0.0
     a.timing.jobs.push(.Time { id: id.clone(), path: a.tracks[i].path.clone(), duration_ms: a.tracks[i].duration_ms, lines, timed, print })
     true
 }
@@ -148,6 +163,7 @@ fn App.hear_timing(mut a: App, move news: ownplayer.timing.worker.News) needs { 
             a.timing_over(id)
             if a.online.singing.song == id { a.sing_again()? }
         }
+        .Heard { id, part } => if a.timing.busy == .Some(id.clone()) { a.timing.heard = part }
         .Cut { id } => { a.timing_over(id); a.timing.changed = true }
         .Unread { id } => { let _ = a.timing.done.insert(id.clone()); a.timing_over(id) }
         .Deaf { why } => { a.timing.busy = .None; a.timing.trouble = .Some(why) }

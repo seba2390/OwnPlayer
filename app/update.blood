@@ -13,6 +13,8 @@ pub fn App.on(
     news: std.sync.Channel<ownplayer.worker.News>,
 ) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
     a.awake = if msg is .Tick { a.awake.saturating_sub(1) } else { AWAKE }
+    // Whatever else is done, the menu is done with.
+    if a.menu is .Some(_) && !(msg is .Tick || msg is .Menu { .. }) { a.menu = .None }
     try { a.act(move msg, decode, scan, news)?; a.attend()? } catch {
         ownplayer.output.Error.NoDevice => { a.player.lose_output(); a.say(a.theme.tr("No sound output was found.")) }
         ownplayer.output.Error.Failed { code } => { a.player.lose_output(); a.say(a.theme.put("The sound output stopped working (code {1}).", ["$code"])) }
@@ -162,6 +164,7 @@ priv fn App.act(
         .List { step } => a.arrange_list(move step)?
         .Equalize { step } => a.tune(move step)?
         .Online { step } => a.do_online(move step)?
+        .Story { step } => a.turn_story(step)
         .Timing { step } => a.do_timing(step)?
         .Paint { theme } => a.choose_theme(theme)?
         .Setting { step } => a.set(step)?
@@ -177,6 +180,8 @@ priv fn App.act(
         .Jump { at } => if at < a.player.queue.ids.len() { a.player.queue.at = .Some(at); a.follow(.Play, true, decode)? }
         .Dismiss => { a.error = .None; a.filter() }
         .Map { msg: on_map } => a.on_map(move on_map, decode)?
+        .Menu { step } => a.on_menu(move step)
+        .Edit { step } => a.on_edit(move step)?
     }
 }
 

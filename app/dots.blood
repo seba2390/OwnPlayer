@@ -1,0 +1,189 @@
+/// The three dots beside a song or an album with the menu they open, and the words that say what a symbol does.
+/// Both stand by a button that may be anywhere. `App.measure_pointed` finds out between frames where that is.
+namespace ownplayer.app
+
+/// What the dots belong to.
+pub enum DotsOf { Song { id: str }, Album { key: str } }
+
+pub enum MenuStep {
+    /// Opens the menu by the button `from`, or closes it when it is open there.
+    Open { of: DotsOf, from: ui.Id }
+    Close
+}
+
+pub struct Menu {
+    pub of: DotsOf
+    /// The button that opened it, and where that is, once it is known.
+    from: ui.Id
+    box: Option<ui.Rect> = .None
+}
+
+/// What a symbol in a row does.
+@derive(Copy, Eq)
+enum Tip { Similar, List, Queue, Like, Unlike, More, Unqueue, Up, Down, Unlist }
+
+fn Tip.label(p: Tip) -> str {
+    match p {
+        .Similar => "Similar songs", .List => "Add to a playlist", .Queue => "Add to queue", .Like => "Add to favorites", .Unlike => "Remove from favorites", .More => "More"
+        .Unqueue => "Remove from queue", .Up => "Move up", .Down => "Move down", .Unlist => "Remove from playlist"
+    }
+}
+
+@derive(Copy, Eq)
+struct Noted { id: ui.Id = ui.Id.none(), tip: Tip = .More }
+
+/// The symbol under the pointer.
+pub struct Pointed {
+    /// As noted while the window was drawn.
+    noted: std.cell.Cell<Noted> = std.cell.Cell.new(Noted {})
+    /// Where it was last.
+    box: Option<(ui.Id, ui.Rect)> = .None
+}
+
+/// Before the window is drawn again.
+fn Pointed.forget(p: Pointed) { p.noted.set(Noted {}) }
+
+/// Runs between frames: where the symbol under the pointer and the open menu's button are. True when that is news.
+pub fn App.measure_pointed(mut a: App, w: ui.Scene<Msg>) -> bool {
+    let news = false
+    let id = a.pointed.noted.get().id
+    if !id.is_none() && w.rect_of(id) is .Some(box) && a.pointed.box != .Some((id, box)) { a.pointed.box = .Some((id, box)); news = true }
+    if a.menu is .Some(m) && m.box is .None {
+        // A button that is gone takes its menu with it.
+        a.menu = if w.rect_of(m.from) is .Some(box) { .Some(Menu { box: .Some(box), ..m.clone() }) } else { .None }
+        news = true
+    }
+    news
+}
+
+fn App.on_menu(mut a: App, move step: MenuStep) {
+    match move step {
+        .Close => a.menu = .None
+        .Open { of, from } => {
+            if a.is_open(from) { a.menu = .None; return }
+            // The pointer was on the button already, so it is mostly known where that is.
+            let box: Option<ui.Rect> = if a.pointed.box is .Some(b) && b.0 == from { .Some(b.1) } else { .None }
+            a.menu = .Some(Menu { of: move of, from, box })
+        }
+    }
+}
+
+/// Whether the menu is open by the button `from`.
+fn App.is_open(a: App, from: ui.Id) -> bool { a.menu is .Some(m) && m.from == from }
+
+// Buttons
+
+/// `icon_button` that says what it does while the pointer is on it.
+fn tip_button(a: App, mut v: ui.View<Msg>, key: str, what: Tip, which: Icon, size: f32, rgb: u32, t: ownplayer.themes.Theme, move msg: Msg) {
+    note_tip(a, mut v, v.scope_id().child(key).child("press"), what)
+    icon_button(mut v, key, t.tr(what.label()), which, size, rgb, t, move msg)
+}
+
+priv fn note_tip(a: App, mut v: ui.View<Msg>, id: ui.Id, what: Tip) { if v.hover_within(id) { a.pointed.noted.set(Noted { id, tip: what }) } }
+
+/// The dots at the end of a row. They keep their place, and can be reached by keyboard, while they don't show.
+fn row_dots(a: App, mut v: ui.View<Msg>, shows: bool, t: ownplayer.themes.Theme, move of: DotsOf) {
+    dots_button(a, mut v, DOTS_W, shows, ui.Style { corners: .Circle, bg: .Some(ui.Color.clear()), font: unseen() }, t, move of)
+}
+
+/// The dots in the corner of a cover, on a ground of their own so that they are seen on any picture.
+fn dots_on_cover(a: App, mut v: ui.View<Msg>, on: bool, t: ownplayer.themes.Theme, move of: DotsOf) {
+    if !on && !a.is_open(v.scope_id().child("corner").child("more").child("press")) { return }
+    v.row("corner", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(8.0) }) { mut v =>
+        dots_button(a, mut v, 34.0, true, ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.page)), font: unseen(), shadow_blur: 10.0, shadow_dy: 2.0, shadow_alpha: 0.25 }, t, move of)
+    }
+}
+
+/// The dots beside the large buttons of an open album.
+fn round_dots(a: App, mut v: ui.View<Msg>, t: ownplayer.themes.Theme, move of: DotsOf) {
+    dots_button(a, mut v, 44.0, true, ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.page)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), font: unseen() }, t, move of)
+}
+
+priv fn dots_button(a: App, mut v: ui.View<Msg>, size: f32, shows: bool, look: ui.Style, t: ownplayer.themes.Theme, move of: DotsOf) {
+    let id = v.scope_id().child("more").child("press")
+    let open = a.is_open(id)
+    note_tip(a, mut v, id, .More)
+    v.stack("more", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
+        let st = feel(mut v, "press", t, look)
+        v.button_box("press", t.tr(Tip.More.label()), .Fill, .Fill, st, .Menu { step: .Open { of: move of, from: id } })
+        if shows || open { centered_icon(mut v, .Dots, 17.0, if open { t.accent_text } else { t.text }) }
+    }
+}
+
+// In front of the window
+
+const TIP_H: f32 = 30.0
+const EDGE_GAP: f32 = 8.0
+
+/// What the symbol under the pointer does, over it.
+fn tip(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let on = a.pointed.noted.get()
+    if on.id.is_none() || a.menu is .Some(_) { return }
+    let .Some((id, box)) = a.pointed.box else { return }
+    if id != on.id { return }
+    let title = t.tr(on.tip.label())
+    let wide = hint_w(mut v, title, "")
+    let over = box.y - TIP_H - 3.0
+    let top = if over < EDGE_GAP { box.y + box.h + 3.0 } else { over }
+    let left = std.num.clamp(box.x + box.w / 2.0 - wide / 2.0, EDGE_GAP, std.num.max(a.w - wide - EDGE_GAP, EDGE_GAP))
+    let above = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } })
+    v.col("tip", ui.Box { w: .Fill, h: .Fill, style: above }) { mut v =>
+        v.decorative()
+        hint_box(mut v, title, "", wide, t)
+    }
+}
+
+const MENU_W: f32 = 236.0
+const MENU_ROW: f32 = 42.0
+const MENU_PAD: f32 = 8.0
+
+/// Where a menu of `rows` lines goes: under its button, or over it where there is no room below.
+fn menu_place(box: ui.Rect, rows: u64, w: f32, h: f32) -> (f32, f32) {
+    let high = rows.to_f32() * MENU_ROW + MENU_PAD * 2.0
+    let left = std.num.clamp(box.x + box.w - MENU_W, EDGE_GAP, std.num.max(w - MENU_W - EDGE_GAP, EDGE_GAP))
+    let below = box.y + box.h + 4.0
+    (left, if below + high > h - EDGE_GAP { std.num.max(box.y - high - 4.0, EDGE_GAP) } else { below })
+}
+
+/// The menu by the dots. A click anywhere else closes it.
+fn dots_menu(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let .Some(m) = a.menu else { return }
+    let .Some(box) = m.box else { return }
+    let (left, top) = menu_place(box, 3, a.w, a.h)
+    let whole = v.style(ui.Style { overlay: true })
+    v.stack("menu", ui.Box { w: .Fill, h: .Fill, style: whole }) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: unseen() })
+        v.button_box("away", t.tr("Close"), .Fill, .Fill, clear, .Menu { step: .Close })
+        v.key(.Escape, ui.Mods {}, .Menu { step: .Close })
+        v.col("place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let st = v.style(ui.Style {
+                radius: 16.0, bg: .Some(ownplayer.themes.ink(t.page)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), pad: ui.Insets.all(MENU_PAD)
+                shadow_blur: 26.0, shadow_dy: 8.0, shadow_alpha: 0.26
+            })
+            v.col("card", ui.Box { w: .Fixed { pt: MENU_W }, h: .Hug, style: st }) { mut v =>
+                match m.of {
+                    .Song { id } => {
+                        menu_row(mut v, "similar", t.tr("Similar songs"), .Map, t, .Map { msg: .Similar { id: id.clone() } })
+                        menu_row(mut v, "edit", t.tr("Edit metadata"), .Pencil, t, .Edit { step: .Song { id: id.clone() } })
+                        let key = if a.place_of(id) is .Some(i) && a.album_of(i) is .Some(g) { g.key.clone() } else { "" }
+                        menu_row(mut v, "album", t.tr("Edit the whole album"), .Disc, t, .Edit { step: .Album { key } })
+                    }
+                    .Album { key } => {
+                        menu_row(mut v, "play", t.tr("Play"), .Play, t, .PlayAlbum { key: key.clone(), shuffle: false })
+                        menu_row(mut v, "shuffle", t.tr("Shuffle"), .Shuffle, t, .PlayAlbum { key: key.clone(), shuffle: true })
+                        menu_row(mut v, "edit", t.tr("Edit metadata"), .Pencil, t, .Edit { step: .Album { key: key.clone() } })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn menu_row(mut v: ui.View<Msg>, key: str, label: str, mark: Icon, t: ownplayer.themes.Theme, move msg: Msg) {
+    let st = feel_line(mut v, key, t, ui.Style { radius: 10.0, pad: ui.Insets.xy(12.0, 0.0), bg: .Some(ui.Color.clear()) })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: MENU_ROW }, gap: 12.0, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        icon(mut v, "mark", mark, 17.0, ownplayer.themes.ink(t.soft))
+        words(mut v, "label", label, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
+    }
+}

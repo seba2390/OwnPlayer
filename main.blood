@@ -251,6 +251,8 @@ fn measure_scrolls(mut app: ownplayer.app.App, mut r: ui.app.Runner<Win, ownplay
     let changed = false
     if move r.take_slot(ix) is .Some(slot) {
         changed = app.measure_scrolls(mut slot.session.scene)
+        if app.measure_story(mut slot.session.scene) { changed = true }
+        if app.measure_pointed(slot.session.scene) { changed = true }
         r.restore_slot(ix, move slot)
     }
     if changed { r.invalidate(.Main) }

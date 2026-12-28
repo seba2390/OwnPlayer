@@ -98,7 +98,7 @@ priv fn form_card(a: App, f: Form, t: ownplayer.themes.Theme, mut v: ui.View<Msg
 
 priv fn text_button(mut v: ui.View<Msg>, key: str, label: str, t: ownplayer.themes.Theme, move msg: Msg) { link(mut v, key, label, FORM_W, 13.5, ui.FACE_SEMIBOLD, t.accent_text, t, move msg) }
 
-priv fn matches(f: Form, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+fn matches(f: Form, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     match f.matches {
         .Nothing => words(mut v, "no_match", t.tr("MusicBrainz has nothing like it."), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
         .Failed => words(mut v, "no_match", t.tr("MusicBrainz can't be reached right now."), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
@@ -128,7 +128,7 @@ const WORDS_SHOWN: u64 = 6
 
 /// The words as they stand. They are replaced as a whole, from the clipboard: a text editor is the better
 /// place to change a line.
-priv fn lyrics_entry(f: Form, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+fn lyrics_entry(f: Form, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     v.col("lyrics", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
         let all = f.get(.Lyrics)
         let shown = if ownplayer.online.lyrics.is_synced(all) { ownplayer.online.lyrics.strip_times(all) } else { all.clone() }

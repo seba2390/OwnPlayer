@@ -1,0 +1,32 @@
+namespace ownplayer.online.discography
+
+priv fn r(title: str, date: str, kind: str = "Album") -> ownplayer.online.profile.Release {
+    ownplayer.online.profile.Release { key: "$title $date", title: title.clone(), date: date.clone(), kind: kind.clone() }
+}
+
+test "a release counts once, from the year it first came out" {
+    let story = [ownplayer.online.profile.Section { heading: "Overview", paragraphs: [
+        "His debut album 2Pacalypse Now (1991) cemented him. He followed with Strictly 4 My N.I.G.G.A.Z... (1993) and Me Against the World (1995)."
+        "His album All Eyez on Me (1996) sold well, he starred in Juice (1992), and Pac's Life (2006) came later."
+    ] }]
+    let got = tidy([
+        r("All Eyez On Me", "2001-03-06"), r("Until The End Of Time", "2001-03-27"), r("Until The End Of Time (Explicit Version)", "2001-04-19"), r("Life", "2010")
+        r("Pac's Life", "2006-11-21"), r("Me Against The World", "2011-07-05"), r("Strictly 4 My N.I.G.G.A.Z...", "2011-07-05"), r("Strictly 4 My N.I.G.G.A.Z...", "2023-02-17")
+        r("2Pacalypse Now", "2011-07-05"), r("The Best of 2Pac", "2007-12-03"), r("Until The End Of Time", "2001-01-01", "Single")
+    ], story, "1971-06-16")
+    assert [(x.title.clone(), x.date.clone()) for x in got] == [
+        ("2Pacalypse Now", "1991"), ("Strictly 4 My N.I.G.G.A.Z...", "1993"), ("Me Against The World", "1995"), ("All Eyez On Me", "1996"), ("Until The End Of Time", "2001-01-01")
+        ("Until The End Of Time", "2001-03-27"), ("Pac's Life", "2006-11-21"), ("The Best of 2Pac", "2007-12-03"), ("Life", "2010")
+    ]
+    assert got[7].kind == "Compilation" && got[4].kind == "Single"
+    // Going over it again changes nothing.
+    assert tidy(got, story, "1971-06-16") == got
+}
+
+test "a year before the artist was born is somebody else's" {
+    assert tidy([r("Kind of Blue", "2015")], [ownplayer.online.profile.Section { heading: "", paragraphs: ["He heard Kind of Blue (1959) early."] }], "1980")[0].date == "2015"
+}
+
+test "a title with live and a year is a concert, and living isn't" {
+    assert [x.kind.clone() for x in tidy([r("Ghost Stories Live 2014", "2014"), r("Live 2012", "2012"), r("I Could Live in Hope", "1994"), r("Live 2000 Lives", "2015")], [], "")] == ["Album", "Live", "Live", "Live"]
+}

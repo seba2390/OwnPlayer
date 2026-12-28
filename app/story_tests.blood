@@ -1,0 +1,76 @@
+namespace ownplayer.app
+
+priv fn release(title: str, date: str, kind: str) -> ownplayer.online.profile.Release {
+    ownplayer.online.profile.Release { key: "k:$title", title: title.clone(), date: date.clone(), kind: kind.clone(), page: "https://example.org/$title" }
+}
+
+/// Ann, with thirty singles, an album that is in the library and others that aren't.
+priv fn ann() -> ownplayer.online.profile.Profile {
+    let long = "This sentence is of a middling length and says a little about what she did. ".repeat(8)
+    let releases: Vec<ownplayer.online.profile.Release> = [release("Unknown Album", "2015-03-01", "Album"), release("Second", "1999-05-02", "Album"), release("Third", "2004", "Album"), release("Hits", "2005", "Compilation")]
+    for i in 10..40u64 { releases.push(release("Single $i", "20$i", "Single")) }
+    ownplayer.online.profile.assemble("ann", "Ann", [
+        ownplayer.online.profile.Part { from: .Wikidata, facts: ownplayer.online.profile.Facts { about: "singer", began: "1970-02-03", ended: "2003-01-01", genres: ["pop"], occupations: ["singer"] } }
+        ownplayer.online.profile.Part { from: .MusicBrainz, releases }
+        ownplayer.online.profile.Part { from: .Wikipedia, page: "https://en.wikipedia.org/wiki/Ann", sections: [ownplayer.online.profile.Section { heading: "Overview", paragraphs: ["Ann (born 1970) sings. $long", "$long", "$long", "$long"] }] }
+    ])
+}
+
+/// Only what moves the page.
+priv fn glide(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Story { step } { a.turn_story(step) }
+    cmds
+}
+
+test "an artist's page is short, and its links lead to the discography and the timeline" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.online.chosen = true
+        r.send(.Open { page: .Story, key: "ann" })
+        hear(mut r, .Profile { artist: "ann", profile: .Found { it: ownplayer.online.gather.Gathered { profile: ann(), picture: "", cut_short: false } } })
+        let s: view StoryView = r.app.story
+        assert s.short.len() == 3 && s.opening.len() == 4 && s.opening[0].starts_with("Ann sings.")
+        assert [m.event.title.clone() for m in s.moments] == ["Born", "Second", "Died", "Third", "Unknown Album"]
+        assert s.shelf is .Albums && r.app.on_show().len() == 3
+        r.send(.Story { step: .Shelve { shelf: .Singles } })
+        assert r.app.on_show().len() == r.app.records_across() * RECORD_ROWS
+        r.send(.Story { step: .AllReleases { on: true } })
+        assert r.app.on_show().len() == 30
+        for size in [(960.0f32, 620.0f32), (1280.0, 800.0)] {
+            r.send(.Resize { w: size.0, h: size.1 })
+            let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+            let shell = ui.FakeShell {}
+            for to in [Part.Discography, .Timeline, .Biography] {
+                r.send(.Story { step: .Jump { to } })
+                for _ in 0..80u64 {
+                    w.invalidate()
+                    let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+                    let _ = r.app.measure_scrolls(mut w)
+                    if !r.app.measure_story(mut w) { break }
+                }
+                let .Some(box) = w.rect_of(story_id()) else { assert false; return }
+                let .Some(there) = w.rect_of(to.id()) else { assert false; return }
+                assert r.app.story.part == to && r.app.story.gliding is .None
+                assert if to is .Timeline { there.y < box.y + box.h - 60.0 } else { std.f32.abs(there.y - box.y) < 16.0 }
+            }
+        }
+    } }
+}
+
+test "covers of what isn't in the library are fetched one at a time" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.online.chosen = true
+        r.send(.Open { page: .Story, key: "ann" })
+        r.app.online.ask = []
+        hear(mut r, .Profile { artist: "ann", profile: .Found { it: ownplayer.online.gather.Gathered { profile: ann(), picture: "", cut_short: false } } })
+        r.send(.Tick)
+        assert r.app.online.ask.len() == 1 && r.app.story.covering == "k:Second"
+        hear(mut r, .Release { key: "k:Second", cover: .Found { it: ownplayer.online.gather.Photo { data: [1], url: "" } } })
+        assert r.app.online.pictures.contains("release:k:Second") && r.app.story.covering == "k:Third"
+        hear(mut r, .Release { key: "k:Third", cover: .Nothing })
+        assert ownplayer.online.store.missed("release", 0)?.contains("k:Third")
+    } }
+}

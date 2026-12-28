@@ -6,6 +6,34 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
+### Added
+
+- Three new visualizers, Silk, Peaks and Bloom, in place of the old ones.
+- A menu behind the three dots on songs and albums, with an editor for the details of one song or a
+  whole album.
+- Artist pages have a discography with covers and a career timeline, with links to each part at the
+  top.
+- A panel for the timing of lyrics, with the download's progress and a slider to move the lyrics.
+- A button at the top right switches between light and dark.
+
+### Changed
+
+- Glacier and Vinyl are the standard themes, and OwnPlayer follows the computer's light or dark mode.
+- Songs that are hard to follow light up only the lines that were heard.
+- The sound map keeps everything but the picked song and its connections blurred, and draws faster.
+- Biographies are shorter, and buttons in song rows say what they do when pointed at.
+- The card with the progress of look-ups folds into a small button.
+
+### Fixed
+
+- A card with a scrollbar could stop the window from taking clicks.
+
+### Known limits
+
+- When MusicBrainz is busy, Deezer fills in the discography and may list an extra edition as an album.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added

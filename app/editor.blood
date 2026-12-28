@@ -1,0 +1,335 @@
+/// The card that changes the details of one song, or of a whole album at once. One song uses the same form as the
+/// Song info page. What is changed is kept in the library beside what the files say.
+namespace ownplayer.app
+
+pub enum EditStep {
+    Song { id: str }
+    Album { key: str }
+    /// Something typed that goes for every song of the album.
+    Shared { nth: u64, text: str }
+    /// Something typed for one song of the album.
+    Number { nth: u64, text: str }
+    Title { nth: u64, text: str }
+    /// Keeps the changes and closes the card, unless something is wrong with them.
+    Save
+    Revert
+    /// A click beside the card. It only closes when nothing would be lost.
+    Away
+    Close
+}
+
+@derive(Copy, Eq, Show)
+pub enum Editing { Nothing, Song, Album }
+
+/// A detail that an album's songs share.
+pub struct Shared {
+    pub field: ownplayer.edits.Field
+    pub was: str
+    pub text: str
+    /// The songs differ. They stay as they are until something is typed.
+    pub mixed: bool
+}
+
+/// A song of the album. `number` and `title` are what was typed, after what they were.
+pub struct AlbumLine { pub id: str, pub had: (str, str), pub number: str, pub title: str }
+
+pub struct AlbumForm {
+    pub shared: Vec<Shared> = []
+    pub lines: Vec<AlbumLine> = []
+    /// Whether some of it was changed by hand before.
+    pub changed: bool = false
+    pub note: str = ""
+    /// The field that is wrong, and the line it is on when it isn't a shared one.
+    pub wrong: Option<(ownplayer.edits.Field, Option<u64>)> = .None
+}
+
+pub struct Editor { pub what: Editing = .Nothing, pub album: AlbumForm = AlbumForm {} }
+
+/// What the songs of an album share, and what the card changes in all.
+const OF_ALBUM: [ownplayer.edits.Field; 4] = [.Album, .Artist, .Genre, .Year]
+const ON_ALBUM: [ownplayer.edits.Field; 6] = [.Album, .Artist, .Genre, .Year, .Title, .Number]
+
+/// More songs than this are no album but the ones that don't say, and only what they share is offered.
+const MOST_LINES: u64 = 100
+
+fn App.on_edit(mut a: App, move step: EditStep) needs { sql.Db } fails { sql.Error } {
+    match move step {
+        .Song { id } => if a.place_of(id) is .Some(_) { a.open_form(id)?; a.editor = Editor { what: .Song } }
+        .Album { key } => a.open_album(key)
+        .Shared { nth, text } => if nth < a.editor.album.shared.len() { a.editor.album.shared[nth].text = move text; a.typed() }
+        .Number { nth, text } => if nth < a.editor.album.lines.len() { a.editor.album.lines[nth].number = move text; a.typed() }
+        .Title { nth, text } => if nth < a.editor.album.lines.len() { a.editor.album.lines[nth].title = move text; a.typed() }
+        .Save => match a.editor.what {
+            .Nothing => {}
+            .Song => {
+                let id = a.online.form.open.id.clone()
+                a.fill_form(.Save)?
+                if a.online.form.open.wrong is .None { a.close_editor(); a.follow_home(id) }
+            }
+            .Album => a.save_album()?
+        }
+        .Revert => match a.editor.what {
+            .Nothing => {}
+            .Song => { let id = a.online.form.open.id.clone(); a.fill_form(.Revert)?; a.follow_home(id) }
+            .Album => a.revert_album()?
+        }
+        .Away => if a.has_typed() {
+            let note = a.theme.tr("Save your changes or cancel first.")
+            if a.editor.what is .Song { a.online.form.open.note = note } else { a.editor.album.note = note }
+        } else { a.close_editor() }
+        .Close => a.close_editor()
+    }
+}
+
+priv fn App.typed(mut a: App) { a.editor.album.note = ""; a.editor.album.wrong = .None }
+
+priv fn App.close_editor(mut a: App) {
+    a.editor = Editor {}
+    a.online.form.open = Form {}
+}
+
+/// Whether closing the card would lose something.
+fn App.has_typed(a: App) -> bool {
+    match a.editor.what {
+        .Nothing => false
+        .Song => {
+            let f: view Form = a.online.form.open
+            let kept = (try a.online.edits.get(f.id)).ok() ?? ownplayer.edits.Edits {}
+            for v in f.values { if v.1 != (kept.get(v.0) ?? value_of(f.before, v.0)) { return true } }
+            false
+        }
+        .Album => {
+            for s in a.editor.album.shared { if s.text != s.was { return true } }
+            for l in a.editor.album.lines { if l.number != l.had.0 || l.title != l.had.1 { return true } }
+            false
+        }
+    }
+}
+
+/// A song that was changed may leave the album, artist, genre or year that is open with nothing in it. Then the page
+/// goes on to where the song is now.
+priv fn App.follow_home(mut a: App, id: str) {
+    if a.at.open.is_empty() || !(a.at.page is .Artists || a.at.page is .Albums || a.at.page is .Genre || a.at.page is .Year) || a.has(a.at.page, a.at.open) { return }
+    let .Some(i) = a.place_of(id) else { return }
+    let to = ""
+    for g in a.groups(a.at.page) { if g.songs.contains(i) { to = g.key.clone(); break } }
+    if to.is_empty() { return }
+    a.at.open = to
+    a.filter()
+}
+
+// A whole album
+
+priv fn App.open_album(mut a: App, key: str) {
+    let ids: Vec<str> = []
+    for g in a.albums { if g.key == key { ids = [a.tracks[i].id.clone() for i in g.songs]; break } }
+    a.fill_album(ids)
+}
+
+priv fn App.fill_album(mut a: App, ids: [str]) {
+    let f = AlbumForm {}
+    let shown: Vec<Vec<(ownplayer.edits.Field, str)>> = []
+    for id in ids {
+        let .Some(i) = a.place_of(id) else { continue }
+        let all = details(a.tracks[i])
+        let (number, title) = (value_of(all, .Number), value_of(all, .Title))
+        f.lines.push(AlbumLine { id: id.clone(), had: (number.clone(), title.clone()), number, title })
+        if (try a.online.edits.get(id)) is .Ok(e) { for x in ON_ALBUM { if e.get(x) is .Some(_) { f.changed = true } } }
+        shown.push(all)
+    }
+    if shown.is_empty() { return }
+    for x in OF_ALBUM {
+        let first = value_of(shown[0], x)
+        let mixed = false
+        for s in shown { if value_of(s, x) != first { mixed = true } }
+        let was = if mixed { "" } else { first }
+        f.shared.push(Shared { field: x, was: was.clone(), text: was, mixed })
+    }
+    a.editor = Editor { what: .Album, album: f }
+}
+
+priv fn details(t: ownplayer.track.Track) -> Vec<(ownplayer.edits.Field, str)> { ownplayer.edits.values(t, ownplayer.extras.Extras {}, ownplayer.edits.Edits {}, "") }
+
+priv fn App.save_album(mut a: App) needs { sql.Db } fails { sql.Error } {
+    let f = a.editor.album.clone()
+    let shared: Vec<(ownplayer.edits.Field, str)> = []
+    for s in f.shared {
+        if s.text.trim() == s.was.trim() { continue }
+        match ownplayer.edits.check(s.field, s.text, a.theme.tongue) {
+            .Ok(clean) => shared.push((s.field, clean))
+            .Err(why) => { a.editor.album.note = why.clone(); a.editor.album.wrong = .Some((s.field, .None)); return }
+        }
+    }
+    let all: Vec<(str, ownplayer.edits.Edits)> = []
+    for n in 0..f.lines.len() {
+        let l: view AlbumLine = f.lines[n]
+        let to = shared.clone()
+        for v in [(ownplayer.edits.Field.Number, l.number.clone(), l.had.0.clone()), (.Title, l.title.clone(), l.had.1.clone())] {
+            if v.1.trim() == v.2.trim() { continue }
+            match ownplayer.edits.check(v.0, v.1, a.theme.tongue) {
+                .Ok(clean) => to.push((v.0, clean))
+                .Err(why) => { a.editor.album.note = why.clone(); a.editor.album.wrong = .Some((v.0, .Some(n))); return }
+            }
+        }
+        let .Some(i) = a.place_of(l.id) else { continue }
+        if to.is_empty() { continue }
+        // Only what differs from the file is kept, as for one song.
+        let filed = details(a.unedited(i))
+        let e = (try a.online.edits.get(l.id)).ok() ?? ownplayer.edits.Edits {}
+        for v in to { if v.1 == value_of(filed, v.0) { e.drop(v.0) } else { e.set(v.0, v.1) } }
+        all.push((l.id.clone(), e))
+    }
+    a.keep_edits(all)?
+    a.close_editor()
+    a.follow_home(f.lines[0].id)
+}
+
+/// Takes back what the card can change. Lyrics and the like stay.
+priv fn App.revert_album(mut a: App) needs { sql.Db } fails { sql.Error } {
+    let ids: Vec<str> = [l.id.clone() for l in a.editor.album.lines]
+    let all: Vec<(str, ownplayer.edits.Edits)> = []
+    for id in ids {
+        if (try a.online.edits.get(id)) is .Ok(had) {
+            let e = had.clone()
+            for x in ON_ALBUM { e.drop(x) }
+            all.push((id.clone(), e))
+        }
+    }
+    a.keep_edits(all)?
+    a.follow_home(ids[0])
+    a.fill_album(ids)
+}
+
+/// Keeps these changes, for all of the songs or, if that fails, none, and shows them everywhere.
+priv fn App.keep_edits(mut a: App, all: [(str, ownplayer.edits.Edits)]) needs { sql.Db } fails { sql.Error } {
+    if all.is_empty() { return }
+    ownplayer.online.store.save_all_edits(all)?
+    for s in all { if s.1.values.is_empty() { let _ = a.online.edits.remove(s.0) } else { let _ = a.online.edits.insert(s.0.clone(), s.1.clone()) } }
+    a.selected = .None
+    a.lay_over()
+    a.check_info()
+}
+
+// The card
+
+const EDITOR_W: f32 = 700.0
+const EDITOR_GAP: f32 = 12.0
+/// Everything on the card but its fields, and the space around it.
+const EDITOR_REST: f32 = 272.0
+const ENTRY_H: f32 = 60.0
+const LINE_H: f32 = 44.0
+
+fn editor(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if a.editor.what is .Nothing { return }
+    let w = std.num.min(a.w - 48.0, EDITOR_W)
+    in_front(mut v, "editor", w, t, .Edit { step: .Away }, .Edit { step: .Away }) { mut v => if a.editor.what is .Song { one_song(a, w - 44.0, t, mut v) } else { one_album(a, w - 44.0, t, mut v) } }
+}
+
+priv fn one_song(a: App, room: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let f: view Form = a.online.form.open
+    let .Some(i) = a.place_of(f.id) else { return }
+    editor_head(a, i, f.get(.Title), f.get(.Artist), t, mut v)
+    let half = (room - EDITOR_GAP) / 2.0
+    let quarter = (room - EDITOR_GAP * 3.0) / 4.0
+    scroller(a, mut v, "fields", ui.Box { w: .Fill, h: .Fixed { pt: std.num.clamp(a.h - EDITOR_REST, 180.0, 560.0) }, gap: 14.0 }, BAR_BESIDE, true) { mut v =>
+        matches(f, t, mut v)
+        song_entries(f, "names", [.Title], room, t, mut v)
+        song_entries(f, "who", [.Artist, .Album], half, t, mut v)
+        song_entries(f, "kind", [.AlbumArtist, .Genre], half, t, mut v)
+        song_entries(f, "numbers", [.Year, .Number, .Disc, .Bpm], quarter, t, mut v)
+        song_entries(f, "more", [.Composer, .Comments], half, t, mut v)
+        lyrics_entry(f, t, mut v)
+        plain_button(mut v, "find_lyrics", t.tr("Find lyrics"), t, form_msg(.FindLyrics))
+        song_entries(f, "ids", [.Recording, .Release], half, t, mut v)
+        song_entries(f, "artist_id", [.MbArtist], half, t, mut v)
+    }
+    editor_foot(f.note, f.wrong is .Some(_), t.tr("Changes stay in OwnPlayer. Your music file isn't touched."), f.changed, t, mut v) { mut v =>
+        pill(mut v, "match", if f.matches is .Looking { t.tr("Asking MusicBrainz") } else { t.tr("Find it on MusicBrainz") }, .None, false, 42.0, t, form_msg(.Match))
+    }
+}
+
+priv fn one_album(a: App, room: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let f: view AlbumForm = a.editor.album
+    let .Some(i) = a.place_of(f.lines[0].id) else { return }
+    editor_head(a, i, f.shared[0].text, t.count(f.lines.len(), "song"), t, mut v)
+    let half = (room - EDITOR_GAP) / 2.0
+    let lines = if f.lines.len() > MOST_LINES { 0 } else { f.lines.len() }
+    let long = (ENTRY_H + 14.0) * 2.0 + if lines == 0 { 0.0 } else { 36.0 + lines.to_f32() * LINE_H }
+    scroller(a, mut v, "fields", ui.Box { w: .Fill, h: .Fixed { pt: std.num.clamp(a.h - EDITOR_REST, 180.0, std.num.min(long, 560.0)) }, gap: 14.0 }, BAR_BESIDE, true) { mut v =>
+        for row in 0..2u64 {
+            v.row_ix(row, ui.Box { w: .Fill, h: .Hug, gap: EDITOR_GAP }) { mut v =>
+                for n in (row * 2)..(row * 2 + 2) {
+                    let s: view Shared = f.shared[n]
+                    let name = t.tr(s.field.label())
+                    entry_box(mut v, s.field.key(), name, if s.mixed { t.tr("Several, left as they are") } else { name }, s.text, half, f.wrong == .Some((s.field, .None)), t, |move text: str| -> Msg { .Edit { step: .Shared { nth: n, text } } })
+                }
+            }
+        }
+        if lines > 0 {
+            v.col("lines", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                words(mut v, "songs", t.tr("Songs"), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+                v.spacer("space", .Fill, .Fixed { pt: 4.0 })
+                for n in 0..lines {
+                    let l: view AlbumLine = f.lines[n]
+                    v.row_ix(n, ui.Box { w: .Fill, h: .Fixed { pt: LINE_H }, gap: 8.0 }) { mut v =>
+                        typing(mut v, "number", t.tr("Track"), l.number, .Fixed { pt: 72.0 }, f.wrong == .Some((.Number, .Some(n))), t, |move text: str| -> Msg { .Edit { step: .Number { nth: n, text } } })
+                        typing(mut v, "title", t.tr("Title"), l.title, .Fill, f.wrong == .Some((.Title, .Some(n))), t, |move text: str| -> Msg { .Edit { step: .Title { nth: n, text } } })
+                    }
+                }
+            }
+        }
+    }
+    editor_foot(f.note, f.wrong is .Some(_), t.tr("Changes stay in OwnPlayer. Your music files aren't touched."), f.changed, t, mut v) { mut _v => }
+}
+
+/// What is being changed, as it will be called.
+priv fn editor_head(a: App, song: u64, title: str, under: str, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 72.0 }, gap: 16.0, align: .Center }) { mut v =>
+        cover(mut v, "cover", a, song, 72.0, 12.0)
+        v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            words(mut v, "what", t.tr("Edit metadata"), .Fill, 13.0, ui.FACE_SEMIBOLD, t.accent_text)
+            words(mut v, "title", title, .Fill, 21.0, ui.FACE_BOLD, t.text)
+            words(mut v, "under", under, .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+        }
+        v.col("corner", ui.Box { w: .Hug, h: .Fill }) { mut v => icon_button(mut v, "close", t.tr("Close"), .Close, 15.0, t.soft, t, .Edit { step: .Close }) }
+    }
+}
+
+/// What there is to say, over the buttons. `extra` puts more of them at the left.
+priv fn editor_foot(note: str, wrong: bool, promise: str, changed: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>, extra: |mut ui.View<Msg>| -> ()) {
+    words(mut v, "note", if note.is_empty() { promise } else { note }, .Fill, 13.0, if note.is_empty() { ui.FACE_REGULAR } else { ui.FACE_SEMIBOLD }, if wrong { t.error } else if note.is_empty() { t.soft } else { t.text })
+    v.row("buttons", ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, gap: 10.0, align: .Center }) { mut v =>
+        extra(mut v)
+        v.spacer("space", .Fill, .Fixed { pt: 1.0 })
+        if changed { pill(mut v, "revert", t.tr("Undo changes"), .None, false, 42.0, t, .Edit { step: .Revert }) }
+        pill(mut v, "cancel", t.tr("Cancel"), .None, false, 42.0, t, .Edit { step: .Close })
+        pill(mut v, "save", t.tr("Save"), .None, true, 42.0, t, .Edit { step: .Save })
+    }
+}
+
+priv fn song_entries(f: Form, key: str, fields: [ownplayer.edits.Field], w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: EDITOR_GAP }) { mut v =>
+        for x in fields { let name = t.tr(x.label()); entry_box(mut v, x.key(), name, name, f.get(x), w, f.wrong == .Some(x), t, |move text: str| -> Msg { form_msg(.Type { field: x, text }) }) }
+    }
+}
+
+/// A field under its name. `empty` shows in it while it is empty.
+priv fn entry_box(mut v: ui.View<Msg>, key: str, name: str, empty: str, value: str, w: f32, bad: bool, t: ownplayer.themes.Theme, send: |move str| -> Msg) {
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0 }) { mut v =>
+        words(mut v, "label", name, .Fill, 13.0, ui.FACE_REGULAR, if bad { t.error } else { t.soft })
+        typing(mut v, "value", empty, value, .Fill, bad, t, send)
+    }
+}
+
+/// A field that saves with Enter. Escape does what a click beside the card does.
+priv fn typing(mut v: ui.View<Msg>, key: str, empty: str, value: str, w: ui.Sizing, bad: bool, t: ownplayer.themes.Theme, send: |move str| -> Msg) {
+    let over = lit(mut v, key)
+    let st = v.style(ui.Style {
+        font: face(13.5, ui.FACE_REGULAR), color: .Some(ownplayer.themes.ink(if value.is_empty() { t.soft } else { t.text }))
+        caret_ink: .Some(ownplayer.themes.ink(t.accent_text)), bg: .Some(ownplayer.themes.ink(t.bar))
+        border_w: 1.0, border: .Some(if bad { ownplayer.themes.ink(t.error) } else { ink_between(t.line, t.soft, over) }), pressed_border: .Some(ownplayer.themes.ink(t.accent)), radius: 12.0, pad: ui.Insets.xy(12.0, 9.0)
+    })
+    v.field(key, empty, value, ui.FieldSpec { w, h: .Fixed { pt: 38.0 }, style: st }, send)
+    v.on_key(.Enter, ui.Mods {}, .Edit { step: .Save })
+    v.on_key(.Escape, ui.Mods {}, .Edit { step: .Away })
+}

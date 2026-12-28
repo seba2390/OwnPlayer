@@ -1,0 +1,17 @@
+/// The line at the top of the window, with the button that goes between light and dark.
+namespace ownplayer.app
+
+const DAY_ICON: f32 = 17.0
+
+fn head(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let room = a.w - SIDE_W
+    // The icon ends where the page does.
+    let off = PAD - DAY_ICON * 0.4
+    let label = if t.dark { t.tr("Switch to light mode") } else { t.tr("Switch to dark mode") }
+    v.stack("head", ui.Box { w: .Fill, h: .Fixed { pt: head_h() } }) { mut v =>
+        v.row("line", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: off, bottom: 4.0 } }) { mut v =>
+            icon_button(mut v, "daylight", label, if t.dark { .Sun } else { .Moon }, DAY_ICON, t.text, t, setting_msg(.ChangeLight))
+        }
+        if v.hover_within(v.scope_id().child("line").child("daylight").child("press")) { hint(mut v, label, "", room - off - DAY_ICON * 0.9, head_h() + 2.0, room - 12.0, t) }
+    }
+}

@@ -1,0 +1,20 @@
+namespace ownplayer.online.digest
+
+test "the brackets behind a name go, and names in brackets stay" {
+    assert without_brackets("Tupac Amaru Shakur ( TOO-pahk shə-KOOR; né Parish Lesane Crooks; June 16, 1971 – September 13, 1996), also known as 2Pac, was a rapper.") == "Tupac Amaru Shakur, also known as 2Pac, was a rapper."
+    assert without_brackets("Björk (born 21 November 1965 (age 61)) is a singer.") == "Björk is a singer."
+    assert without_brackets("Orchestral Manoeuvres in the Dark (OMD) are a band.") == "Orchestral Manoeuvres in the Dark (OMD) are a band."
+    assert without_brackets("They met (in 1999") == "They met (in 1999"
+}
+
+test "the short version is a few whole sentences" {
+    let long = "This sentence is of a middling length and says a little about what they did. "
+    let p = ownplayer.online.profile.Profile { id: "a", name: "A", sections: [
+        ownplayer.online.profile.Section { heading: "Overview", paragraphs: [long.repeat(9), long.repeat(9), long.repeat(9), long.repeat(9)] }
+        ownplayer.online.profile.Section { heading: "Early life", paragraphs: ["More."] }
+    ] }
+    let all = opening(p)
+    let few = short(all)
+    assert all.len() == 4 && few.len() == 3
+    for x in few { assert x.ends_with("did.") && x.char_count() <= FIRST }
+}

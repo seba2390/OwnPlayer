@@ -31,8 +31,24 @@ pub struct Theme {
     pub calm: bool = false
 }
 
-/// `mistral` is the default, and `midnight` its dark counterpart.
+/// The standard light theme and the standard dark one, which the button at the top of the window goes between.
+pub const LIGHT: str = "glacier"
+pub const DARK: str = "vinyl"
+
+/// The first is worn where nothing says otherwise.
 pub const THEMES: [Theme; 10] = [
+    Theme {
+        key: "glacier", name: "Glacier", dark: false
+        page: 0xf8fbfe, side_top: 0xe6f0fa, side_bottom: 0xcfe1f3, bar: 0xe4eef9, hover: 0xeef5fc, selected: 0xd0e3f7
+        line: 0xb9cfe4, text: 0x10202f, soft: 0x46596b
+        accent: 0x1f6fd6, accent_text: 0x134f9e, on_accent: 0xffffff, error: 0xa3180e
+    }
+    Theme {
+        key: "vinyl", name: "Vinyl", dark: true
+        page: 0x1a1412, side_top: 0x2e2019, side_bottom: 0x130e0c, bar: 0x241a16, hover: 0x271d18, selected: 0x432b1c
+        line: 0x41312a, text: 0xf7ece1, soft: 0xc7b09f
+        accent: 0xf0a33e, accent_text: 0xf5b661, on_accent: 0x211200, error: 0xffa08c
+    }
     Theme {
         key: "mistral", name: "Mistral", dark: false
         page: 0xffffff, side_top: 0xfffaeb, side_bottom: 0xfff0c2, bar: 0xfff8e0, hover: 0xfffaeb, selected: 0xfff0c2
@@ -50,12 +66,6 @@ pub const THEMES: [Theme; 10] = [
         page: 0x0d1f26, side_top: 0x17353f, side_bottom: 0x0a181e, bar: 0x112a33, hover: 0x142d37, selected: 0x1b4350
         line: 0x24434e, text: 0xe9f4f4, soft: 0xa3bfc4
         accent: 0x5fd4c4, accent_text: 0x7fe3d5, on_accent: 0x06201d, error: 0xffa99a
-    }
-    Theme {
-        key: "vinyl", name: "Vinyl", dark: true
-        page: 0x1a1412, side_top: 0x2e2019, side_bottom: 0x130e0c, bar: 0x241a16, hover: 0x271d18, selected: 0x432b1c
-        line: 0x41312a, text: 0xf7ece1, soft: 0xc7b09f
-        accent: 0xf0a33e, accent_text: 0xf5b661, on_accent: 0x211200, error: 0xffa08c
     }
     Theme {
         key: "orchard", name: "Orchard", dark: false
@@ -82,12 +92,6 @@ pub const THEMES: [Theme; 10] = [
         accent: 0x1c1c1c, accent_text: 0x161616, on_accent: 0xffffff, error: 0xa3180e
     }
     Theme {
-        key: "glacier", name: "Glacier", dark: false
-        page: 0xf8fbfe, side_top: 0xe6f0fa, side_bottom: 0xcfe1f3, bar: 0xe4eef9, hover: 0xeef5fc, selected: 0xd0e3f7
-        line: 0xb9cfe4, text: 0x10202f, soft: 0x46596b
-        accent: 0x1f6fd6, accent_text: 0x134f9e, on_accent: 0xffffff, error: 0xa3180e
-    }
-    Theme {
         key: "oxblood", name: "Oxblood", dark: true
         page: 0x190b0d, side_top: 0x3d1218, side_bottom: 0x140809, bar: 0x260f13, hover: 0x2a1216, selected: 0x541a23
         line: 0x4a252b, text: 0xfbeeee, soft: 0xd0adb0
@@ -99,6 +103,12 @@ pub const THEMES: [Theme; 10] = [
 pub fn find(key: str) -> Theme {
     for t in THEMES { if t.key == key { return t.clone() } }
     THEMES[0].clone()
+}
+
+/// The key of the theme stored under `key` if it is of that kind, or of the standard one.
+pub fn of_kind(key: str, dark: bool) -> str {
+    let t = find(key)
+    if t.key == key && t.dark == dark { t.key } else if dark { DARK } else { LIGHT }
 }
 
 /// Text in the chosen language: see `ownplayer.words`.

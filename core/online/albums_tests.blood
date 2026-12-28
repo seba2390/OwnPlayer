@@ -43,3 +43,12 @@ test "someone else's album is no match, and silence isn't an answer" {
     }
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([]) } { assert (try facts(ok(), 0)) is .Err(_) }
 }
+
+test "a cover that was only refused doesn't count as missing" {
+    let pages: Vec<(str, u64, str)> = [("https://cdn.org/a.jpg", 403, ""), ("https://itunes.apple.com/", 200, "{\"results\":[]}"), ("https://api.deezer.com/", 200, "{\"data\":[]}")]
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages) } {
+        let a = Album { artist: "2Pac", name: "Better Dayz" }
+        assert (try small_cover(a, "https://cdn.org/a.jpg")) is .Err(_)
+        assert small_cover(a, "")? is .None
+    }
+}

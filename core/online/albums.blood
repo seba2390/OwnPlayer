@@ -32,7 +32,7 @@ pub fn facts(a: Album, since: u64) -> Facts needs { ownplayer.online.web.Web, st
 /// The cover, from the first source whose picture arrives. `known` are addresses that `facts` came across.
 pub fn cover(a: Album, known: [str]) -> Option<Cover> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
     let trouble: Option<ownplayer.online.web.Unreachable> = .None
-    for url in known { if (try ownplayer.online.web.picture(url)) is .Ok(.Some(data)) { return .Some(Cover { data: data.clone(), url: url.clone() }) } }
+    for url in known { if arrives(url, mut trouble) is .Some(c) { return .Some(c) } }
     for source in SOURCES {
         match try { cover_from(source, a)? } {
             .Ok(found) => if found is .Some(c) { return .Some(c) }
@@ -47,27 +47,30 @@ pub fn cover(a: Album, known: [str]) -> Option<Cover> needs { ownplayer.online.w
 pub fn small_cover(a: Album, known: str) -> Option<Cover> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
     // The Cover Art Archive is slow, so it comes last.
     let slow = known.contains("coverartarchive.org")
-    if !known.is_empty() && !slow && (try ownplayer.online.web.picture(known)) is .Ok(.Some(data)) { return .Some(Cover { data: data.clone(), url: known.clone() }) }
     let trouble: Option<ownplayer.online.web.Unreachable> = .None
+    if !known.is_empty() && !slow { if arrives(known, mut trouble) is .Some(c) { return .Some(c) } }
     for source in [Source.Itunes, .Deezer] {
         match try ask(source, a) {
             .Ok(f) => for c in f.covers {
                 // The size is part of the address in both.
                 let url = c.replace("1200x1200bb", "500x500bb").replace("/1000x1000-", "/500x500-")
-                if (try ownplayer.online.web.picture(url)) is .Ok(.Some(data)) { return .Some(Cover { data: data.clone(), url }) }
+                if arrives(url, mut trouble) is .Some(cover) { return .Some(cover) }
             }
             .Err(e) => trouble = .Some(e)
         }
     }
-    if slow {
-        match try ownplayer.online.web.picture(known) {
-            .Ok(.Some(data)) => return .Some(Cover { data, url: known.clone() })
-            .Ok(.None) => {}
-            .Err(e) => trouble = .Some(e)
-        }
-    }
+    if slow { if arrives(known, mut trouble) is .Some(c) { return .Some(c) } }
     if trouble is .Some(e) { fail e }
     .None
+}
+
+/// The picture at `url`. A refusal goes in `trouble`, as the picture may well be there another time.
+priv fn arrives(url: str, mut trouble: Option<ownplayer.online.web.Unreachable>) -> Option<Cover> needs { ownplayer.online.web.Web, std.sys.Clock } {
+    match try ownplayer.online.web.picture(url) {
+        .Ok(.Some(data)) => .Some(Cover { data, url: url.clone() })
+        .Ok(.None) => .None
+        .Err(e) => { trouble = .Some(e); .None }
+    }
 }
 
 priv fn cover_from(source: Source, a: Album) -> Option<Cover> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {

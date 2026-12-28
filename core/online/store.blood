@@ -192,11 +192,22 @@ pub const CUT_SHORT: u64 = 300
 pub fn save_profile(p: ownplayer.online.profile.Profile, cut_short: bool, now: u64) needs { sql.Db } fails { sql.Error } {
     let stale = now + (if cut_short { CUT_SHORT } else if p.is_complete() { 30 * DAY } else { 7 * DAY })
     let text = std.json.encode(p)
+    if cut_short { leave(CUT, p.id, stale)? } else { forget_miss(CUT, p.id)? }
     let _ = sql"INSERT INTO artist_profiles(artist_id, profile, stale_at) VALUES(${p.id}, $text, $stale) ON CONFLICT(artist_id) DO UPDATE SET profile = excluded.profile, stale_at = excluded.stale_at".exec()?
 }
 
-/// The artists whose profile is fresh.
-pub fn with_profile(now: u64) -> Set<str> needs { sql.Db } fails { sql.Error } { keys(sql"SELECT artist_id AS key FROM artist_profiles WHERE stale_at > $now".query_as<KeyRow>()?) }
+/// Has a brief profile completed the next time its artist is opened.
+pub fn complete_later(artist: str) needs { sql.Db } fails { sql.Error } { let _ = sql"UPDATE artist_profiles SET stale_at = 0 WHERE artist_id = $artist".exec()? }
+
+/// The profiles that were cut short, among the look-ups to do again.
+const CUT: str = "cut short"
+
+/// The artists whose profile needs nothing from a pass through the library: all that are kept, but for those that
+/// were cut short and are due. An old one is asked for again when its artist is opened, as asking about everyone
+/// takes many minutes.
+pub fn with_profile(now: u64) -> Set<str> needs { sql.Db } fails { sql.Error } {
+    keys(sql"SELECT artist_id AS key FROM artist_profiles WHERE artist_id NOT IN (SELECT key FROM lookups WHERE kind = $CUT AND again_at <= $now)".query_as<KeyRow>()?)
+}
 
 /// The songs whose lyrics have a time for every word, which is written `<00:12.340>`.
 pub fn with_word_times() -> Set<str> needs { sql.Db } fails { sql.Error } { keys(sql"SELECT track_id AS key FROM song_lyrics WHERE timed LIKE '%<__:__.%'".query_as<KeyRow>()?) }
@@ -228,7 +239,7 @@ pub fn forget_missed(kind: str) needs { sql.Db } fails { sql.Error } { let _ = s
 pub fn forget_miss(kind: str, key: str) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM lookups WHERE kind = $kind AND key = $key".exec()? }
 
 /// Forgets every miss, for looking again on request.
-pub fn forget_misses() needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM lookups".exec()? }
+pub fn forget_misses() needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM lookups WHERE kind != $CUT".exec()? }
 
 // Making room
 

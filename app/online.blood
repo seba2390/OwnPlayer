@@ -645,6 +645,9 @@ fn App.albums_to_date(a: App, gaps: bool, check: bool, now: u64) -> Vec<ownplaye
     let out: Vec<ownplayer.online.worker.AlbumJob> = []
     for j in a.album_jobs() {
         let job = j.clone()
+        // Many bands have an album named after them, so another band's may answer. Its songs then keep the years they have.
+        let own_name = ownplayer.online.text.key(j.album.name) == ownplayer.online.text.key(j.album.artist)
+        job.songs = [s.clone() for s in j.songs if s.year == 0 || !(own_name || a.is_original(s.id))]
         if gaps && !tried.contains(job.key) {
             for s in j.songs {
                 let .Some(i) = a.by_id_now(s.id) else { continue }
@@ -658,6 +661,9 @@ fn App.albums_to_date(a: App, gaps: bool, check: bool, now: u64) -> Vec<ownplaye
     }
     out
 }
+
+/// Whether a file names the year its song first came out in, which nobody then has to be asked about.
+priv fn App.is_original(a: App, id: str) -> bool { if a.by_id_now(id) is .Some(i) { a.filed(i).original } else { false } }
 
 /// Every album once, with all its songs and the years their files have.
 priv fn App.album_jobs(a: App) -> Vec<ownplayer.online.worker.AlbumJob> {
@@ -730,12 +736,13 @@ fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs {
             match profile {
                 .Found { it: got } => {
                     let it = move got
-                    if it.cut_short {
+                    if it.cut_short || it.brief {
                         if ownplayer.online.store.profile(artist, now)? is .Some(old) { it.profile.keep(old.0) }
                         // With these look-ups switched off, only the listener can have asked for it.
-                        it.profile.unfinished = !a.online.is_on(.Details)
+                        it.profile.unfinished = it.cut_short && !a.online.is_on(.Details)
                     }
                     ownplayer.online.store.save_profile(it.profile, it.cut_short, now)?
+                    if it.brief { ownplayer.online.store.complete_later(artist)? }
                     if it.cut_short && a.online.running { a.online.cut_short += 1 }
                     if here { a.online.person.profile = if it.profile.has_story() || !it.profile.releases.is_empty() { .Found { it: it.profile.clone() } } else { .Nothing } }
                 }

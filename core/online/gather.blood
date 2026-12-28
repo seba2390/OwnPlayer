@@ -21,10 +21,11 @@ priv fn hear<T>(mut trouble: Option<ownplayer.online.web.Unreachable>, move got:
 pub fn photo(a: ownplayer.online.artists.Artist, known: str) -> Option<Photo> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
     let trouble: Option<ownplayer.online.web.Unreachable> = .None
     if let_in(mut trouble, known) is .Some(p) { return .Some(p) }
-    let db = hear(mut trouble, try ownplayer.online.audiodb.find(a.lookups), .None)
-    if db is .Some(d) { if let_in(mut trouble, d.picture) is .Some(p) { return .Some(p) } }
     let deezer = hear(mut trouble, try ownplayer.online.deezer.picture_of(a.lookups), .None)
     if deezer is .Some(url) { if let_in(mut trouble, url) is .Some(p) { return .Some(p) } }
+    // TheAudioDB allows fewer questions.
+    let db = hear(mut trouble, try ownplayer.online.audiodb.find(a.lookups), .None)
+    if db is .Some(d) { if let_in(mut trouble, d.picture) is .Some(p) { return .Some(p) } }
     let mbid = hear(mut trouble, try ownplayer.online.musicbrainz.find(a.lookups), "")
     if !mbid.is_empty() {
         match try ownplayer.online.musicbrainz.artist(mbid) {
@@ -88,6 +89,8 @@ pub struct Gathered {
     pub picture: str
     /// Whether some source couldn't be asked, so that asking again soon may find more.
     pub cut_short: bool
+    /// Whether the slowest sources were left out, to be asked when the artist is opened.
+    pub brief: bool = false
 }
 
 /// The full profile. `short` is the biography the library already has. Fails only when nothing could be
@@ -103,30 +106,26 @@ pub fn profile(a: ownplayer.online.artists.Artist, short: str, keys: Keys, tell:
         .Ok(found) => if found[0] is .Some(p) {
             picture = p.picture.clone()
             wikidata = ownplayer.online.wikidata.id_of(p.wikidata)
-            let part = ownplayer.online.profile.Part { from: .Wikipedia, summary: p.bio.clone(), page: p.url.clone(), facts: ownplayer.online.profile.Facts { about: p.about.clone() } }
-            part.links.push(ownplayer.online.profile.Link { label: "Wikipedia", url: p.url.clone() })
-            if p.url.starts_with("https://en.") {
-                part.sections = hear(mut trouble, try ownplayer.online.wikipedia.story(p.title), [])
-            }
-            parts.push(part)
+            parts.push(article(p, mut trouble))
         }
         .Err(e) => trouble = .Some(e)
     }
 
     tell(.Facts)
     let mbid = ""
-    match try ownplayer.online.audiodb.find(a.lookups) {
-        .Ok(.Some(d)) => {
-            mbid = ownplayer.online.musicbrainz.id_of(d.mbid)
-            if picture.is_empty() { picture = d.picture.clone() }
-            let part = d.part()
-            part.releases = hear(mut trouble, try ownplayer.online.audiodb.releases(a.name), [])
-            parts.push(part)
-        }
-        .Ok(.None) => {}
-        .Err(e) => trouble = .Some(e)
-    }
     let facts = add_wikidata(wikidata, mut trouble, mut parts, mut picture)
+    // TheAudioDB allows few questions, so it is only asked for what the others lack: a story, a photo, or who this is.
+    if facts.len() != 1 || picture.is_empty() || !parts.any({ p => !p.sections.is_empty() }) {
+        match try ownplayer.online.audiodb.find(a.lookups) {
+            .Ok(.Some(d)) => {
+                mbid = ownplayer.online.musicbrainz.id_of(d.mbid)
+                if picture.is_empty() { picture = d.picture.clone() }
+                parts.push(d.part())
+            }
+            .Ok(.None) => {}
+            .Err(e) => trouble = .Some(e)
+        }
+    }
     // Wikidata's word on who this is beats TheAudioDB's, and both beat a search by name. Where Wikidata gives several,
     // TheAudioDB's is the artist, and the others are names used beside it.
     if !facts.is_empty() && !facts.contains(mbid) { mbid = facts[0].clone() }
@@ -157,6 +156,52 @@ pub fn profile(a: ownplayer.online.artists.Artist, short: str, keys: Keys, tell:
     if parts.is_empty() { if trouble is .Some(e) { fail e.clone() } }
     if !short.is_empty() { parts.push(ownplayer.online.profile.Part { from: .Library, summary: short.clone() }) }
     Gathered { profile: ownplayer.online.profile.assemble(a.id, a.name, parts), picture, cut_short: trouble is .Some(_) }
+}
+
+/// What Wikipedia has: the summary at `p`, and the whole article.
+priv fn article(p: ownplayer.online.wikipedia.Page, mut trouble: Option<ownplayer.online.web.Unreachable>) -> ownplayer.online.profile.Part needs { ownplayer.online.web.Web, std.sys.Clock } {
+    let part = ownplayer.online.profile.Part { from: .Wikipedia, summary: p.bio.clone(), page: p.url.clone(), facts: ownplayer.online.profile.Facts { about: p.about.clone() } }
+    part.links.push(ownplayer.online.profile.Link { label: "Wikipedia", url: p.url.clone() })
+    if p.url.starts_with("https://en.") { part.sections = hear(mut trouble, try ownplayer.online.wikipedia.story(p.title), []) }
+    part
+}
+
+/// What Wikipedia and Wikidata say of a handful of artists, each asked about all of them at once.
+pub struct Handful { pages: Vec<Option<ownplayer.online.wikipedia.Page>>, entries: Map<str, ownplayer.online.wikidata.Found>, cut_short: bool }
+
+pub fn handful(artists: [ownplayer.online.artists.Artist]) -> Handful needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let pages = ownplayer.online.wikipedia.pages(artists, true)?
+    let trouble: Option<ownplayer.online.web.Unreachable> = .None
+    let ids: Vec<str> = []
+    for p in pages { if p is .Some(it) { let id = ownplayer.online.wikidata.id_of(it.wikidata); if !id.is_empty() { ownplayer.online.text.add_unique(mut ids, id) } } }
+    let entries = hear(mut trouble, try ownplayer.online.wikidata.artists(ids), Map.new())
+    Handful { pages, entries, cut_short: trouble is .Some(_) }
+}
+
+/// The profile of the artist at `i` of a handful, for a pass through the library. MusicBrainz and TheAudioDB are left
+/// out: they allow so few questions that a library would take a quarter of an hour. They are asked when the
+/// artist is opened.
+pub fn brief(a: ownplayer.online.artists.Artist, h: Handful, i: u64, short: str) -> Gathered needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let trouble: Option<ownplayer.online.web.Unreachable> = .None
+    let parts: Vec<ownplayer.online.profile.Part> = []
+    let picture = ""
+    if h.pages[i] is .Some(p) {
+        picture = p.picture.clone()
+        parts.push(article(p, mut trouble))
+        if (try h.entries.get(ownplayer.online.wikidata.id_of(p.wikidata))) is .Ok(w) {
+            if picture.is_empty() { picture = w.picture.clone() }
+            let part = w.part.clone()
+            // Of several, only TheAudioDB can say which one is the artist.
+            if w.mbids.len() == 1 { part.mbid = w.mbids[0].clone() }
+            parts.push(part)
+        }
+    }
+    if hear(mut trouble, try ownplayer.online.deezer.releases(a.lookups), .None) is .Some(d) {
+        parts.push(ownplayer.online.profile.Part { from: .Deezer, page: d.0.clone(), releases: d.1.clone() })
+    }
+    if parts.is_empty() { if trouble is .Some(e) { fail e.clone() } }
+    if !short.is_empty() { parts.push(ownplayer.online.profile.Part { from: .Library, summary: short.clone() }) }
+    Gathered { profile: ownplayer.online.profile.assemble(a.id, a.name, parts), picture, cut_short: h.cut_short || trouble is .Some(_), brief: true }
 }
 
 priv fn has_enough_releases(parts: [ownplayer.online.profile.Part]) -> bool {

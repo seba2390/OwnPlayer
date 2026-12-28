@@ -1,5 +1,5 @@
 /// The genre, year and cover of an album, from iTunes, Deezer and TheAudioDB. TheAudioDB
-/// is there for the albums the other two don't have.
+/// is there for the albums the other two don't have. Deezer goes first, as Apple allows some 20 questions a minute.
 namespace ownplayer.online.albums
 
 /// An album as the library has it.
@@ -49,7 +49,7 @@ pub fn small_cover(a: Album, known: str) -> Option<Cover> needs { ownplayer.onli
     let slow = known.contains("coverartarchive.org")
     let trouble: Option<ownplayer.online.web.Unreachable> = .None
     if !known.is_empty() && !slow { if arrives(known, mut trouble) is .Some(c) { return .Some(c) } }
-    for source in [Source.Itunes, .Deezer] {
+    for source in [Source.Deezer, .Itunes] {
         match try ask(source, a) {
             .Ok(f) => for c in f.covers {
                 // The size is part of the address in both.
@@ -83,7 +83,7 @@ priv fn cover_from(source: Source, a: Album) -> Option<Cover> needs { ownplayer.
 @derive(Copy, Eq)
 priv enum Source { Itunes, Deezer, AudioDb }
 
-const SOURCES: [Source; 3] = [.Itunes, .Deezer, .AudioDb]
+const SOURCES: [Source; 3] = [.Deezer, .Itunes, .AudioDb]
 
 priv fn gather(a: Album, since: u64, enough: Facts -> bool) -> Facts needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
     let all = Facts { year: since }

@@ -32,10 +32,10 @@ test "a profile draws on every source" {
 }
 
 test "one source being down only cuts the profile short" {
-    let pages: Vec<(str, u64, str)> = [(p.0.clone(), if p.0.contains("theaudiodb") { 503u64 } else { p.1 }, p.2.clone()) for p in world()]
+    let pages: Vec<(str, u64, str)> = [(p.0.clone(), if p.0.contains("ws/2/artist") { 503u64 } else { p.1 }, p.2.clone()) for p in world()]
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages) } {
         let g = profile(radiohead(), "", Keys {}, |_s: Stage| {})?
-        assert g.cut_short && g.profile.releases.len() == 2
+        assert g.cut_short && g.profile.sections.len() == 2
     }
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([]) } {
         assert (try profile(radiohead(), "Known.", Keys {}, |_s: Stage| {})) is .Err(_)
@@ -46,11 +46,11 @@ test "a photo falls through to the next source" {
     let picture = ownplayer.online.web.sample_picture()
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([
         ("https://www.theaudiodb.com/", 200, "{\"artists\":[{\"idArtist\":\"1\",\"strArtist\":\"Radiohead\",\"strArtistThumb\":\"https://r2.org/a.jpg\"}]}")
-        ("https://r2.org/a.jpg", 403, ""), ("https://cdn.org/b.jpg", 200, picture)
+        ("https://r2.org/a.jpg", 200, picture), ("https://cdn.org/b.jpg", 403, "")
         ("https://api.deezer.com/", 200, "{\"data\":[{\"name\":\"Radiohead\",\"nb_fan\":3000,\"picture_xl\":\"https://cdn.org/b.jpg\"}]}")
     ]) } {
         let .Some(p) = photo(radiohead(), "")? else { assert false; return }
-        assert p.url == "https://cdn.org/b.jpg"
+        assert p.url == "https://r2.org/a.jpg"
     }
 }
 
@@ -75,5 +75,15 @@ test "an artist whose other names have entries of their own is taken by the main
     ]
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages) } {
         assert profile(radiohead(), "", Keys {}, |_s: Stage| {})?.profile.mbid == MBID
+    }
+}
+
+test "a pass through the library leaves MusicBrainz and TheAudioDB for when the artist is opened" {
+    let pages: Vec<(str, u64, str)> = [(p.0.clone(), p.1, p.2.clone()) for p in world() if !p.0.contains("musicbrainz") && !p.0.contains("theaudiodb")]
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages) } {
+        let some = [radiohead()]
+        let g = brief(some[0], handful(some)?, 0, "")?
+        assert g.brief && !g.cut_short && g.profile.mbid == MBID && g.profile.sections.len() == 2
+        assert g.profile.facts.genres == ["art rock"] && g.profile.members.len() == 2
     }
 }

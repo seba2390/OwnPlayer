@@ -119,3 +119,21 @@ test "a fault of the site's own is not asked about again" {
         assert (try json("https://x.org/a")) is .Err(_) && http.ClientStubCtrl.request_count() == 1
     }
 }
+
+test "an idle request waits until the others are through" {
+    let lanes: Vec<Lane> = []
+    let p = pace_of("musicbrainz.org")
+    assert free_at(lanes, p) == 0
+    for _ in 0..3 { let _ = take_turn(mut lanes, p, false, 0) }
+    assert free_at(lanes, p) == 3_300_000_000 && free_at(lanes, pace_of("api.deezer.com")) == 0
+}
+
+test "the sources with a limit a minute are never asked more often" {
+    for host in ["www.theaudiodb.com", "itunes.apple.com"] {
+        let lanes: Vec<Lane> = []
+        let p = pace_of(host)
+        let within: u64 = 0
+        for _ in 0..40 { if (take_turn(mut lanes, p, false, 0) ?? 0) < 60_000_000_000 { within += 1 } }
+        assert within <= (if host == "itunes.apple.com" { 20u64 } else { 30 })
+    }
+}

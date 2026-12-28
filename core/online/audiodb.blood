@@ -56,27 +56,6 @@ priv fn read(n: std.json.DocNode, at: str) -> Artist {
 /// Unknown years come as 0.
 priv fn year(s: str) -> str { let y = ownplayer.track.parse_year(s); if y == 0 { "" } else { "$y" } }
 
-pub fn releases(name: str) -> Vec<ownplayer.online.profile.Release> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
-    let doc = ownplayer.online.web.json(ownplayer.online.text.url("$API/searchalbum.php", [("s", name.clone())]))?
-    let n = doc.root()
-    let want = ownplayer.online.text.key(name)
-    let out: Vec<ownplayer.online.profile.Release> = []
-    for i in 0..ownplayer.online.json.count(n, "album") {
-        let at = "album.$i"
-        let title = ownplayer.online.json.text(n, "$at.strAlbum")
-        if title.is_empty() || ownplayer.online.text.key(ownplayer.online.json.text(n, "$at.strArtist")) != want { continue }
-        let id = ownplayer.online.json.text(n, "$at.idAlbum")
-        let kind = ownplayer.online.json.text(n, "$at.strReleaseFormat")
-        out.push(ownplayer.online.profile.Release {
-            key: "audiodb:$id", title, kind: if kind == "EP" || kind == "Single" { kind } else { "Album" }
-            date: year(ownplayer.online.json.text(n, "$at.intYearReleased"))
-            page: "https://www.theaudiodb.com/album/$id", cover: ownplayer.online.json.text(n, "$at.strAlbumThumb")
-        })
-    }
-    out.sort_by(|a: ownplayer.online.profile.Release, b: ownplayer.online.profile.Release| -> Ordering { a.date.cmp(b.date) })
-    out
-}
-
 pub fn Artist.part(a: Artist) -> ownplayer.online.profile.Part {
     ownplayer.online.profile.Part {
         from: .AudioDb, mbid: a.mbid.clone(), summary: ownplayer.online.bio.short(a.bio), sections: story(a.bio), page: a.page()

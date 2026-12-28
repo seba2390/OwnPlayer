@@ -36,8 +36,18 @@ test "pictures, biographies and profiles are kept" {
         let p = ownplayer.online.profile.assemble("low", "Low", [])
         save_profile(p, false, 1_000)?
         assert profile("low", 1_000)? == .Some((p.clone(), false))
-        assert profile("low", 1_000 + 7 * DAY)? == .Some((p, true))
-        assert with_profile(1_000)?.contains("low")
+        assert profile("low", 1_000 + 7 * DAY)? == .Some((p.clone(), true))
+        // A pass leaves an old one alone, and does one again that was cut short.
+        assert with_profile(1_000 + 400 * DAY)?.contains("low")
+        save_profile(p, true, 1_000)?
+        forget_misses()?
+        assert with_profile(1_000)?.contains("low") && !with_profile(1_000 + CUT_SHORT)?.contains("low")
+        save_profile(p, false, 1_000)?
+        assert with_profile(1_000 + CUT_SHORT)?.contains("low")
+        // A brief one is due when its artist is opened, and not before.
+        complete_later("low")?
+        let .Some(brief) = profile("low", 1_000)? else { assert false; return }
+        assert brief.1 && with_profile(1_000)?.contains("low")
     }
 }
 

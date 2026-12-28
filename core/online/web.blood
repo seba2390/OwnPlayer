@@ -8,6 +8,8 @@ pub struct Ask {
     pub timeout_ms: u64 = 8_000
     /// The listener waits for it, so it goes before what the library pass has lined up.
     pub urgent: bool = false
+    /// Nobody waits for it, so it goes after everything else that the source is asked.
+    pub idle: bool = false
 }
 
 pub struct Answer {
@@ -111,7 +113,11 @@ priv fn pace_of(host: str) -> Pace {
     if host.ends_with(".wikipedia.org") || host.ends_with(".wikidata.org") { return Pace { name: "wikimedia", gap_ms: 350 } }
     // LRCLIB allows some 90 requests a minute, and asks for 200 ms between two.
     if host == "lrclib.net" { return Pace { name: host.clone(), gap_ms: 750, at_once: 8, apart_ms: 200 } }
-    Pace { name: host.clone(), gap_ms: match host { "musicbrainz.org" => 1_100, "api.discogs.com" => 2_500, "api.deezer.com" => 120, "itunes.apple.com" => 300, "music.163.com" => 100, "unison.betterlyrics.org" => 120, "upload.wikimedia.org" => 250, _ => 25 } }
+    // Apple allows some 20 a minute.
+    if host == "itunes.apple.com" { return Pace { name: host.clone(), gap_ms: 4_000, at_once: 5, apart_ms: 200 } }
+    // TheAudioDB allows 30 a minute, and turns everything away for a minute after that.
+    if host == "www.theaudiodb.com" { return Pace { name: host.clone(), gap_ms: 2_500, at_once: 6, apart_ms: 100 } }
+    Pace { name: host.clone(), gap_ms: match host { "musicbrainz.org" => 1_100, "api.discogs.com" => 2_500, "api.deezer.com" => 120, "music.163.com" => 100, "unison.betterlyrics.org" => 120, "upload.wikimedia.org" => 250, _ => 25 } }
 }
 
 /// Spaces out the requests to each host, and stops asking one that keeps failing.
@@ -122,6 +128,14 @@ pub layer Web.Paced: Web needs { Web, std.sys.Clock } {
     fn get(ask: Ask) -> Answer fails { Unreachable } {
         let host = host_of(ask.url)
         let pace = pace_of(host)
+        // Others may keep a source busy for minutes, but not for ever.
+        for _ in 0..IDLE_TRIES {
+            if !ask.idle || ask.urgent { break }
+            let now = std.sys.Clock.now()
+            let free = std.sync.Mutex.with(lanes) { mut all: Vec<Lane> => free_at(all, pace) }
+            if free <= now { break }
+            std.sys.Clock.sleep(std.time.nanos(std.num.min(free - now, IDLE_NS)))
+        }
         let now = std.sys.Clock.now()
         let turn = std.sync.Mutex.with(lanes) { mut all: Vec<Lane> => take_turn(mut all, pace, ask.urgent, now) }
         let .Some(start) = turn else { fail Unreachable { why: "$host is not answering", gone: true } }
@@ -138,6 +152,22 @@ pub layer Web.Paced: Web needs { Web, std.sys.Clock } {
 /// Marks every request as one that the listener waits for.
 pub layer Web.Urgent: Web needs { Web } {
     fn get(ask: Ask) -> Answer fails { Unreachable } { Web.get(Ask { urgent: true, ..ask.clone() })? }
+}
+
+/// Marks every request as one that nobody waits for, such as those for news and suggestions. Provide it around
+/// that work, as `Web.Urgent` is around the listener's own questions.
+pub layer Web.Idle: Web needs { Web } {
+    fn get(ask: Ask) -> Answer fails { Unreachable } { Web.get(Ask { idle: true, ..ask.clone() })? }
+}
+
+/// How often an idle request looks whether its source has nothing else to do, and the longest it waits between.
+const IDLE_TRIES: u64 = 300
+const IDLE_NS: u64 = 1_000_000_000
+
+/// When a source has answered all that is lined up, with the pause it wants after that.
+priv fn free_at(all: [Lane], pace: Pace) -> u64 {
+    for l in all { if l.name == pace.name { return std.num.max(l.next, l.rest_until) } }
+    0
 }
 
 priv fn drop_lanes(move lanes: std.sync.Mutex<Vec<Lane>>) { let _ = std.sync.Mutex.into_inner(move lanes) }

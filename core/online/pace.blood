@@ -7,7 +7,7 @@ pub struct Leg { pub step: ownplayer.online.worker.Step, pub total: u64, pub don
 /// What one look-up usually takes, with several running at once and each source asked at its own pace. They
 /// are from a pass through 808 songs on a Mac, where lyrics came at a hundred songs a minute.
 pub fn usual_ms(s: ownplayer.online.worker.Step) -> u64 {
-    match s { .Facts => 500, .Photos => 500, .Bios => 200, .Covers => 300, .Lyrics => 550, .Profiles => 5_000, .DeepBios => 4_000, .Fixes => 200 }
+    match s { .Facts => 500, .Photos => 500, .Bios => 200, .Covers => 300, .Lyrics => 550, .Profiles => 700, .DeepBios => 4_000, .Fixes => 200 }
 }
 
 /// Look-ups after which what they took counts as much as what they usually take. The first ones all start at

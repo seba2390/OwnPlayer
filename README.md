@@ -16,8 +16,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/midnight-albums.png">
-  <img src="docs/screenshots/mistral-albums.png" alt="The albums page, with the playback bar below">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/vinyl-albums.png">
+  <img src="docs/screenshots/glacier-albums.png" alt="The albums page, with the playback bar below">
 </picture>
 
 Point OwnPlayer at your music folders. It scans them, fills in covers, lyrics and artist
@@ -36,9 +36,9 @@ of memory while playing (measured on an M1 Pro), however long the song.
 
 <table>
   <tr>
-    <td width="33%" align="center" valign="top"><img src="docs/screenshots/midnight-visualizer.png" alt="Full-screen player"><br><sub>Lyrics and visualizer</sub></td>
-    <td width="33%" align="center" valign="top"><img src="docs/screenshots/mistral-map.png" alt="Sound map"><br><sub>Sound map</sub></td>
-    <td width="33%" align="center" valign="top"><img src="docs/screenshots/mistral-themes.png" alt="Theme settings"><br><sub>Themes</sub></td>
+    <td width="33%" align="center" valign="top"><img src="docs/screenshots/vinyl-visualizer.png" alt="Full-screen player"><br><sub>Lyrics and visualizer</sub></td>
+    <td width="33%" align="center" valign="top"><img src="docs/screenshots/glacier-map.png" alt="Sound map"><br><sub>Sound map</sub></td>
+    <td width="33%" align="center" valign="top"><img src="docs/screenshots/glacier-themes.png" alt="Theme settings"><br><sub>Themes</sub></td>
   </tr>
 </table>
 

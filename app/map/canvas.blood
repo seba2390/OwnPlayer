@@ -16,9 +16,10 @@ fn map_canvas(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     v.stack("map", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: clip }) { mut v =>
         let size = ui.Size { w, h }
         let f = a.focus(t, mut v)
+        let points = [a.map.camera.show(n.x, n.y) for n in a.map.graph.nodes]
         // The song in focus, its links and the songs they lead to go over everything else.
-        let (far, near) = song_dots(a, f, t, w, h)
-        let (faint, bright) = link_lines(a, f, t, w, h)
+        let (far, near) = song_dots(a, f, t, w, h, points)
+        let (faint, bright) = link_lines(a, f, t, w, h, points)
         if std.os.target() is .Windows { faint.truncate(MOST_ON_WINDOWS.saturating_sub(far.len() + near.len() + bright.len())) }
         faint.reverse()
         strokes(mut v, "links", faint, size)
@@ -70,26 +71,36 @@ fn strokes(mut v: ui.View<Msg>, name: str, all: [Stroke], size: ui.Size) {
 }
 
 /// All links but those that stand out, strongest first, and then those.
-priv fn link_lines(a: App, f: Focus, t: ownplayer.themes.Theme, w: f32, h: f32) -> (Vec<Stroke>, Vec<Stroke>) {
+fn link_lines(a: App, f: Focus, t: ownplayer.themes.Theme, w: f32, h: f32, points: [(f32, f32)]) -> (Vec<Stroke>, Vec<Stroke>) {
     let near: Vec<Stroke> = []
     let far: Vec<Stroke> = []
-    let nodes: view Vec<ownplayer.graph.Node> = a.map.graph.nodes
-    let bright = ownplayer.themes.ink(t.accent)
+    // Draw the focused links separately so the background can stop at its limit.
+    if f.glow > 0.0 && f.on is .Some(n) {
+        let ink = ownplayer.themes.ink(t.accent).with_alpha(f.glow)
+        for (_, i) in a.map.links[n] {
+            let e: view ownplayer.graph.Edge = a.map.graph.edges[i]
+            let (ax, ay) = points[e.a]
+            let (bx, by) = points[e.b]
+            if outside(ax, ay, bx, by, w, h) { continue }
+            in_pieces(mut near, Stroke { ax, ay, bx, by, width: 1.2 + 2.2 * e.similarity.to_f32(), ink }, w, h)
+        }
+    }
     let soft = ownplayer.themes.ink(t.soft)
     let hazy = hazy_link(t.dark)
     let close = if a.map.camera.scale >= SLEEVE_SCALE { sleeve_r(a.map.camera.scale) } else { 0.0 }
+    let focus = if f.glow > 0.0 { f.on ?? std.u64.MAX } else { std.u64.MAX }
     let drawn: u64 = 0
     for e in a.map.graph.edges {
-        let lit = f.glow > 0.0 && (f.on == .Some(e.a) || f.on == .Some(e.b))
-        if !lit && f.haze == 1.0 && drawn >= MOST_HAZY_LINKS { continue }
-        let (ax, ay) = a.map.camera.show(nodes[e.a].x, nodes[e.a].y)
-        let (bx, by) = a.map.camera.show(nodes[e.b].x, nodes[e.b].y)
-        if std.num.max(ax, bx) < 0.0 || std.num.min(ax, bx) > w || std.num.max(ay, by) < 0.0 || std.num.min(ay, by) > h { continue }
-        // Up close many only pass through on their way between songs out of sight, which is no more than clutter behind the haze.
-        if !lit && f.haze == 1.0 && close > 0.0 && !within(ax, ay, w, h) && !within(bx, by, w, h) { continue }
-        let strength = e.similarity.to_f32()
-        if lit { in_pieces(mut near, Stroke { ax, ay, bx, by, width: 1.2 + 2.2 * strength, ink: bright.with_alpha(f.glow) }, w, h) }
+        if f.haze == 1.0 && drawn >= MOST_HAZY_LINKS { break }
+        let lit = focus == e.a || focus == e.b
         if lit && f.haze == 1.0 { continue }
+        let (ax, ay) = points[e.a]
+        let (bx, by) = points[e.b]
+        // Up close many only pass through on their way between songs out of sight, which is no more than clutter behind the haze.
+        if f.haze == 1.0 && close > 0.0 {
+            if !within(ax, ay, w, h) && !within(bx, by, w, h) { continue }
+        } else if outside(ax, ay, bx, by, w, h) { continue }
+        let strength = e.similarity.to_f32()
         drawn += 1
         let width = 0.4 + strength
         if lit || f.haze == 0.0 { in_pieces(mut far, Stroke { ax, ay, bx, by, width, ink: soft.with_alpha(PLAIN_LINK * (1.0 - f.haze)) }, w, h); continue }
@@ -109,6 +120,10 @@ const PLAIN_LINK: f32 = 0.42
 
 priv fn within(x: f32, y: f32, w: f32, h: f32) -> bool { x >= 0.0 && y >= 0.0 && x <= w && y <= h }
 
+priv fn outside(ax: f32, ay: f32, bx: f32, by: f32, w: f32, h: f32) -> bool {
+    (ax < 0.0 && bx < 0.0) || (ax > w && bx > w) || (ay < 0.0 && by < 0.0) || (ay > h && by > h)
+}
+
 /// About how many points across the box around a piece of a slanting line is. Windows draws only so many strokes.
 const PIECE: f32 = 30.0
 const PIECE_ON_WINDOWS: f32 = 150.0
@@ -117,6 +132,14 @@ const PIECE_ON_WINDOWS: f32 = 150.0
 /// which for a long slanting line is most of the map, and a map has many of those. Cut up, they take a fraction.
 fn in_pieces(mut out: Vec<Stroke>, line: Stroke, w: f32, h: f32) {
     let (dx, dy) = (line.bx - line.ax, line.by - line.ay)
+    let piece = if std.os.target() is .Windows { PIECE_ON_WINDOWS } else { PIECE }
+    let side = std.f32.sqrt(std.f32.abs(dx * dy))
+    // Where faint pieces overlapped there would be a dot, and where solid ones just met, a gap.
+    let caps = if line.ink.a >= 1.0 { ui.CAP_ROUND } else { 0u32 }
+    if side <= piece && within(line.ax, line.ay, w, h) && within(line.bx, line.by, w, h) {
+        out.push(Stroke { caps, ..line })
+        return
+    }
     // The part of it from `from` to `to` is inside, with room for its width.
     let (from, to): (f32, f32) = (0.0, 1.0)
     let room = line.width
@@ -127,10 +150,7 @@ fn in_pieces(mut out: Vec<Stroke>, line: Stroke, w: f32, h: f32) {
         to = std.num.min(to, std.num.max(one, other))
     }
     if from >= to { return }
-    let side = std.f32.sqrt(std.f32.abs(dx * dy)) * (to - from)
-    let count = std.num.clamp(std.f32.ceil(side / if std.os.target() is .Windows { PIECE_ON_WINDOWS } else { PIECE }), 1.0, 64.0)
-    // Where faint pieces overlapped there would be a dot, and where solid ones just met, a gap.
-    let caps = if line.ink.a >= 1.0 { ui.CAP_ROUND } else { 0u32 }
+    let count = std.num.clamp(std.f32.ceil(side * (to - from) / piece), 1.0, 64.0)
     for i in 0..count.to_u64() {
         let (p, q) = (from + (to - from) * i.to_f32() / count, from + (to - from) * (i.to_f32() + 1.0) / count)
         out.push(Stroke { ax: line.ax + dx * p, ay: line.ay + dy * p, bx: line.ax + dx * q, by: line.ay + dy * q, caps, ..line })
@@ -139,7 +159,7 @@ fn in_pieces(mut out: Vec<Stroke>, line: Stroke, w: f32, h: f32) {
 
 /// Songs that don't stand out, and then those that do. Each is a dot on a slightly larger one in
 /// the page's color, which keeps it clear of the links.
-priv fn song_dots(a: App, f: Focus, t: ownplayer.themes.Theme, w: f32, h: f32) -> (Vec<Stroke>, Vec<Stroke>) {
+priv fn song_dots(a: App, f: Focus, t: ownplayer.themes.Theme, w: f32, h: f32, points: [(f32, f32)]) -> (Vec<Stroke>, Vec<Stroke>) {
     let nodes: view Vec<ownplayer.graph.Node> = a.map.graph.nodes
     let playing = a.playing_node()
     let page = ownplayer.themes.ink(t.page)
@@ -152,7 +172,7 @@ priv fn song_dots(a: App, f: Focus, t: ownplayer.themes.Theme, w: f32, h: f32) -
     let chosen = a.chosen_node()
     for i in [playing, chosen, f.on] { if i is .Some(n) { order.push(n) } }
     for i in order {
-        let (x, y) = a.map.camera.show(nodes[i].x, nodes[i].y)
+        let (x, y) = points[i]
         let special = chosen == .Some(i) || playing == .Some(i)
         let r = reach(a, i, nodes[i], special)
         let edge = r * (1.0 + soft.spread) + 2.0

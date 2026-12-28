@@ -266,12 +266,14 @@ pub fn Graph.find(g: Graph, id: str) -> Option<u64> {
     .None
 }
 
-/// Every song linked to node `at`, closest first: its place, and the place of its edge.
-pub fn Graph.neighbors(g: Graph, at: u64) -> Vec<(u64, u64)> {
-    let out: Vec<(u64, u64)> = []
+/// Orders edges strongest first and indexes both ends by node, keeping that order.
+pub fn Graph.index_links(mut g: Graph) -> Vec<Vec<(u64, u64)>> {
+    g.edges.sort_by(|x: Edge, y: Edge| -> Ordering { y.similarity.cmp(x.similarity) })
+    let out: Vec<Vec<(u64, u64)>> = [[] for _ in 0..g.nodes.len()]
     for i in 0..g.edges.len() {
-        if g.edges[i].a == at { out.push((g.edges[i].b, i)) } else if g.edges[i].b == at { out.push((g.edges[i].a, i)) }
+        let e: view Edge = g.edges[i]
+        out[e.a].push((e.b, i))
+        out[e.b].push((e.a, i))
     }
-    out.sort_by(|x: (u64, u64), y: (u64, u64)| -> Ordering { g.edges[y.1].similarity.cmp(g.edges[x.1].similarity) })
     out
 }

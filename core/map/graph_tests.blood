@@ -55,7 +55,16 @@ test "tags alone make a map before anything has been heard" {
         for i in 0..list.len() { list[i].vector = []; list[i].tags = [] }
         let g = build(list)
         assert g.nodes.len() == 40 && !g.edges.is_empty()
-        for (other, _) in g.neighbors(0) { assert list[other].genre == "rock" }
+        let links = g.index_links()
+        for (other, _) in links[0] { assert list[other].genre == "rock" }
+        for i in 0..links.len() {
+            let previous = std.f64.INFINITY
+            for (other, edge) in links[i] {
+                assert links[other].contains((i, edge))
+                assert g.edges[edge].similarity <= previous
+                previous = g.edges[edge].similarity
+            }
+        }
     }
 }
 

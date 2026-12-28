@@ -38,6 +38,8 @@ pub struct Sign { pub x: f32, pub y: f32, pub group: u64 }
 pub struct SoundMap {
     /// Its links are in order, strongest first.
     pub graph: ownplayer.graph.Graph = ownplayer.graph.Graph {}
+    /// For each song, its neighbours and their edge indices, in the same order.
+    links: Vec<Vec<(u64, u64)>> = []
     pub signs: Vec<Sign> = []
     pub camera: ownplayer.camera.Camera = ownplayer.camera.Camera {}
     pub hovered: Option<u64> = .None
@@ -143,7 +145,7 @@ pub fn App.neighbors(a: App, id: str) -> Vec<Neighbor> {
     let .Some(own) = a.place_of(id) else { return out }
     let label = a.label_of(own)
     let variety = ownplayer.graph.Variety {}
-    for (other, edge) in a.map.graph.neighbors(node) {
+    for (other, edge) in a.map.links[node] {
         if out.len() == CLOSEST { break }
         let .Some(i) = a.place_of(a.map.graph.nodes[other].id) else { continue }
         if !variety.admits(label.kin(a.label_of(i))) { continue }

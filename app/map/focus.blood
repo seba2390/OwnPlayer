@@ -45,7 +45,7 @@ fn App.focus_at(a: App, haze: f32) -> Focus {
     let .Some(n) = on else { return Focus {} }
     let linked: Vec<bool> = Vec.filled(a.map.graph.nodes.len(), false)
     linked[n] = true
-    for (other, _) in a.map.graph.neighbors(n) { linked[other] = true }
+    for (other, _) in a.map.links[n] { linked[other] = true }
     let gone = ui.clamp01(haze)
     Focus { on, haze: gone, glow: if now is .Some(_) { 1.0 } else { gone }, linked }
 }

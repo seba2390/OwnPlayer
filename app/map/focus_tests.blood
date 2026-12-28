@@ -59,6 +59,23 @@ test "the song under the pointer, or else the chosen one, and those linked to it
     } }
 }
 
+test "the last song's links stay bright beyond the limit on background links" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        ownplayer.store.save([song("Song $i", "Ann") for i in 0..1_000])?
+        let r = rig()?
+        defer r.close()
+        r.spread()
+        let last = r.app.map.graph.nodes.len() - 1
+        r.map(.Hover { node: .Some(last) })
+        let f = r.app.focus_at(1.0)
+        let points = [(i.to_f32(), 10.0f32) for i in 0..last + 1]
+        let (far, near) = link_lines(r.app, f, r.app.theme, 1200.0, 20.0, points)
+        assert far.len() == MOST_HAZY_LINKS && near.len() == 5
+        for s in near { assert s.bx == last.to_f32() && f.haze_on(s.ax.to_u64()) == 0.0 }
+    } }
+}
+
 /// How large the box around a line is.
 priv fn around(s: Stroke) -> f32 { (std.f32.abs(s.bx - s.ax) + s.width) * (std.f32.abs(s.by - s.ay) + s.width) }
 

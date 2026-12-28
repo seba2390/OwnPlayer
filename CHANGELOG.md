@@ -22,6 +22,7 @@ All notable changes to OwnPlayer are listed here. The format follows
 ### Fixed
 
 - Details about an artist that were cut short are asked for again when the page is opened later.
+- Pointing at songs on a large sound map is faster, both up close and from afar.
 
 ### Known limits
 

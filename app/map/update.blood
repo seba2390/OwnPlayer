@@ -113,7 +113,7 @@ fn App.step(mut a: App, farthest: bool) {
     if nodes.is_empty() { return }
     let to: u64 = 0
     if a.chosen_node() is .Some(node) {
-        let linked = a.map.graph.neighbors(node)
+        let linked: view Vec<(u64, u64)> = a.map.links[node]
         if linked.is_empty() { return }
         to = if farthest { linked[linked.len() - 1].0 } else { linked[0].0 }
     } else {
@@ -209,7 +209,7 @@ fn App.hear_map(mut a: App, move news: ownplayer.listen.News) needs { sql.Db } f
             a.map.hovered = .None
             a.map.last = .None
             a.map.graph = move graph
-            a.map.graph.edges.sort_by(|x: ownplayer.graph.Edge, y: ownplayer.graph.Edge| -> Ordering { y.similarity.cmp(x.similarity) })
+            a.map.links = a.map.graph.index_links()
             a.map.signs = signs(a.map.graph)
             if !a.map.moved { a.fit_map() } else {
                 // Songs have moved, so the view follows the chosen one.

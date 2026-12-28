@@ -1,0 +1,21 @@
+/// How loud each song is, kept so that it is measured only once.
+namespace ownplayer.levels
+
+pub const TABLE: str = """
+CREATE TABLE loudness (track_id TEXT PRIMARY KEY, source_size INTEGER NOT NULL, lufs REAL NOT NULL, peak REAL NOT NULL);
+"""
+
+@derive(sql.Row)
+priv struct Row { track_id: str, lufs: f64, peak: f64 }
+
+/// Every song that was measured, by its id. One whose file changed since is left out.
+pub fn load() -> Map<str, ownplayer.loudness.Loudness> needs { sql.Db } fails { sql.Error } {
+    let out: Map<str, ownplayer.loudness.Loudness> = Map.new()
+    let rows = sql"SELECT l.track_id, l.lufs, l.peak FROM loudness l JOIN tracks t ON t.id = l.track_id WHERE l.source_size = t.file_size".query_as<Row>()?
+    for r in move rows { let _ = out.insert(r.track_id, ownplayer.loudness.Loudness { lufs: r.lufs, peak: r.peak }) }
+    out
+}
+
+pub fn save(track: str, size: u64, l: ownplayer.loudness.Loudness) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO loudness(track_id, source_size, lufs, peak) VALUES($track, $size, ${l.lufs}, ${l.peak}) ON CONFLICT(track_id) DO UPDATE SET source_size = excluded.source_size, lufs = excluded.lufs, peak = excluded.peak".exec()?
+}

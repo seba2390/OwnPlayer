@@ -231,17 +231,22 @@ fn beside_timing(
     let folder = timing_folder(app.home)
     let words = std.sync.Channel.new<ownplayer.timing.worker.Job>(0)
     let sketch = std.sync.Channel.new<ownplayer.worker.SketchJob>(0)
+    let gauge = std.sync.Channel.new<ownplayer.worker.GaugeJob>(0)
     scope {
         let timing = fork { ownplayer.timing.worker.worker(folder, words, news) }
         let sketching = fork { ownplayer.worker.sketcher(sketch, news) }
-        run(mut app, decode, scan, news, quick, passes, orders, hear, arrange, words, sketch, wanted, made)
-        if app.timing.is_busy() || app.waves.is_busy() { ownplayer.output.AudioOut.close(); std.sys.Process.exit(0) }
+        let gauging = fork { ownplayer.worker.gauger(gauge, news) }
+        run(mut app, decode, scan, news, quick, passes, orders, hear, arrange, words, sketch, gauge, wanted, made)
+        if app.timing.is_busy() || app.waves.is_busy() || app.evenness.is_busy() { ownplayer.output.AudioOut.close(); std.sys.Process.exit(0) }
         words.close()
         sketch.close()
+        gauge.close()
         std.tasks.Task.join_ok(move timing)
         std.tasks.Task.join_ok(move sketching)
+        std.tasks.Task.join_ok(move gauging)
     }
     std.sync.Channel.release(move sketch)
+    std.sync.Channel.release(move gauge)
     std.sync.Channel.release(move words)
 }
 
@@ -270,6 +275,7 @@ fn run(
     arrange: std.sync.Channel<ownplayer.listen.Job>,
     words: std.sync.Channel<ownplayer.timing.worker.Job>,
     sketch: std.sync.Channel<ownplayer.worker.SketchJob>,
+    gauge: std.sync.Channel<ownplayer.worker.GaugeJob>,
     wanted: std.sync.Channel<ownplayer.artwork.Job>,
     made: std.sync.Channel<ownplayer.artwork.Made>,
 ) needs { ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System } {
@@ -306,6 +312,7 @@ fn run(
         app.send_online(quick, passes, orders)
         for job in move app.timing.take_jobs() { let _ = words.send(move job) }
         for job in move app.waves.take_jobs() { let _ = sketch.send(move job) }
+        for job in move app.evenness.take_jobs() { let _ = gauge.send(move job) }
         errands(mut app, r.window_handle(.Main))
         if app.watches_system() && std.sys.Clock.now().saturating_sub(asked) > ownplayer.system.ask_every_ns() {
             asked = std.sys.Clock.now()

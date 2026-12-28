@@ -36,3 +36,17 @@ test "a folder that can't be reached keeps its songs, however few they are" {
         assert end == .Some(.Remove { ids: [] })
     }
 }
+
+test "a song is measured to its end, one that can't be read is told of, and a closed worker stops" {
+    provide { std.sys.MemFs, ownplayer.clips.ForeignClips.Missing } {
+        let _ = ownplayer.wav.tape("/a.wav", 44_100, [0.25 * std.f32.sin((i / 2).to_f32() * 0.1425) for i in 0..176_400])?
+        std.sys.write_text("/b.mp3", "12345")?
+        let jobs = std.sync.Channel.new<GaugeJob>(0)
+        let l = gauge(GaugeJob { id: "a", path: "/a.wav", duration_ms: 2000 }, jobs) ?? ownplayer.loudness.Loudness { lufs: 0.0, peak: 0.0 }
+        assert std.f64.abs(l.lufs + 12.04) < 0.15 && std.f64.abs(l.peak - 0.25) < 0.001
+        assert gauge(GaugeJob { id: "b", path: "/b.mp3", duration_ms: 2000 }, jobs) is .None
+        jobs.close()
+        assert gauge(GaugeJob { id: "a", path: "/a.wav", duration_ms: 2000 }, jobs) is .None
+        std.sync.Channel.release(move jobs)
+    }
+}

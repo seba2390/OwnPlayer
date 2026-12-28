@@ -1,0 +1,22 @@
+namespace ownplayer.levels
+
+test "a song's loudness is kept until its file changes or it leaves" {
+    provide { std.sys.Clock.Fixed } { provide { sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        let song = ownplayer.track.from_file("/a.mp3", 5, ownplayer.track.Tags { title: "A", duration_ms: 1000 })
+        ownplayer.store.save([song.clone()])?
+        let l = ownplayer.loudness.Loudness { lufs: -9.5, peak: 0.98 }
+        save(song.id, 5, ownplayer.loudness.Loudness { lufs: -1.0, peak: 0.1 })?
+        save(song.id, 5, l)?
+        assert load()?.get(song.id)? == l
+        song.size = 6
+        ownplayer.store.save([song.clone()])?
+        assert load()?.is_empty()
+        song.size = 5
+        ownplayer.store.save([song.clone()])?
+        assert load()?.len() == 1
+        ownplayer.store.remove([song.id.clone()])?
+        ownplayer.store.save([song])?
+        assert load()?.is_empty()
+    } }
+}

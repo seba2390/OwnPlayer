@@ -1,0 +1,151 @@
+/// How loud a song sounds, measured the way radio stations do it (ITU-R BS.1770, EBU R128): the ear's
+/// sensitivity is weighed in, and silence and quiet passages don't pull the result down.
+namespace ownplayer.loudness
+
+/// The level every song is brought to, in LUFS.
+pub const TARGET: f64 = -16.0
+/// How close to full scale the highest sample may come when a song is turned up, in decibels.
+const HEADROOM_DB: f64 = -1.0
+/// The most a song is turned up or down.
+const MOST_UP_DB: f64 = 12.0
+const MOST_DOWN_DB: f64 = -24.0
+/// Anything quieter than this is silence.
+const SILENCE: f64 = -70.0
+
+/// `lufs` is the loudness of the whole song, and `peak` its highest sample, where 1 is full scale.
+@derive(Copy, Eq, Show)
+pub struct Loudness { pub lufs: f64, pub peak: f64 }
+
+/// A second-order filter with its memory for both channels.
+@derive(Copy)
+priv struct Stage {
+    b0: f64 = 1.0
+    b1: f64 = 0.0
+    b2: f64 = 0.0
+    a1: f64 = 0.0
+    a2: f64 = 0.0
+}
+
+/// The parts of a song that were heard so far. Feed it with `take`, and ask `result` at the end.
+pub struct Meter {
+    /// The head's effect on high tones, and the ear's deafness to the deepest.
+    priv shelf: Stage
+    priv floor: Stage
+    /// Two values for each filter and channel.
+    priv memory: [f64; 8] = [0.0; 8]
+    /// Frames in a tenth of a second, those so far in this one, and their energy.
+    priv tenth: u64
+    priv filled: u64 = 0
+    priv sum: f64 = 0.0
+    /// The mean energy of each tenth of a second.
+    priv tenths: Vec<f64> = []
+    priv peak: f64 = 0.0
+}
+
+pub fn Meter.new(rate: u32) -> Meter { Meter { shelf: shelf(rate.to_f64()), floor: floor(rate.to_f64()), tenth: std.num.max(rate.to_u64() / 10, 1) } }
+
+// The standard gives its filters for 48 kHz only. These are the same curves for any rate.
+
+priv fn shelf(rate: f64) -> Stage {
+    let hz: f64 = 1681.974450955533
+    if hz * 2.0 >= rate { return Stage {} }
+    let k = std.f64.tan(std.f64.PI * hz / rate)
+    let q = 0.7071752369554196
+    let high = std.f64.pow(10.0, 3.999843853973347 / 20.0)
+    let mid = std.f64.pow(high, 0.4996667741545416)
+    let a0 = 1.0 + k / q + k * k
+    Stage {
+        b0: (high + mid * k / q + k * k) / a0, b1: 2.0 * (k * k - high) / a0, b2: (high - mid * k / q + k * k) / a0
+        a1: 2.0 * (k * k - 1.0) / a0, a2: (1.0 - k / q + k * k) / a0
+    }
+}
+
+priv fn floor(rate: f64) -> Stage {
+    let hz: f64 = 38.13547087602444
+    if hz * 2.0 >= rate { return Stage {} }
+    let k = std.f64.tan(std.f64.PI * hz / rate)
+    let q = 0.5003270373238773
+    let a0 = 1.0 + k / q + k * k
+    Stage { b0: 1.0, b1: -2.0, b2: 1.0, a1: 2.0 * (k * k - 1.0) / a0, a2: (1.0 - k / q + k * k) / a0 }
+}
+
+/// Listens to the next interleaved stereo samples.
+pub fn Meter.take(mut m: Meter, samples: [f32]) {
+    let (s, f) = (m.shelf, m.floor)
+    // Worked on beside the meter, which is several times faster.
+    let z = m.memory
+    let (sum, filled, peak) = (m.sum, m.filled, m.peak)
+    let i: u64 = 0
+    while i + 1 < samples.len() {
+        for side in 0..2u64 {
+            let x = samples[i + side].to_f64()
+            peak = std.num.max(peak, std.f64.abs(x))
+            let at = side * 4
+            let y = s.b0 * x + z[at]
+            z[at] = s.b1 * x - s.a1 * y + z[at + 1]
+            z[at + 1] = s.b2 * x - s.a2 * y
+            let w = f.b0 * y + z[at + 2]
+            z[at + 2] = f.b1 * y - f.a1 * w + z[at + 3]
+            z[at + 3] = f.b2 * y - f.a2 * w
+            sum += w * w
+        }
+        filled += 1
+        if filled == m.tenth {
+            m.tenths.push(sum / m.tenth.to_f64())
+            sum = 0.0
+            filled = 0
+        }
+        i += 2
+    }
+    m.memory = z
+    m.sum = sum
+    m.filled = filled
+    m.peak = peak
+}
+
+/// What all of it comes to. A song of less than 0.4 seconds counts as silence.
+pub fn Meter.result(m: Meter) -> Loudness {
+    // Blocks of 0.4 seconds, a new one every tenth.
+    let blocks: Vec<f64> = []
+    for i in 3..std.num.max(m.tenths.len(), 3) { blocks.push((m.tenths[i - 3] + m.tenths[i - 2] + m.tenths[i - 1] + m.tenths[i]) / 4.0) }
+    // Silence is left out first, and then whatever is much quieter than the rest.
+    let heard = mean_above(blocks, energy(SILENCE))
+    let lufs = if heard <= 0.0 { SILENCE } else { level(mean_above(blocks, heard * 0.1)) }
+    Loudness { lufs: std.num.max(lufs, SILENCE), peak: m.peak }
+}
+
+/// The mean of the values above `least`, or 0 when there are none.
+priv fn mean_above(all: [f64], least: f64) -> f64 {
+    let sum: f64 = 0.0
+    let n: u64 = 0
+    for v in all { if v > least { sum += v; n += 1 } }
+    if n == 0 { 0.0 } else { sum / n.to_f64() }
+}
+
+priv fn level(energy: f64) -> f64 { 10.0 * std.f64.log10(std.num.max(energy, 1e-12)) - 0.691 }
+priv fn energy(lufs: f64) -> f64 { std.f64.pow(10.0, (lufs + 0.691) / 10.0) }
+
+/// The loudness of songs played as one, such as an album. Each comes with its length.
+pub fn together(songs: [(Loudness, u64)]) -> Option<Loudness> {
+    let (sum, length, peak): (f64, f64, f64) = (0.0, 0.0, 0.0)
+    for (one, ms) in songs {
+        peak = std.num.max(peak, one.peak)
+        if one.lufs <= SILENCE { continue }
+        sum += energy(one.lufs) * ms.to_f64()
+        length += ms.to_f64()
+    }
+    if length <= 0.0 { return .None }
+    .Some(Loudness { lufs: level(sum / length), peak })
+}
+
+/// How many decibels to turn it up or down by. It is never turned up so far that its highest sample would be cut
+/// off, so a song that is quiet but for a few loud places may stay a little below the rest. `boost_db` is what the
+/// equalizer adds where it adds the most, and takes from the room there is.
+pub fn Loudness.gain_db(l: Loudness, boost_db: f64 = 0.0) -> f64 {
+    if l.lufs <= SILENCE || l.peak <= 0.0 { return 0.0 }
+    let room = std.num.max(HEADROOM_DB - 20.0 * std.f64.log10(l.peak) - boost_db, 0.0)
+    std.num.clamp(std.num.min(TARGET - l.lufs, room), MOST_DOWN_DB, MOST_UP_DB)
+}
+
+/// Decibels as a factor for samples.
+pub fn factor(db: f64) -> f32 { std.f64.pow(10.0, db / 20.0).to_f32() }

@@ -52,6 +52,6 @@ fn App.tune(mut a: App, move step: Tuning) needs { sql.Db, ownplayer.output.Audi
             }
         }
     }
-    if a.player.equalizer != a.presets.now { a.player.equalize(a.presets.now)? }
+    if a.player.equalizer != a.presets.now { a.player.equalize(a.presets.now)?; a.level_again() }
     if settled { a.presets.store()? }
 }

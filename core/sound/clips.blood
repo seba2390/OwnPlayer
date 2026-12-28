@@ -11,10 +11,15 @@ pub struct Plan { pub rate: u32, pub samples: u64, pub starts: Vec<f64> }
 /// Formats with no Blood decoder yet. Returns the stretches one after another, padded with silence.
 pub shareable service ForeignClips {
     fn read(path: str, plan: Plan) -> Vec<f32> fails { ownplayer.media.Error }
+    /// Interleaved stereo at `rate`, `seconds` of it from `start` on. Shorter where the song ends, and then nothing.
+    fn stereo(path: str, rate: u32, start: u64, seconds: u64) -> Vec<f32> fails { ownplayer.media.Error }
 }
 
 pub layer ForeignClips.Missing: ForeignClips {
     fn read(path: str, _plan: Plan) -> Vec<f32> fails { ownplayer.media.Error } {
+        fail .Unsupported { detail: "no decoder for ${ownplayer.track.extension(path)}" }
+    }
+    fn stereo(path: str, _rate: u32, _start: u64, _seconds: u64) -> Vec<f32> fails { ownplayer.media.Error } {
         fail .Unsupported { detail: "no decoder for ${ownplayer.track.extension(path)}" }
     }
 }

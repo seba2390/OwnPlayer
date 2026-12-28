@@ -13,6 +13,11 @@ pub layer ForeignClips.Ffmpeg(move ffmpeg: str): ForeignClips needs { std.sys.Pr
         while out.len() < plan.samples * plan.starts.len() { out.push(0.0) }
         out
     }
+    fn stereo(path: str, rate: u32, start: u64, seconds: u64) -> Vec<f32> fails { ownplayer.media.Error } {
+        let args: Vec<str> = ["-nostdin", "-v", "error", "-ss", "$start", "-t", "$seconds", "-i", "file:$path", "-vn"]
+        for a in ["-ac", "2", "-ar", "$rate", "-acodec", "pcm_f32le", "-f", "f32le", "pipe:1"] { args.push(a.clone()) }
+        ownplayer.onnx.floats(pipe(ffmpeg, args, seconds * rate.to_u64() * 8)?)
+    }
 }
 
 /// Each stretch is its own input, so ffmpeg can seek in it.

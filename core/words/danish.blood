@@ -2,7 +2,7 @@
 /// `{1}` and `{2}` are where values go, and may change places.
 namespace ownplayer.words.danish
 
-pub const TEXTS: [(str, str); 665] = [
+pub const TEXTS: [(str, str); 667] = [
     ("A Chinese streaming service that knows much music from everywhere.", "En kinesisk streamingtjeneste, der kender meget musik fra hele verden.")
     ("A few lines about each artist", "Et par linjer om hver kunstner")
     ("A few lines about each artist.", "Et par linjer om hver kunstner.")
@@ -131,6 +131,7 @@ pub const TEXTS: [(str, str); 665] = [
     ("Edit metadata", "Rediger metadata")
     ("Edit the whole album", "Rediger hele albummet")
     ("Equalizer", "Equalizer")
+    ("Even volume between songs", "Jævn lydstyrke mellem sange")
     ("Every song has it now.", "Alle sange har det nu.")
     ("Every song has this filled in.", "Det er udfyldt for alle sange.")
     ("Every word is timed", "Alle ord er tidsat")
@@ -522,6 +523,7 @@ pub const TEXTS: [(str, str); 665] = [
     ("Try again", "Prøv igen")
     ("Turn on", "Slå til")
     ("Turns off zooming, sliding and ripples.", "Slår zoom, glid og krusninger fra.")
+    ("Turns quiet songs up and loud ones down. An album played from its own page keeps its quiet and loud songs.", "Skruer op for stille sange og ned for høje. Et album, der afspilles fra sin egen side, beholder sine stille og høje sange.")
     ("Type", "Type")
     ("Type the folder's full path, from the top of the disk.", "Skriv mappens fulde sti, fra toppen af disken.")
     ("USB", "USB")

@@ -57,7 +57,7 @@ replaced; see [docs/COMPONENTS.md](docs/COMPONENTS.md).
 
 Tests sit beside the code they test, in `*_tests.blood`.
 
-A song is opened in a worker, and then read and decoded from disk as it plays; `core/tape.blood` is what the player reads from. Unpacking MP3s and drawing the waveform happen in that worker too, and scanning has a worker of its own, so neither holds up the window or the other. The window's thread owns the database and keeps the sound card fed.
+A song is opened in a worker, and then read and decoded from disk as it plays; `core/tape.blood` is what the player reads from. Unpacking MP3s and drawing the waveform happen in that worker too, and scanning has a worker of its own, so neither holds up the window or the other. How loud each song is (`core/loudness.blood`) is measured in one more worker, once the scan and the waveforms are done; `app/evenness.blood` decides the level each song is played at. The window's thread owns the database and keeps the sound card fed.
 
 The sound map starts when its page is first opened, and has more workers of its own: up to eight listen to a song each, leaving two processors free, and one arranges the map. To change its look, see the constants and colours in `app/map/canvas.blood`; everything else comes from the theme.
 

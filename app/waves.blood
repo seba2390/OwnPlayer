@@ -61,7 +61,7 @@ fn App.make_ready(a: App, id: str, decode: std.sync.Channel<ownplayer.worker.Dec
     if a.playing_id() == .Some(id.clone()) || a.player.loading is .Some(_) { return }
     let .Some(s) = a.track(id) else { return }
     if s.duration_ms > LONGEST_AHEAD_MS { return }
-    let _ = decode.send(ownplayer.worker.DecodeJob { id: id.clone(), path: s.path.clone(), play: false, draw: !a.waves.known.contains(id) })
+    let _ = decode.send(ownplayer.worker.DecodeJob { id: id.clone(), path: s.path.clone(), play: false, draw: !a.waves.known.contains(id), gauge: a.prefs.even && !a.evenness.known.contains(id) })
 }
 
 /// The song that follows when nobody chooses another.

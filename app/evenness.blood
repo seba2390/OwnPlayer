@@ -1,0 +1,104 @@
+/// Even volume: every song is brought to the same loudness as it plays. Songs are measured in the background, one
+/// at a time and only once the waveforms are done, so nothing else has to wait for it. The files stay as they are.
+namespace ownplayer.app
+
+pub struct Evenness {
+    /// By song, what was measured.
+    pub known: Map<str, ownplayer.loudness.Loudness> = Map.new()
+    /// The album that was put on as a whole. Its songs keep the differences they were made with.
+    whole: Option<str> = .None
+    /// Still to be measured, the next one last. Made anew when `changed`.
+    waiting: Vec<str> = []
+    changed: bool = true
+    /// Songs that are with the worker, or that it could not read.
+    out: Set<str> = Set.new()
+    failed: Set<str> = Set.new()
+    jobs: Vec<ownplayer.worker.GaugeJob> = []
+}
+
+/// How many songs the worker has at once, so it isn't idle until the next tick.
+const GAUGES: u64 = 4
+
+pub fn Evenness.take_jobs(mut e: Evenness) -> Vec<ownplayer.worker.GaugeJob> { std.mem.take(mut e.jobs) }
+pub fn Evenness.is_busy(e: Evenness) -> bool { !e.out.is_empty() }
+
+/// Notes whether `songs` are all from one album before they are played.
+fn App.note_album(mut a: App, songs: [u64]) {
+    a.evenness.whole = .None
+    let .Some(first) = a.album_key(songs[0]) else { return }
+    for i in songs { if a.album_key(i) != .Some(first.clone()) { return } }
+    a.evenness.whole = .Some(first)
+}
+
+/// The album of a song that says which one it is on.
+priv fn App.album_key(a: App, song: u64) -> Option<str> {
+    if a.tracks[song].album == ownplayer.track.UNKNOWN_ALBUM || song >= a.on_album.len() { return .None }
+    .Some(a.albums[a.on_album[song]].key.clone())
+}
+
+/// What to multiply a song's samples by.
+fn App.level_of(a: App, id: str) -> f32 {
+    if !a.prefs.even { return 1.0 }
+    let .Some(i) = a.place_of(id) else { return 1.0 }
+    let boost = ownplayer.equalizer.most_db(a.presets.now).to_f64()
+    if a.evenness.whole is .Some(key) && !a.player.queue.shuffle && a.album_key(i) == .Some(key.clone()) {
+        let songs: Vec<(ownplayer.loudness.Loudness, u64)> = []
+        for k in a.albums[a.on_album[i]].songs {
+            if (try a.evenness.known.get(a.tracks[k].id)) is .Ok(l) { songs.push((l, a.tracks[k].duration_ms)) }
+        }
+        if ownplayer.loudness.together(songs) is .Some(l) { return ownplayer.loudness.factor(l.gain_db(boost)) }
+    }
+    let db = if (try a.evenness.known.get(id)) is .Ok(l) { l.gain_db(boost) } else { a.usual_gain(boost) }
+    ownplayer.loudness.factor(db)
+}
+
+/// What most songs here need. It does for a song that isn't measured yet, so that it doesn't stand out.
+priv fn App.usual_gain(a: App, boost: f64) -> f64 {
+    let all: Vec<f64> = []
+    for t in a.tracks { if (try a.evenness.known.get(t.id)) is .Ok(l) { all.push(l.gain_db(boost)) } }
+    if all.is_empty() { return 0.0 }
+    all.sort_by(|x: f64, y: f64| -> Ordering { if x < y { .Less } else if x > y { .Greater } else { .Equal } })
+    all[all.len() / 2]
+}
+
+/// Brings the song that plays to the level it should have now.
+fn App.level_again(mut a: App) { if a.playing_id() is .Some(id) { let level = a.level_of(id); a.player.glide_to(level) } }
+
+/// A song was measured, or can't be.
+fn App.hear_loudness(mut a: App, id: str, found: Option<ownplayer.loudness.Loudness>) needs { sql.Db } fails { sql.Error } {
+    let _ = a.evenness.out.remove(id)
+    let .Some(l) = found else { let _ = a.evenness.failed.insert(id.clone()); return }
+    let .Some(i) = a.place_of(id) else { return }
+    ownplayer.levels.save(id, a.tracks[i].size, l)?
+    let _ = a.evenness.known.insert(id.clone(), l)
+    if a.playing_id() == .Some(id.clone()) { a.level_again() }
+}
+
+/// A song's file changed, so what was measured no longer holds.
+fn App.forget_loudness(mut a: App, id: str) {
+    a.evenness.changed = true
+    let _ = a.evenness.known.remove(id)
+    let _ = a.evenness.failed.remove(id)
+}
+
+/// Gives the worker its next songs, those played last first.
+fn App.tend_loudness(mut a: App) {
+    if !a.prefs.even || a.scanning is .Some(_) || a.is_starting() || a.evenness.out.len() >= GAUGES { return }
+    if a.waves.changed || !a.waves.waiting.is_empty() || a.waves.is_busy() { return }
+    if a.evenness.waiting.is_empty() && a.evenness.changed {
+        a.evenness.changed = false
+        let all: Vec<(u64, str)> = [(t.played, t.id.clone()) for t in a.tracks if a.is_unmeasured(t)]
+        all.sort_by { x, y => x.0.cmp(y.0) }
+        a.evenness.waiting = [x.1.clone() for x in all]
+    }
+    while a.evenness.out.len() < GAUGES && move (try a.evenness.waiting.pop()) is .Ok(id) {
+        let .Some(i) = a.place_of(id) else { continue }
+        if !a.is_unmeasured(a.tracks[i]) { continue }
+        a.evenness.jobs.push(ownplayer.worker.GaugeJob { id: id.clone(), path: a.tracks[i].path.clone(), duration_ms: a.tracks[i].duration_ms })
+        let _ = a.evenness.out.insert(id)
+    }
+}
+
+priv fn App.is_unmeasured(a: App, s: ownplayer.track.Track) -> bool {
+    s.duration_ms > 0 && !a.evenness.known.contains(s.id) && !a.evenness.failed.contains(s.id) && !a.evenness.out.contains(s.id)
+}

@@ -79,6 +79,14 @@ pub fn response_db(s: Settings, hz: f32) -> f32 {
     total.to_f32()
 }
 
+/// How many decibels louder the tones come out that it raises the most, or 0 when it raises none.
+pub fn most_db(s: Settings) -> f32 {
+    if s.is_flat() { return 0.0 }
+    let most: f32 = 0.0
+    for c in CENTRES_HZ { for by in [0.7071f32, 1.0] { most = std.num.max(most, response_db(s, c * by)) } }
+    most
+}
+
 /// The squared size of `c0 + c1 z^-1 + c2 z^-2` at angle `w`.
 priv fn power(c0: f64, c1: f64, c2: f64, w: f64) -> f64 {
     let re = c0 + c1 * std.f64.cos(w) + c2 * std.f64.cos(2.0 * w)

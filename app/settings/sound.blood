@@ -5,6 +5,7 @@ fn sound(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     outputs(a, t, mut v)
     card_title(mut v, "mix_title", t.tr("How it sounds"), t)
     plate(mut v, "mix", t) { mut v =>
+        switch_row(mut v, "even", t.tr("Even volume between songs"), t.tr("Turns quiet songs up and loud ones down. An album played from its own page keeps its quiet and loud songs."), a.prefs.even, true, t, .Even { on: !a.prefs.even })
         setting(mut v, "equalizer", t.tr("Equalizer"), t.tr("It opens over the player, also with the button at the bottom right."), true, t) { mut v =>
             plain_button(mut v, "open", t.tr("Open"), t, .Equalize { step: .Show { on: true } })
             toggle(mut v, "switch", t.tr("Equalizer"), a.presets.now.on, t, .Equalize { step: .Switch })

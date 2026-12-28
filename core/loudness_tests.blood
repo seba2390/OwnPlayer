@@ -1,0 +1,62 @@
+/// The measuring against the values the standards ask for, and what comes of it.
+namespace ownplayer.loudness
+
+/// A stereo tone with its top at `db`, and then `more` of other loudness: seconds and decibels.
+fn heard(rate: u32, hz: f64, parts: [(u64, f64)]) -> Loudness {
+    let m = Meter.new(rate)
+    let i: u64 = 0
+    for (seconds, db) in parts {
+        let top = std.f64.pow(10.0, db / 20.0)
+        let some: Vec<f32> = []
+        for _ in 0..(seconds * rate.to_u64()) {
+            let x = (top * std.f64.sin(2.0 * std.f64.PI * hz * i.to_f64() / rate.to_f64())).to_f32()
+            some.push(x)
+            some.push(x)
+            i += 1
+        }
+        m.take(some)
+    }
+    m.result()
+}
+
+fn near(a: f64, b: f64, by: f64) -> bool { std.f64.abs(a - b) <= by }
+
+test "tones measure what EBU Tech 3341 says, at every usual rate" {
+    for rate in [44_100u32, 48_000, 96_000] {
+        // The first four cases of the standard, a tenth as long.
+        assert near(heard(rate, 1000.0, [(2, -23.0)]).lufs, -23.0, 0.1)
+        assert near(heard(rate, 1000.0, [(2, -33.0)]).lufs, -33.0, 0.1)
+    }
+    assert near(heard(48_000, 1000.0, [(2, -36.0), (20, -23.0), (2, -36.0)]).lufs, -23.0, 0.1)
+    assert near(heard(48_000, 1000.0, [(1, -72.0), (2, -36.0), (20, -23.0), (2, -36.0), (1, -72.0)]).lufs, -23.0, 0.1)
+    // A deep tone sounds quieter than it is.
+    assert heard(48_000, 30.0, [(2, -23.0)]).lufs < -25.0
+}
+
+test "a loud song is turned down and a quiet one up, but never so far that it is cut off" {
+    assert near(Loudness { lufs: -8.0, peak: 1.0 }.gain_db(), -8.0, 0.001)
+    assert near(Loudness { lufs: -22.0, peak: 0.1 }.gain_db(), 6.0, 0.001)
+    for peak in [0.2f64, 0.5, 0.8, 0.95, 1.0] {
+        for lufs in [-6.0f64, -14.0, -20.0, -30.0, -45.0] {
+            let up = Loudness { lufs, peak }.gain_db()
+            assert up <= MOST_UP_DB && (up <= 0.0 || peak * factor(up).to_f64() <= 0.8914)
+        }
+    }
+    // What the equalizer adds takes from the room, and never turns a song down.
+    let quiet = Loudness { lufs: -30.0, peak: 0.25 }
+    assert near(quiet.gain_db() - quiet.gain_db(5.0), 5.0, 0.001) && quiet.gain_db(24.0) == 0.0
+}
+
+test "silence, and a song that is hardly there, are left as they are" {
+    for l in [heard(44_100, 1000.0, []), heard(44_100, 1000.0, [(1, -90.0)])] { assert l.lufs == SILENCE && l.gain_db() == 0.0 }
+    assert together([(Loudness { lufs: SILENCE, peak: 0.0 }, 1000)]) is .None && together([]) is .None
+}
+
+test "an album is as loud as its songs are together, and long ones count more" {
+    let loud = Loudness { lufs: -10.0, peak: 0.9 }
+    let quiet = Loudness { lufs: -30.0, peak: 0.2 }
+    let .Some(both) = together([(loud, 1000), (quiet, 1000)]) else { assert false; return }
+    assert near(both.lufs, -12.97, 0.02) && both.peak == 0.9
+    let .Some(more) = together([(loud, 1000), (quiet, 9000)]) else { assert false; return }
+    assert more.lufs < both.lufs
+}

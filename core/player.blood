@@ -17,11 +17,17 @@ const START_MS: u64 = 1000
 /// How much of what was heard is kept for `heard`, in frames.
 const KEPT_FRAMES: u64 = 4096
 
+/// The most the level changes from one `pump` to the next, about 0.4 decibels, so that it is never heard as a jump.
+const GLIDE: f32 = 1.05
+
 pub struct Player {
     pub queue: ownplayer.queue.Queue = ownplayer.queue.Queue {}
     pub volume: f32 = 0.8
     pub balance: f32 = 0.0
     pub muted: bool = false
+    /// What the song's samples are multiplied by to be as loud as the others, and how far that has come.
+    priv level: f32 = 1.0
+    priv level_now: f32 = 1.0
     pub playing: bool = false
     pub equalizer: ownplayer.equalizer.Settings = ownplayer.equalizer.Settings {}
     /// Whether the equalizer is on screen.
@@ -113,6 +119,7 @@ pub fn Player.lose_output(mut p: Player) {
 /// Tops up the device. Returns true once the track has played to its end, or breaks off with `trouble`.
 pub fn Player.pump(mut p: Player) -> bool needs { ownplayer.output.AudioOut, std.sys.Fs } {
     if !p.ready { return false }
+    p.glide()
     let total = p.frames()
     if !p.feed(if p.tuning { p.ahead(TUNING_LEAD_MS) } else { total }) { return true }
     p.playing && p.next >= total && p.at_frame() >= total
@@ -272,5 +279,17 @@ pub fn Player.toggle_mute(mut p: Player) needs { ownplayer.output.AudioOut } {
 }
 
 priv fn Player.apply_mix(p: Player) needs { ownplayer.output.AudioOut } {
-    ownplayer.output.AudioOut.set_mix(ownplayer.output.mix_for(p.volume, p.balance, p.muted))
+    ownplayer.output.AudioOut.set_mix(ownplayer.output.mix_for(p.volume, p.balance, p.muted).scaled(p.level_now))
+}
+
+/// Sets the level for a song that is about to start.
+pub fn Player.start_at(mut p: Player, level: f32) { p.level = level; p.level_now = level }
+
+/// Takes the song that plays to another level, a little with every `pump`.
+pub fn Player.glide_to(mut p: Player, level: f32) { p.level = level }
+
+priv fn Player.glide(mut p: Player) needs { ownplayer.output.AudioOut } {
+    if p.level_now == p.level { return }
+    p.level_now = std.num.clamp(p.level, p.level_now / GLIDE, p.level_now * GLIDE)
+    p.apply_mix()
 }

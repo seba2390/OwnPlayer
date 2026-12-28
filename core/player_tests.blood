@@ -6,6 +6,8 @@ service Card {
     fn advance(frames: u64)
     fn opened() -> Vec<u32>
     fn unplug()
+    /// How loud the left channel goes out.
+    fn left() -> f32
 }
 
 struct CardState {
@@ -14,6 +16,7 @@ struct CardState {
     running: bool = false
     opened: Vec<u32> = []
     lost: bool = false
+    left: f32 = 0.0
 }
 
 /// The pretend device buffer, in frames.
@@ -32,6 +35,7 @@ layer FakeCard: Card, ownplayer.output.AudioOut {
     }
     fn opened() -> Vec<u32> { state.with { mut s => s.opened.clone() } }
     fn unplug() { state.with { mut s => s.lost = true } }
+    fn left() -> f32 { state.with { mut s => s.left } }
     fn open(rate: u32) fails { ownplayer.output.Error } { state.with { mut s => s.opened.push(rate); s.queued = 0; s.played = 0; s.running = false; s.lost = false } }
     fn write(samples: [f32]) -> u64 {
         state.with { mut s =>
@@ -42,7 +46,7 @@ layer FakeCard: Card, ownplayer.output.AudioOut {
     }
     fn played() -> u64 { state.with { mut s => s.played } }
     fn delay_ms() -> u64 { 200 }
-    fn set_mix(_mix: ownplayer.output.Mix) {}
+    fn set_mix(mix: ownplayer.output.Mix) { state.with { mut s => s.left = mix.ll } }
     fn set_running(running: bool) fails { ownplayer.output.Error } { state.with { mut s => s.running = running } }
     fn flush() fails { ownplayer.output.Error } { state.with { mut s => s.queued = 0; s.played = 0 } }
     fn outputs() -> Vec<ownplayer.output.Output> { [] }
@@ -212,5 +216,33 @@ test "a file that goes away breaks the song off and says so" {
         let after = p.queue.finished(0)
         assert p.follow(after)? == .Some("b")
         assert p.loaded("b", tone(1000, 100))? && p.trouble is .None
+    }
+}
+
+test "a song starts at its level, and goes to another without a jump" {
+    provide { FakeCard, std.sys.MemFs } {
+        let p = Player.new()
+        p.volume = 0.5
+        let step = p.queue.play_from(ids(["a"]), 0)
+        let _ = p.follow(step)?
+        p.start_at(0.4)
+        let _ = p.loaded("a", tone(1000, 50_000)?)?
+        assert std.f32.abs(Card.left() - 0.2) < 0.0001
+        p.glide_to(0.8)
+        let last = Card.left()
+        let steps: u64 = 0
+        while std.f32.abs(Card.left() - 0.4) > 0.0001 && steps < 100 {
+            Card.advance(50)
+            let _ = p.pump()
+            assert Card.left() > last && Card.left() <= last * 1.0501
+            last = Card.left()
+            steps += 1
+        }
+        assert steps > 5 && steps < 30
+        // The volume works on top of it.
+        p.set_volume(1.0)
+        assert std.f32.abs(Card.left() - 0.8) < 0.0001
+        p.toggle_mute()
+        assert Card.left() == 0.0
     }
 }

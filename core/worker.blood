@@ -9,10 +9,15 @@ pub struct DecodeJob {
     pub play: bool = true
     /// Whether its waveform is wanted as well.
     pub draw: bool = true
+    /// Whether its loudness is wanted too.
+    pub gauge: bool = false
 }
 
 /// Asks for a song's waveform without unpacking it to disk.
 pub struct SketchJob { pub id: str, pub path: str, pub duration_ms: u64 }
+
+/// Asks how loud a song is.
+pub struct GaugeJob { pub id: str, pub path: str, pub duration_ms: u64 }
 
 pub struct ScanJob {
     pub folders: Vec<str>
@@ -25,6 +30,8 @@ pub enum News {
     /// How loud each part of a song is, or nothing when it can't be read. For the song that is asked for it
     /// follows once that can be heard.
     Wave { id: str, parts: Vec<f32> }
+    /// How loud a song is, or `.None` when it can't be read.
+    Loudness { id: str, found: Option<ownplayer.loudness.Loudness> }
     DecodeFailed { id: str, why: str }
     /// `pictured` are the songs that come with a cover, in the file or beside it.
     Tracks { tracks: Vec<ownplayer.track.Track>, pictured: Vec<str>, done: u64, total: u64 }
@@ -49,7 +56,10 @@ pub fn decoder(jobs: std.sync.Channel<DecodeJob>, news: std.sync.Channel<News>) 
         while move jobs.try_recv() is .Ok(newer) { if newer.play || !job.play { job = newer } }
         if !job.play {
             // What goes wrong is told when the song is asked for.
-            if move (try ownplayer.media.open(job.path)) is .Ok(tape) { if job.draw { draw(job.id, tape.path, jobs, news) } }
+            if move (try ownplayer.media.open(job.path)) is .Ok(tape) {
+                if job.draw { draw(job.id, tape.path, jobs, news) }
+                if job.gauge { gauge_played(job.id, tape.path, jobs, news) }
+            }
             continue
         }
         let path = ""
@@ -59,6 +69,7 @@ pub fn decoder(jobs: std.sync.Channel<DecodeJob>, news: std.sync.Channel<News>) 
         }
         if sent is .Err(_) { return }
         if job.draw && !path.is_empty() { draw(job.id, path, jobs, news) }
+        if job.gauge && !path.is_empty() { gauge_played(job.id, path, jobs, news) }
     }
 }
 
@@ -73,6 +84,62 @@ priv fn draw(id: str, path: str, jobs: std.sync.Channel<DecodeJob>, news: std.sy
     }
     ownplayer.waveform.heights(mut parts)
     let _ = news.send(.Wave { id: id.clone(), parts })
+}
+
+/// Measures the song at `path`, unless another is asked for. It is left to the other worker then.
+priv fn gauge_played(id: str, path: str, jobs: std.sync.Channel<DecodeJob>, news: std.sync.Channel<News>) needs { std.sys.Fs } {
+    let .Ok(.Some(tape)) = move (try ownplayer.tape.open(path)) else { return }
+    if gauge_tape(mut tape, jobs) is .Some(l) { let _ = news.send(.Loudness { id: id.clone(), found: .Some(l) }) }
+}
+
+/// How many frames are measured at once. Between them the work can be dropped.
+const GAUGE_FRAMES: u64 = 65_536
+
+/// `.None` when the file can't be read, or when something else came up in `jobs`.
+priv fn gauge_tape(mut tape: ownplayer.tape.Tape, jobs: std.sync.Channel<DecodeJob>) -> Option<ownplayer.loudness.Loudness> needs { std.sys.Fs } {
+    let m = ownplayer.loudness.Meter.new(tape.rate)
+    loop {
+        if jobs.len() > 0 || jobs.is_closed() { return .None }
+        let .Ok(some) = try tape.read(GAUGE_FRAMES) else { return .None }
+        if some.is_empty() { return .Some(m.result()) }
+        m.take(some)
+    }
+}
+
+/// How finely a song that isn't read in Blood is measured, and how many seconds of it at a time.
+const GAUGE_RATE: u32 = 44_100
+const GAUGE_SECONDS: u64 = 60
+
+/// Runs until `jobs` closes: measures songs that nobody has asked for yet, one after another.
+pub fn gauger(jobs: std.sync.Channel<GaugeJob>, news: std.sync.Channel<News>) needs { std.sys.Fs, ownplayer.clips.ForeignClips } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        let found = gauge(job, jobs)
+        if jobs.is_closed() { return }
+        if news.send(.Loudness { id: job.id.clone(), found }) is .Err(_) { return }
+    }
+}
+
+priv fn gauge(job: GaugeJob, jobs: std.sync.Channel<GaugeJob>) -> Option<ownplayer.loudness.Loudness> needs { std.sys.Fs, ownplayer.clips.ForeignClips } {
+    let m = ownplayer.loudness.Meter.new(GAUGE_RATE)
+    if move (try ownplayer.tape.open(job.path)) is .Ok(.Some(tape)) {
+        m = ownplayer.loudness.Meter.new(tape.rate)
+        loop {
+            if jobs.is_closed() { return .None }
+            let .Ok(some) = try tape.read(GAUGE_FRAMES) else { return .None }
+            if some.is_empty() { return .Some(m.result()) }
+            m.take(some)
+        }
+    }
+    let at: u64 = 0
+    while at * 1000 < job.duration_ms {
+        if jobs.is_closed() { return .None }
+        let .Ok(some) = try ownplayer.clips.ForeignClips.stereo(job.path, GAUGE_RATE, at, GAUGE_SECONDS) else { return .None }
+        if some.is_empty() { break }
+        m.take(some)
+        at += GAUGE_SECONDS
+    }
+    if at == 0 { .None } else { .Some(m.result()) }
 }
 
 /// How finely a song is listened to for its waveform alone.

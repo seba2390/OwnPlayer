@@ -9,6 +9,9 @@ pub enum Error { NoDevice, Failed { code: i32 } }
 @derive(Copy, Eq, Show)
 pub struct Mix { pub ll: f32 = 1.0, pub rl: f32 = 0.0, pub lr: f32 = 0.0, pub rr: f32 = 1.0 }
 
+/// The same with both channels louder or quieter.
+pub fn Mix.scaled(m: Mix, by: f32) -> Mix { Mix { ll: m.ll * by, rl: m.rl * by, lr: m.lr * by, rr: m.rr * by } }
+
 /// How a device is connected, as far as the system tells.
 @derive(Copy, Eq, Show)
 pub enum Way { Unknown, BuiltIn, Usb, Bluetooth, Screen, AirPlay }

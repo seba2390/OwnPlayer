@@ -45,6 +45,7 @@ priv fn App.act(
             a.watch_pass(std.sys.Clock.now() / 1_000_000)
             a.watch_outputs()?
             a.tend_waves()
+            a.tend_loudness()
             if a.map.tapped > 0 && std.sys.Clock.now().saturating_sub(a.map.tapped) > DOUBLE_CLICK_NS { a.map.tapped = 0 }
             a.tend_map()?
             a.tend_timing()?
@@ -192,6 +193,7 @@ priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.
         .Sound { news } => a.hear_map(move news)?
         .Timing { news } => a.hear_timing(move news)?
         .Decoded { id, tape } => {
+            if a.player.loading == .Some(id.clone()) { let level = a.level_of(id); a.player.start_at(level) }
             if a.player.loaded(id, move tape)? {
                 a.error = .None
                 if !a.waves.missing { a.make_next_ready(decode) }
@@ -205,6 +207,7 @@ priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.
             a.hear_wave(id, parts)?
             if a.playing_id() == .Some(id) { a.make_next_ready(decode) }
         }
+        .Loudness { id, found } => a.hear_loudness(id, found)?
         .DecodeFailed { id, why } => {
             if a.player.loading != .Some(id.clone()) { return }
             a.player.failed(id)
@@ -225,7 +228,7 @@ priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.
             for t in move tracks {
                 if (try a.by_id.get(t.id)) is .Ok(i) {
                     let old: view ownplayer.track.Track = a.tracks[i]
-                    if old.size != t.size { a.waves.changed = true; let _ = a.waves.known.remove(t.id) }
+                    if old.size != t.size { a.waves.changed = true; let _ = a.waves.known.remove(t.id); a.forget_loudness(t.id) }
                     let kept = (old.play_count, old.favorite, old.added, old.played)
                     a.tracks[i] = move t
                     a.tracks[i].play_count = kept.0
@@ -263,6 +266,7 @@ priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.
             a.lay_over()
             a.timing.changed = true
             a.waves.changed = true
+            a.evenness.changed = true
             a.after_scan()?
             if found == 0 && shut.is_empty() && a.tracks.is_empty() { a.say(a.theme.tr("No music files were found there.")) }
         }
@@ -289,6 +293,7 @@ fn App.play_songs(mut a: App, songs: [u64], from: u64, shuffle: bool, decode: st
     let ids: Vec<str> = []
     for i in songs { ids.push(a.tracks[i].id.clone()) }
     if shuffle { a.player.queue.shuffle = true }
+    a.note_album(songs)
     let step = a.player.queue.play_from(ids, if shuffle { std.sys.Clock.now() / 1000 % ids.len() } else { from })
     a.follow(step, true, decode)?
 }
@@ -309,7 +314,7 @@ priv fn App.follow(mut a: App, step: ownplayer.queue.Step, asked: bool, decode: 
 priv fn App.request(mut a: App, id: str, asked: bool, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) -> bool {
     a.asked = asked
     if a.track(id) is .Some(t) {
-        let _ = decode.send(ownplayer.worker.DecodeJob { id: id.clone(), path: t.path.clone(), draw: !a.waves.known.contains(id) })
+        let _ = decode.send(ownplayer.worker.DecodeJob { id: id.clone(), path: t.path.clone(), draw: !a.waves.known.contains(id), gauge: a.prefs.even && !a.evenness.known.contains(id) })
         a.show_wave(id)
         true
     } else {

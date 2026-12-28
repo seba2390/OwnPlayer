@@ -174,6 +174,7 @@ pub struct App {
     /// How loud each part of the loaded song is, from 0 to 1.
     pub wave: Vec<f32> = []
     pub waves: Waves = Waves {}
+    pub evenness: Evenness = Evenness {}
     pub presets: ownplayer.presets.Presets = ownplayer.presets.Presets {}
     /// Whether the equalizer is open.
     pub equalizing: bool = false
@@ -229,6 +230,7 @@ pub fn App.open() -> App needs { sql.Db, ownplayer.output.AudioOut } fails { sql
     a.player.balance = std.num.clamp(number("balance", 0.0)?, -1.0, 1.0)
     a.presets = ownplayer.presets.load()?
     a.waves.known = ownplayer.waves.load()?
+    a.evenness.known = ownplayer.levels.load()?
     a.devices.chosen = ownplayer.store.setting("output")? ?? ""
     ownplayer.output.AudioOut.choose(a.devices.chosen)
     a.last_dance = match dance_from(ownplayer.store.setting("visualizer")? ?? "") { .Off => .Silk, d => d }

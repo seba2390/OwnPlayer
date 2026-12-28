@@ -1,0 +1,89 @@
+/// Even volume from the outside: what is measured, and how loud each song is played.
+namespace ownplayer.app
+
+fn is_db(factor: f32, db: f64) -> bool { std.f32.abs(factor - ownplayer.loudness.factor(db)) < 0.002 }
+
+/// A song on an album, `lufs` loud with room to be turned up.
+fn on_album(mut r: Rig, title: str, album: str, lufs: f64) -> str needs { sql.Db } fails { sql.Error } {
+    let t = ownplayer.track.from_file("/m/$title.flac", 10, ownplayer.track.Tags { title: title.clone(), artist: "Ann", album: album.clone(), duration_ms: 1000 })
+    ownplayer.store.save([t.clone()])?
+    let id = t.id.clone()
+    r.app.tracks.push(t)
+    r.app.arrange()
+    r.app.hear_loudness(id, .Some(ownplayer.loudness.Loudness { lufs, peak: 0.1 }))?
+    id
+}
+
+test "songs are measured once each, after the scan and the waveforms, and an unreadable one isn't asked for again" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.scanning = .Some((1, 2))
+        r.send(.Tick)
+        r.app.scanning = .None
+        r.send(.Tick)
+        assert r.app.evenness.take_jobs().is_empty()
+        for t in r.app.tracks { let _ = r.news.send(.Wave { id: t.id.clone(), parts: [0.5] }) }
+        r.send(.Tick)
+        r.send(.Tick)
+        let jobs = r.app.evenness.take_jobs()
+        assert jobs.len() == 3 && r.app.evenness.is_busy()
+        // The bar at the top is for what the listener asked for.
+        let bar = r.app.strip_h()
+        for k in 0..3 { let _ = r.news.send(.Loudness { id: jobs[k].id.clone(), found: if k == 0 { .None } else { .Some(ownplayer.loudness.Loudness { lufs: -9.0, peak: 1.0 }) } }) }
+        for _ in 0..3 { r.send(.Tick) }
+        assert r.app.evenness.take_jobs().is_empty() && !r.app.evenness.is_busy() && r.app.strip_h() == bar
+        assert App.open()?.evenness.known.len() == 2
+        // A file that changed is measured again.
+        r.app.forget_loudness(jobs[1].id)
+        r.send(.Tick)
+        assert r.app.evenness.take_jobs().len() == 1
+    } }
+}
+
+test "each song gets its own level, an unmeasured one the usual, and none when it is switched off" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let id = r.app.tracks[0].id.clone()
+        assert r.app.level_of(id) == 1.0
+        let loud = on_album(mut r, "Loud", "One", -9.0)?
+        let quiet = on_album(mut r, "Quiet", "Two", -20.0)?
+        let louder = on_album(mut r, "Louder", "Three", -10.0)?
+        assert is_db(r.app.level_of(loud), -7.0) && is_db(r.app.level_of(quiet), 4.0) && is_db(r.app.level_of(louder), -6.0) && is_db(r.app.level_of(id), -6.0)
+        // An equalizer that turns everything up leaves less room for a quiet song, here none.
+        r.app.presets.now.preamp_db = 12.0
+        r.app.presets.now.gains_db = [12.0; 10]
+        assert r.app.level_of(quiet) == 1.0 && is_db(r.app.level_of(loud), -7.0)
+        r.set(.Even { on: false })
+        assert r.app.level_of(loud) == 1.0 && !App.open()?.prefs.even
+        r.send(.Tick)
+        assert r.app.evenness.take_jobs().is_empty()
+        r.set(.Ask { what: .Settings })
+        r.set(.Clear)
+        assert r.app.prefs.even && App.open()?.prefs.even
+    } }
+}
+
+test "an album put on as a whole keeps its differences, until it is shuffled or mixed with others" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let loud = on_album(mut r, "Loud", "One", -10.0)?
+        let soft = on_album(mut r, "Soft", "One", -30.0)?
+        let other = on_album(mut r, "Other", "Two", -20.0)?
+        let .Some(at) = r.app.place_of(loud) else { assert false; return }
+        let key = r.app.albums[r.app.on_album[at]].key.clone()
+        r.send(.PlayAlbum { key, shuffle: false })
+        assert r.app.level_of(loud) == r.app.level_of(soft) && is_db(r.app.level_of(soft), -3.03) && is_db(r.app.level_of(other), 4.0)
+        r.app.player.queue.shuffle = true
+        assert is_db(r.app.level_of(loud), -6.0) && is_db(r.app.level_of(soft), 12.0)
+        r.app.player.queue.shuffle = false
+        r.send(.ShuffleLibrary)
+        r.app.player.queue.shuffle = false
+        assert is_db(r.app.level_of(loud), -6.0)
+        // Songs that don't say which album they are on aren't one.
+        r.app.note_album([0])
+        assert r.app.tracks[0].album == ownplayer.track.UNKNOWN_ALBUM && r.app.evenness.whole is .None
+    } }
+}

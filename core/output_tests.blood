@@ -1,0 +1,17 @@
+namespace ownplayer.output
+
+priv fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.0001 }
+
+test "centre balance passes both channels straight through" {
+    let m = mix_for(0.5, 0.0, false)
+    assert near(m.ll, 0.5) && near(m.rr, 0.5) && near(m.rl, 0.0) && near(m.lr, 0.0)
+}
+
+test "full balance folds everything into one speaker" {
+    let left = mix_for(1.0, -1.0, false)
+    assert near(left.ll, 1.0) && near(left.rl, 1.0) && near(left.rr, 0.0) && near(left.lr, 0.0)
+    let right = mix_for(1.0, 1.0, false)
+    assert near(right.rr, 1.0) && near(right.lr, 1.0) && near(right.ll, 0.0)
+}
+
+test "mute wins over volume" { assert mix_for(1.0, 0.3, true) == Mix { ll: 0.0, rl: 0.0, lr: 0.0, rr: 0.0 } }

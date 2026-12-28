@@ -1,0 +1,44 @@
+/// How long a pass through the library has to go.
+namespace ownplayer.online.pace
+
+/// One step of a pass. `spent_ms` is how long the first `done` of `total` took.
+pub struct Leg { pub step: ownplayer.online.worker.Step, pub total: u64, pub done: u64 = 0, pub spent_ms: u64 = 0, pub ended: bool = false }
+
+/// What one look-up usually takes, with several running at once and each source asked at its own pace.
+pub fn usual_ms(s: ownplayer.online.worker.Step) -> u64 {
+    match s { .Facts => 500, .Photos => 600, .Bios => 200, .Covers => 500, .Lyrics => 500, .Profiles => 5_000, .DeepBios => 4_000 }
+}
+
+/// Look-ups after which what they took counts as much as what they usually take.
+const TRUST: u64 = 12
+
+/// The time left. A step that runs goes by its own pace more and more; the others by the usual one.
+pub fn left_ms(legs: [Leg]) -> u64 {
+    let sum: u64 = 0
+    for l in legs {
+        if l.ended { continue }
+        let each = (usual_ms(l.step) * TRUST + l.spent_ms) / (TRUST + l.done)
+        sum += each * l.total.saturating_sub(l.done)
+    }
+    sum
+}
+
+/// How much of the whole pass is behind it, from 0 to 1. A slow look-up counts for more than a quick one.
+pub fn part(legs: [Leg]) -> f32 {
+    let (all, past): (u64, u64) = (0, 0)
+    for l in legs {
+        all += l.total * usual_ms(l.step)
+        past += (if l.ended { l.total } else { std.num.min(l.done, l.total) }) * usual_ms(l.step)
+    }
+    if all == 0 { 1.0 } else { past.to_f32() / all.to_f32() }
+}
+
+/// "less than a minute", "about 4 minutes", "about 1 hour 20 minutes".
+pub fn say(ms: u64, tongue: ownplayer.words.Tongue) -> str {
+    if ms < 60_000 { return tongue.tr("less than a minute") }
+    let minutes = (ms + 30_000) / 60_000
+    // Nobody can tell this to the minute, and a number that keeps changing only distracts.
+    if minutes > 20 { minutes = (minutes + 2) / 5 * 5 }
+    let long = if minutes >= 60 && minutes % 60 == 0 { tongue.count(minutes / 60, "hour") } else { tongue.span(minutes * 60_000) }
+    tongue.put("about {1}", [long])
+}

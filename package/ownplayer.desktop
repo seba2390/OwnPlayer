@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OwnPlayer
+Comment=Play the music you own
+Exec=ownplayer
+Icon=ownplayer
+Terminal=false
+Categories=AudioVideo;Audio;Player;

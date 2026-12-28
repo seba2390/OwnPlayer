@@ -1,0 +1,184 @@
+/// The settings: what each does at once, that it is still there next time, and starting over.
+namespace ownplayer.app
+
+fn Rig.set(mut r: Rig, step: SettingStep) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } { r.send(.Setting { step }) }
+
+test "the language is the computer's until one is chosen, and changes at once" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        assert r.app.theme.tr("Settings") == "Settings"
+        assert r.app.sit_on("da-DK", .None) && r.app.theme.tr("Settings") == "Indstillinger" && !r.app.sit_on("da-DK", .None)
+        r.set(.Tongue { to: .Some(.English) })
+        assert r.app.theme.tr("Settings") == "Settings"
+        r.set(.Tongue { to: .Some(.Danish) })
+        r.send(.Paint { theme: "plum" })
+        let again = App.open()?
+        assert again.theme.key == "plum" && again.theme.tr("Settings") == "Indstillinger"
+        r.set(.Tongue { to: .None })
+        let _ = r.app.sit_on("de_DE.UTF-8", .None)
+        assert r.app.theme.tr("Settings") == "Settings"
+    } }
+}
+
+test "a theme for light and one for dark take turns with the computer" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let _ = r.app.sit_on("en", .Some(false))
+        r.send(.Paint { theme: "plum" })
+        r.set(.MatchSystem { on: true })
+        // Plum stays for the dark, and the computer is light now.
+        assert r.app.theme.key == "mistral" && r.app.prefs.dark == "plum"
+        r.send(.Paint { theme: "glacier" })
+        assert r.app.theme.key == "glacier" && r.app.sit_on("en", .Some(true)) && r.app.theme.key == "plum"
+        // Choosing for the other kind changes nothing yet.
+        r.send(.Paint { theme: "paper" })
+        assert r.app.theme.key == "plum" && r.app.sit_on("en", .Some(false)) && r.app.theme.key == "paper"
+        let again = App.open()?
+        let _ = again.sit_on("en", .Some(true))
+        assert again.theme.key == "plum"
+        r.set(.MatchSystem { on: false })
+        assert r.app.theme.key == "paper" && !r.app.sit_on("en", .Some(true)) && r.app.theme.key == "paper"
+        // Where the computer doesn't tell, the one theme is worn.
+        assert r.app.computer.dark == .Some(true)
+        r.set(.MatchSystem { on: true })
+        let _ = r.app.sit_on("en", .None)
+        assert !r.app.follows_system()
+    } }
+}
+
+test "the app starts where the listener left off, unless that is gone" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let first = App.open()?
+        assert first.at.page is .Home
+        r.set(.LastPage { on: true })
+        let key = r.app.artists[0].key.clone()
+        r.send(.Open { page: .Artists, key: key.clone() })
+        r.send(.Show { page: .Settings })
+        let again = App.open()?
+        assert again.at.page is .Artists && again.at.open == key
+        ownplayer.store.remove([t.id.clone() for t in r.app.tracks])?
+        let empty = App.open()?
+        assert empty.at.page is .Home
+    } }
+}
+
+test "clearing asks first, and takes only what was downloaded or worked out" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let id = r.app.tracks[0].id.clone()
+        ownplayer.online.store.save_picture("artist:ann", "https://example.org/a", Vec.filled(3000, 1u8), 1)?
+        ownplayer.online.store.save_lyrics(id, ownplayer.online.lyrics.Words { plain: "La la la" })?
+        let typed = ownplayer.edits.Edits {}
+        typed.set(.Lyrics, "My own words")
+        ownplayer.online.store.save_edits(id, typed)?
+        ownplayer.features.save(id, r.app.map.model, 10, 0.0, ownplayer.embedder.Embedding { vector: [1.0, 2.0], tags: [] })?
+        r.send(.ShowTab { tab: .Library })
+        assert r.app.kept.pictures == 3000 && r.app.kept.texts == 8 && r.app.kept.sounds > 0 && r.app.kept.heard == 1
+        r.set(.Ask { what: .Pictures })
+        r.set(.Keep)
+        r.set(.Clear)
+        assert r.app.kept.pictures == 3000
+        for what in [Doomed.Pictures, .Texts, .Sounds] { r.set(.Ask { what }); r.set(.Clear) }
+        assert r.app.kept.pictures == 0 && r.app.kept.texts == 0 && r.app.kept.sounds == 0 && r.app.kept.heard == 0
+        assert ownplayer.online.store.edits()?.contains(id) && r.app.tracks.len() == 3
+        // What is still being listened to was asked for before the clearing, and only the switch or the map starts anew.
+        r.app.map.wanted = true
+        r.app.map.listening = true
+        r.app.map.hearing = [id.clone()]
+        r.set(.Ask { what: .Sounds })
+        r.set(.Clear)
+        assert !r.app.map.listening
+        let _ = r.news.send(.Sound { news: .Heard { id: id.clone(), size: 10, modified_ms: 0.0, sound: ownplayer.embedder.Embedding { vector: [1.0], tags: [] } } })
+        r.send(.Tick)
+        assert r.app.map.heard.is_empty() && ownplayer.features.weight()?.1 == 0
+        // A question goes away with the tab.
+        r.set(.Ask { what: .Pictures })
+        r.send(.ShowTab { tab: .General })
+        assert r.app.doomed is .None
+    } }
+}
+
+test "starting over puts the settings back and leaves the music, folders, playlists and presets" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        ownplayer.store.add_folder("/m")?
+        r.send(.Favorite { id: r.app.tracks[0].id.clone() })
+        r.send(.Paint { theme: "plum" })
+        r.send(.Volume { ratio: 0.3, done: true })
+        for step in [SettingStep.Tongue { to: .Some(.Danish) }, .LastPage { on: true }, .Calm { on: true }, .Lyrics { size: .Large }, .ByWord { on: false }, .Scan { on: false }, .Listen { on: true }] { r.set(step) }
+        r.send(.Equalize { step: .Name { text: "Mine" } })
+        r.send(.Equalize { step: .Band { index: 0, ratio: 1.0, done: true } })
+        r.send(.Equalize { step: .SaveAs })
+        assert r.app.theme.calm && r.app.map.wanted && r.app.map.listening
+        let kept = App.open()?
+        assert kept.prefs.lyrics is .Large && !kept.prefs.by_word && !kept.prefs.scan && kept.prefs.listen && kept.theme.calm
+        r.set(.Ask { what: .Settings })
+        r.set(.Clear)
+        for a in [App.open()?] {
+            assert a.theme.key == "mistral" && !a.theme.calm && a.prefs.lyrics is .Medium && a.prefs.by_word && a.prefs.scan && !a.prefs.listen && a.prefs.tongue is .None
+            assert a.presets.now.is_flat() && a.presets.is_custom("user:mine") && a.player.volume == 0.3
+            assert a.folders == ["/m"] && a.tracks.len() == 3
+        }
+        assert r.app.theme.key == "mistral" && r.app.tracks[0].favorite && !r.app.map.listening
+    } }
+}
+
+test "every tab of the settings lays out in every language, in a small window and a large one" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, Deaf } { provide { sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        ownplayer.store.save([song("Cedar", "Ann")])?
+        ownplayer.store.add_folder("/m")?
+        let a = App.open()?
+        a.home = "/home/me/ownplayer"
+        let shell = ui.FakeShell {}
+        for size in [(960.0f32, 620.0f32), (1440.0, 900.0)] {
+            a.w = size.0
+            a.h = size.1
+            let w = ui.Scene.open<Msg>(64, a.w, a.h)
+            for tongue in ownplayer.words.TONGUES {
+                a.prefs.tongue = .Some(tongue)
+                let _ = a.sit_on("", .Some(true))
+                for tab in TABS {
+                    a.tab = tab
+                    a.start_on(.Settings)
+                    for what in [Option<Doomed>.None, .Some(.Settings), .Some(.Pictures)] { a.doomed = what; let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw) }
+                }
+                for page in [Page.Info, .Home, .Map, .Player] { a.start_on(page); let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw) }
+            }
+        }
+    } }
+}
+
+test "the version shown is the package's" {
+    provide { std.sys.SystemFs } { assert std.text.from_utf8_lossy(std.sys.Fs.read("package.blood")?).contains("version: \"$VERSION\"") }
+}
+
+fn press(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg { .Show { page } => a.start_on(page), .Setting { step: .LastPage { on } } => a.prefs.last_page = on, _ => {} }
+    cmds
+}
+
+test "the settings open with their shortcut, and the arrow keys move a choice" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, Deaf } { provide { sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        ownplayer.store.save([song("Cedar", "Ann")])?
+        let a = App.open()?
+        let w = ui.Scene.open<Msg>(64, a.w, a.h)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw)
+        let main = ui.Mods { cmd: true }
+        w.input_with(mut a, .Key { key: .Char { ch: 0x2c }, mods: main }, draw, press)
+        assert a.at.page is .Settings
+        let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw)
+        let choice = ui.key("root").child("window").child("main").child("content").child("page ${a.tab.label()}").child("open").child("app").child("start").child("control").child("choice")
+        w.input_with(mut a, .Focus { id: choice.child("part0") }, draw, press)
+        w.input_with(mut a, .Key { key: .Right }, draw, press)
+        assert a.prefs.last_page
+    } }
+}

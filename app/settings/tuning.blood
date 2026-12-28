@@ -1,0 +1,48 @@
+/// What the equalizer page's controls do.
+namespace ownplayer.app
+
+pub enum Tuning {
+    Switch
+    Band { index: u64, ratio: f32, done: bool }
+    Preamp { ratio: f32, done: bool }
+    Choose { id: str }
+    /// Saves the sound over the chosen preset.
+    Save
+    /// Deletes one of the listener's presets, or undoes the changes to a built-in one.
+    Drop { id: str }
+    Name { text: str }
+    SaveAs
+    CancelName
+}
+
+/// Turns a slider's place into decibels, in half steps.
+fn gain_at(ratio: f32) -> f32 {
+    let limit = ownplayer.equalizer.MAX_DB
+    std.num.clamp(std.f32.round((ratio * 2.0 - 1.0) * limit * 2.0) / 2.0, -limit, limit)
+}
+
+fn place_of(gain: f32) -> f32 { gain / ownplayer.equalizer.MAX_DB / 2.0 + 0.5 }
+
+/// Every change is heard at once. It is written down when a slider is let go.
+fn App.tune(mut a: App, move step: Tuning) needs { sql.Db, ownplayer.output.AudioOut, std.sys.Fs } fails { sql.Error, ownplayer.output.Error } {
+    let settled = true
+    match move step {
+        .Switch => a.presets.now.on = !a.presets.now.on
+        .Band { index, ratio, done } => { a.presets.now.gains_db[index] = gain_at(ratio); settled = done }
+        .Preamp { ratio, done } => { a.presets.now.preamp_db = gain_at(ratio); settled = done }
+        .Choose { id } => a.presets.choose(id)
+        .Save => a.presets.save()
+        .Drop { id } => a.presets.drop(id)
+        .Name { text } => { a.naming = .Some(move text); return }
+        .CancelName => { a.naming = .None; return }
+        .SaveAs => if a.naming is .Some(name) {
+            match try a.presets.save_as(name) {
+                .Ok(_) => a.naming = .None
+                .Err(.NoName) => { a.say(a.theme.tr("Give the preset a name first.")); return }
+                .Err(.Full) => { a.say(a.theme.put("There is room for {1} presets. Delete one first.", ["${ownplayer.presets.MAX_CUSTOM}"])); return }
+            }
+        }
+    }
+    if a.player.equalizer != a.presets.now { a.player.equalize(a.presets.now)? }
+    if settled { a.presets.store()? }
+}

@@ -1,0 +1,99 @@
+/// The bar at the bottom: the current song, the transport, its waveform, and the volume.
+namespace ownplayer.app
+
+fn playback(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let line = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.line)) })
+    v.rect("bar_rule", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
+    let bar = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.bar)), pad: ui.Insets.xy(20.0, 0.0) })
+    // In a very narrow window the song's name gives way, and the waveform keeps its least width.
+    let now = if a.w < 1080.0 { std.num.clamp(a.w - 40.0 - 152.0 - 252.0 - 104.0 - 18.0 * 3.0 - 16.0 - 60.0, 58.0, 190.0) } else { 236.0 }
+    // The transport, the buttons on the right, the times, and the gaps between them all.
+    let wave = std.num.max(a.w - 40.0 - now - 152.0 - 252.0 - 104.0 - 18.0 * 3.0 - 16.0, 60.0)
+    v.row("bar", ui.Box { h: .Fixed { pt: BAR_H - 1.0 }, gap: 18.0, align: .Center, style: bar }) { mut v =>
+        now_playing(a, now, t, mut v)
+        transport(a, t, mut v)
+        let total = a.player.duration_ms()
+        v.row("timeline", ui.Box { w: .Hug, h: .Fixed { pt: 44.0 }, gap: 8.0, align: .Center }) { mut v =>
+            time(mut v, "at", a.shown_ms(), .Right, t)
+            wave_bar(mut v, "seek", a, wave, 44.0, t)
+            time(mut v, "of", total, .Left, t)
+        }
+        output(a, t, mut v)
+    }
+}
+
+/// The time to show: where the seek bar is held, or else where the song is.
+fn App.shown_ms(a: App) -> u64 { if a.scrub is .Some(r) { (r * a.player.duration_ms().to_f32()).to_u64() } else { a.position_ms } }
+
+/// The current song. A click opens the full-screen player.
+priv fn now_playing(a: App, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    // With no song there is nothing to open.
+    let some = a.playing_id() is .Some(_)
+    let over = if some { lit(mut v, "now") } else { 0.0 }
+    let looks = ui.Style { radius: 12.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 10.0, bottom: 0.0 }, bg: .Some(ui.Color.clear()) }
+    let st = if some { feel(mut v, "now", t, looks) } else { v.style(looks) }
+    v.row("now", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 62.0 }, gap: 13.0, align: .Center, style: st }) { mut v =>
+        if some { v.on_click(.Show { page: .Player }) }
+        let at = if a.playing_id() is .Some(id) { a.place_of(id) } else { Option<u64>.None }
+        if at is .Some(i) {
+            let s: view ownplayer.track.Track = a.tracks[i]
+            v.stack("sleeve", ui.Box { w: .Fixed { pt: 58.0 }, h: .Fixed { pt: 58.0 } }) { mut v =>
+                cover(mut v, "cover", a, i, 58.0, 10.0)
+                expand_mark(over, mut v)
+            }
+            v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                words(mut v, "title", s.title, .Fill, 14.0, ui.FACE_BOLD, t.text)
+                if a.player.loading is .Some(_) { words(mut v, "loading", t.tr("Loading"), .Fill, 13.5, ui.FACE_REGULAR, t.soft) } else { artist_link(mut v, "artist", s.artist, std.num.max(w - 81.0, 0.0), 13.5, ui.FACE_REGULAR, t.soft, t) }
+            }
+        } else {
+            blank_cover(mut v, "cover", 58.0, 10.0, t)
+            words(mut v, "title", t.tr("Nothing playing"), .Fill, 14.0, ui.FACE_MEDIUM, t.soft)
+        }
+    }
+}
+
+/// Over the cover while the pointer is on the current song: a click makes it fill the window.
+priv fn expand_mark(over: f32, mut v: ui.View<Msg>) {
+    let shade = v.style(ui.Style { radius: 10.0, bg: .Some(ui.Color.from_rgb(0x000000, 0.55)), opacity: over })
+    v.row("expand", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: shade }) { mut v =>
+        v.decorative()
+        icon(mut v, "icon", .Expand, 24.0, ui.Color.from_rgb(0xffffff, 1.0))
+    }
+}
+
+priv fn transport(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.row("transport", ui.Box { w: .Fixed { pt: 152.0 }, h: .Fixed { pt: 52.0 }, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+        icon_button(mut v, "previous", t.tr("Previous"), .Previous, 20.0, t.text, t, .Previous)
+        play_button(a, t, 52.0, mut v)
+        icon_button(mut v, "next", t.tr("Next"), .Next, 20.0, t.text, t, .Next)
+    }
+}
+
+fn play_button(a: App, t: ownplayer.themes.Theme, size: f32, mut v: ui.View<Msg>) {
+    v.stack("play", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
+        let g = lit(mut v, "press")
+        let st = feel(mut v, "press", t, ui.Style {
+            corners: .Circle, bg: .Some(ownplayer.themes.ink(t.accent)), font: unseen(), scale: 1.0 + 0.05 * g
+        })
+        v.button_box("press", if a.player.playing { t.tr("Pause") } else { t.tr("Play") }, .Fill, .Fill, st, .Toggle)
+        centered_icon(mut v, if a.player.playing { .Pause } else { .Play }, size * 0.42, t.on_accent)
+    }
+}
+
+fn time(mut v: ui.View<Msg>, key: str, ms: u64, align: ui.TextAlign, t: ownplayer.themes.Theme) {
+    let st = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_REGULAR, align), color: .Some(ownplayer.themes.ink(t.soft)) })
+    v.text_box(key, ownplayer.track.format_duration(ms), .Fixed { pt: 52.0 }, .Fixed { pt: 18.0 }, st)
+}
+
+priv fn output(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let q: view ownplayer.queue.Queue = a.player.queue
+    v.row("output", ui.Box { w: .Fixed { pt: 252.0 }, h: .Fixed { pt: 44.0 }, gap: 3.0, align: .Center, justify: .End }) { mut v =>
+        icon_button(mut v, "shuffle", if q.shuffle { t.tr("Shuffle on") } else { t.tr("Shuffle off") }, .Shuffle, 18.0, if q.shuffle { t.accent_text } else { t.soft }, t, .Shuffle)
+        let (mark, label) = match q.repeat { .Off => (Icon.Repeat, t.tr("Repeat off")), .All => (Icon.Repeat, t.tr("Repeat all")), .One => (Icon.RepeatOne, t.tr("Repeat one")) }
+        icon_button(mut v, "repeat", label, mark, 18.0, if q.repeat is .Off { t.soft } else { t.accent_text }, t, .Repeat)
+        icon_button(mut v, "queue", t.tr("Queue"), .Queue, 18.0, if a.at.page is .Queue { t.accent_text } else { t.text }, t, .Show { page: .Queue })
+        icon_button(mut v, "equalizer", t.tr("Equalizer"), .Equalizer, 18.0, if a.presets.now.is_flat() { t.text } else { t.accent_text }, t, .ShowTab { tab: .Sound })
+        icon_button(mut v, "mute", if a.player.muted { t.tr("Unmute") } else { t.tr("Mute") }, if a.player.muted { .Muted } else { .Speaker }, 18.0, t.text, t, .Mute)
+        slider(mut v, "volume", t.tr("Volume"), if a.player.muted { 0.0 } else { a.player.volume }, 0.05, 74.0, t, |r: f32, done: bool| -> Msg { .Volume { ratio: r, done } })
+    }
+}

@@ -1,0 +1,77 @@
+/// The Online tab: what may be looked up online, and how far a pass has come.
+namespace ownplayer.app
+
+fn online(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if !a.online.steps.is_empty() { v.col("steps", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v => pass_steps(a, t, mut v) }; v.spacer("steps_space", .Fill, .Fixed { pt: 16.0 }) }
+    if a.online.without_bio > 0 && !a.online.running { deeper(a, t, mut v); v.spacer("deeper_space", .Fill, .Fixed { pt: 16.0 }) }
+    let fills = !a.online.running && !a.tracks.is_empty()
+    plate(mut v, "sources", t) { mut v =>
+        for i in 0..SOURCES.len() {
+            let s = SOURCES[i]
+            let on = a.online.is_on(s)
+            setting(mut v, s.label(), t.tr(s.title()), t.tr(s.note()), i + 1 < SOURCES.len(), t) { mut v =>
+                if s is .Details && on && !a.online.running && !a.artists.is_empty() { plain_button(mut v, "all", t.tr("Get for every artist"), t, .Online { step: .FillDetails }) }
+                toggle(mut v, "switch", t.tr(s.title()), on, t, .Online { step: .Switch { source: s, on: !on } })
+            }
+        }
+    }
+    v.spacer("fill_space", .Fill, .Fixed { pt: 16.0 })
+    v.row("fill", ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, gap: 16.0, align: .Center }) { mut v =>
+        if fills { pill(mut v, "fill_now", t.tr("Look for what is missing"), .Some(.Search), false, 42.0, t, .Online { step: .Fill }) }
+        words(mut v, "note", t.tr("OwnPlayer only goes online for what is on here."), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+    }
+}
+
+/// What a source is called here, with a line about it.
+priv fn Source.title(s: Source) -> str {
+    match s { .Lyrics => "Lyrics#many", .Details => "Full biographies and discographies", _ => s.label() }
+}
+
+priv fn Source.note(s: Source) -> str {
+    match s {
+        .Lyrics => "Timed to the music, word by word where possible.", .Covers => "For albums that have none in their files.", .Photos => "For the artist pages."
+        .Bios => "A few lines about each artist.", .Facts => "For songs that don't say.", .Details => "Fetched when you open an artist's biography."
+    }
+}
+
+priv fn pass_steps(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let running = a.online.running
+    v.row("progress_title", ui.Box { h: .Fixed { pt: 48.0 }, gap: 10.0, align: .Center }) { mut v =>
+        v.col("titles", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            section(mut v, "filling", if running { t.tr("Filling in the gaps") } else { t.tr("The gaps are filled in") }, t)
+            words(mut v, "note", if running { t.tr("You can keep listening while this runs.") } else { t.tr("What couldn't be found is looked for again in a month.") }, .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+        }
+        if running { orders(a, t.tr("Skip this step"), t, mut v) }
+    }
+    let current = true
+    for s in a.online.steps {
+        let on = running && !s.ended && current
+        if !s.ended { current = false }
+        step_line(s, on, std.num.max(a.settings_w() - 530.0, 60.0), t, mut v)
+    }
+}
+
+priv fn step_line(s: StepLine, on: bool, room: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { radius: 14.0, bg: .Some(ownplayer.themes.ink(t.bar)), pad: ui.Insets.xy(18.0, 0.0) })
+    v.row(s.step.name(), ui.Box { h: .Fixed { pt: 54.0 }, gap: 14.0, align: .Center, style: st }) { mut v =>
+        v.row("mark", ui.Box { w: .Fixed { pt: 18.0 }, h: .Hug }) { mut v =>
+            if s.ended { icon(mut v, "icon", if s.note == "Done" { .Check } else { .Close }, 16.0, ownplayer.themes.ink(t.accent_text)) } else if on { icon(mut v, "icon", .Restore, 16.0, ownplayer.themes.ink(t.accent_text)) }
+        }
+        words(mut v, "name", t.tr(s.step.name()), .Fixed { pt: 150.0 }, 14.0, ui.FACE_SEMIBOLD, t.text)
+        meter(mut v, "bar", s.done.to_f32() / std.num.max(s.total, 1).to_f32(), room, 8.0, t)
+        words(mut v, "status", if s.ended { t.tr(s.note) } else if on { s.now.clone() } else { t.tr("Waiting") }, .Fixed { pt: 170.0 }, 13.0, ui.FACE_REGULAR, t.soft)
+        words(mut v, "count", t.put("{1} of {2}", ["${s.done}", "${s.total}"]), .Fixed { pt: 86.0 }, 13.0, ui.FACE_REGULAR, t.soft)
+    }
+}
+
+priv fn deeper(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { radius: 14.0, bg: .Some(ownplayer.themes.ink(t.selected)), pad: ui.Insets.xy(18.0, 14.0) })
+    v.row("deeper", ui.Box { h: .Fixed { pt: 76.0 }, gap: 10.0, align: .Center, style: st }) { mut v =>
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            words(mut v, "ask", t.tr("Search deeper for biographies?"), .Fill, 15.0, ui.FACE_BOLD, t.text)
+            words(mut v, "note", t.put("{1} still without one. A deeper search runs quietly in the background.", [t.count(a.online.without_bio, "artist")]), .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+        }
+        plain_button(mut v, "no", t.tr("Not now"), t, .Online { step: .NotDeeper })
+        filled_button(mut v, "yes", t.tr("Search deeper"), t, .Online { step: .Deeper })
+    }
+}

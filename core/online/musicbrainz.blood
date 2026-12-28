@@ -1,0 +1,208 @@
+/// Artists, their releases and single recordings in MusicBrainz, which allows one request a second.
+namespace ownplayer.online.musicbrainz
+
+const API: str = "https://musicbrainz.org/ws/2"
+
+pub struct Found {
+    pub part: ownplayer.online.profile.Part
+    /// The artist's Wikidata id, or "".
+    pub wikidata: str
+}
+
+/// A MusicBrainz id, in lowercase, or "" when `s` isn't one.
+pub fn id_of(s: str) -> str {
+    let t = std.text.lower(s.trim())
+    if t.len() != 36 { return "" }
+    for i in 0..36 {
+        let dash = i == 8 || i == 13 || i == 18 || i == 23
+        if dash != (t.byte(i) == '-') || (!dash && std.enc.hex_nibble(t.byte(i)) is .None) { return "" }
+    }
+    t
+}
+
+/// The id of the artist with one of these names, or "".
+pub fn find(names: [str]) -> str needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    for name in names {
+        let doc = ownplayer.online.web.json(ownplayer.online.text.url("$API/artist", [("query", "artist:\"${quoted(name)}\""), ("fmt", "json"), ("limit", "5")]))?
+        let id = choose(doc.root(), name)
+        if !id.is_empty() { return id }
+    }
+    ""
+}
+
+/// Quotes and backslashes would end the search phrase early.
+priv fn quoted(s: str) -> str { s.replace("\\", " ").replace("\"", " ") }
+
+priv fn choose(n: std.json.DocNode, name: str) -> str {
+    let want = ownplayer.online.text.join_initials(ownplayer.online.text.key(name))
+    let best = ""
+    let top = 0.9
+    for i in 0..ownplayer.online.json.count(n, "artists") {
+        let id = id_of(ownplayer.online.json.text(n, "artists.$i.id"))
+        let has = ownplayer.online.text.join_initials(ownplayer.online.text.key(ownplayer.online.json.text(n, "artists.$i.name")))
+        if id.is_empty() || has.is_empty() { continue }
+        if has == want { return id }
+        let alike = ownplayer.online.text.similarity(want, has)
+        if alike > top || (alike == top && best.is_empty()) { top = alike; best = id }
+    }
+    best
+}
+
+pub fn artist(mbid: str) -> Found needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let doc = ownplayer.online.web.json("$API/artist/$mbid?inc=aliases+genres+artist-rels+label-rels+url-rels&fmt=json")?
+    let n = doc.root()
+    let page = "https://musicbrainz.org/artist/$mbid"
+    let part = ownplayer.online.profile.Part { from: .MusicBrainz, mbid: mbid.clone(), page: page.clone() }
+    part.facts = ownplayer.online.profile.Facts {
+        kind: ownplayer.online.json.text(n, "type")
+        origin: ownplayer.online.json.first(n, ["begin-area.name", "area.name"])
+        country: ""
+        began: ownplayer.online.json.text(n, "life-span.begin")
+        ended: ownplayer.online.json.text(n, "life-span.end")
+        genres: ownplayer.online.json.texts(n, "genres", "name")
+        labels: ownplayer.online.json.texts(n, "relations", "label.name")
+        aliases: ownplayer.online.json.texts(n, "aliases", "name")
+    }
+    let wikidata = ""
+    for i in 0..ownplayer.online.json.count(n, "relations") {
+        let at = "relations.$i"
+        let kind = std.text.lower(ownplayer.online.json.text(n, "$at.type"))
+        let name = ownplayer.online.json.text(n, "$at.artist.name")
+        if !name.is_empty() {
+            if kind.contains("member") {
+                // On a group's page the relation points back from the member. On a member's, the group is meant.
+                if ownplayer.online.json.text(n, "$at.direction") == "forward" { ownplayer.online.text.add_unique(mut part.related, name); continue }
+                part.members.push(ownplayer.online.profile.Member {
+                    name, role: std.text.join(roles(n, at), ", "), now: !ownplayer.online.json.yes(n, "$at.ended")
+                    from: ownplayer.online.json.text(n, "$at.begin"), to: ownplayer.online.json.text(n, "$at.end")
+                })
+            } else { ownplayer.online.text.add_unique(mut part.related, name) }
+        }
+        let raw = ownplayer.online.json.text(n, "$at.url.resource")
+        if kind == "wikidata" { wikidata = last_part(raw) }
+        if ownplayer.online.links.tidy(raw) is .Some(url) { if label(kind, url) is .Some(l) { part.links.push(ownplayer.online.profile.Link { label: l, url }) } }
+    }
+    part.links.push(ownplayer.online.profile.Link { label: "MusicBrainz", url: page })
+    Found { part, wikidata }
+}
+
+/// What a member plays, without the words that describe the membership itself.
+priv fn roles(n: std.json.DocNode, at: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..ownplayer.online.json.count(n, "$at.attributes") {
+        let r = ownplayer.online.json.text(n, "$at.attributes.$i")
+        if r != "original" && r != "founder" && r != "additional" && r != "guest" && r != "eponymous" { ownplayer.online.text.add_unique(mut out, r) }
+    }
+    out
+}
+
+priv fn last_part(url: str) -> str { match try url.rfind("/") { .Ok(i) => url[i + 1..url.len()].clone(), .Err(_) => "" } }
+
+/// What a link is called, or nothing for pages about the artist that few would open.
+priv fn label(kind: str, url: str) -> Option<str> {
+    let host = ownplayer.online.links.host(url)
+    for l in [
+        ("instagram.com", "Instagram"), ("facebook.com", "Facebook"), ("twitter.com", "X"), ("x.com", "X"), ("youtube.com", "YouTube")
+        ("bandcamp.com", "Bandcamp"), ("soundcloud.com", "SoundCloud"), ("tiktok.com", "TikTok"), ("discogs.com", "Discogs"), ("genius.com", "Genius")
+    ] { if host == l.0 || host.ends_with(".${l.0}") { return .Some(l.1.clone()) } }
+    if kind == "official homepage" { return .Some("Official website") }
+    if kind == "wikipedia" { return .Some("Wikipedia") }
+    if kind.contains("social") || kind == "blog" { .Some(host) } else { .None }
+}
+
+/// Everything the artist released, oldest first and undated last. Each entry stands for all editions.
+pub fn releases(mbid: str) -> Vec<ownplayer.online.profile.Release> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let out: Vec<ownplayer.online.profile.Release> = []
+    let at: u64 = 0
+    // A thousand is more than anyone reads through; some catalogues never end.
+    while at < 1_000 {
+        let doc = ownplayer.online.web.json("$API/release-group?artist=$mbid&limit=100&offset=$at&fmt=json")?
+        let n = doc.root()
+        let page = ownplayer.online.json.count(n, "release-groups")
+        for i in 0..page {
+            let id = id_of(ownplayer.online.json.text(n, "release-groups.$i.id"))
+            let title = ownplayer.online.json.text(n, "release-groups.$i.title")
+            if id.is_empty() || title.is_empty() { continue }
+            out.push(ownplayer.online.profile.Release {
+                key: "musicbrainz:$id", title, kind: kind_of(ownplayer.online.json.text(n, "release-groups.$i.primary-type"))
+                date: ownplayer.online.json.text(n, "release-groups.$i.first-release-date")
+                page: "https://musicbrainz.org/release-group/$id", cover: "https://coverartarchive.org/release-group/$id/front-250"
+            })
+        }
+        at += page
+        if page == 0 || at.to_f64() >= ownplayer.online.json.number(n, "release-group-count") { break }
+    }
+    out.sort_by(|a: ownplayer.online.profile.Release, b: ownplayer.online.profile.Release| -> Ordering { dated(a.date).cmp(dated(b.date)) })
+    out
+}
+
+priv fn dated(d: str) -> str { if d.is_empty() { "9999" } else { d.clone() } }
+
+priv fn kind_of(s: str) -> str { match s { "Album" => "Album", "EP" => "EP", "Single" => "Single", _ => "Other" } }
+
+/// What MusicBrainz says about a recording. "" and 0 mean it doesn't say.
+@derive(Eq, Show)
+pub struct Recording {
+    pub title: str
+    pub artist: str
+    pub album: str
+    pub album_artist: str
+    pub genre: str
+    pub year: u64
+    pub number: u64
+    pub disc: u64
+}
+
+/// Recordings that could be this song, likeliest first. For filling in a song's details by hand.
+pub fn recordings(title: str, artist: str, album: str, duration_ms: u64) -> Vec<Recording> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    // What has a plus must fit. The album only puts its own recordings first, as tags often name a reissue.
+    let query = "+recording:\"${quoted(title)}\""
+    if !artist.is_empty() { query.push(" +artist:\"${quoted(artist)}\"") }
+    let record = ownplayer.online.lyrics.simple_title(album)
+    if !record.is_empty() { query.push(" release:\"${quoted(record)}\"") }
+    let doc = ownplayer.online.web.json(ownplayer.online.text.url("$API/recording", [("query", query), ("fmt", "json"), ("limit", "25")]))?
+    let n = doc.root()
+    let out: Vec<Recording> = []
+    let far: Vec<Recording> = []
+    let named: Vec<Recording> = []
+    for i in 0..ownplayer.online.json.count(n, "recordings") {
+        let at = "recordings.$i"
+        let length = ownplayer.online.json.number(n, "$at.length")
+        let close = length == 0.0 || duration_ms == 0 || std.f64.abs(length - duration_ms.to_f64()) <= 8_000.0
+        for r in 0..ownplayer.online.json.count(n, "$at.releases") {
+            let rel = "$at.releases.$r"
+            let same = !record.is_empty() && ownplayer.online.text.key(ownplayer.online.lyrics.simple_title(ownplayer.online.json.text(n, "$rel.title"))) == ownplayer.online.text.key(record)
+            // A famous recording is on hundreds of compilations.
+            if r >= 6 && !same { continue }
+            let it = Recording {
+                title: ownplayer.online.json.text(n, "$at.title"), artist: credit(n, "$at.artist-credit"), album: ownplayer.online.json.text(n, "$rel.title")
+                album_artist: credit(n, "$rel.artist-credit"), genre: ownplayer.online.genre.tidy(ownplayer.online.json.text(n, "$at.tags.0.name"))
+                year: ownplayer.track.parse_year(ownplayer.online.json.first(n, ["$at.first-release-date", "$rel.date"]))
+                number: ownplayer.track.parse_position(ownplayer.online.json.text(n, "$rel.media.0.track.0.number"))
+                disc: ownplayer.track.parse_position(ownplayer.online.json.text(n, "$rel.media.0.position"))
+            }
+            if it.album_artist.is_empty() { it.album_artist = it.artist.clone() }
+            if named.contains(it) || out.contains(it) || far.contains(it) { continue }
+            // The album the file names comes first, then recordings of the right length.
+            if close && same { named.push(it) } else if close { out.push(it) } else { far.push(it) }
+        }
+    }
+    // Of the album's editions the first is what tags mean, and an edition without a year says least.
+    named.sort_by(|x: Recording, y: Recording| -> Ordering { (if x.year == 0 { 9999 } else { x.year }).cmp(if y.year == 0 { 9999 } else { y.year }) })
+    for o in out { named.push(o.clone()) }
+    for f in far { named.push(f.clone()) }
+    named.truncate(8)
+    named
+}
+
+/// "A" and " & " and "B" as "A & B".
+priv fn credit(n: std.json.DocNode, at: str) -> str {
+    let out = ""
+    for i in 0..ownplayer.online.json.count(n, at) {
+        out.push(ownplayer.online.json.text(n, "$at.$i.name"))
+        // The path reader trims, and the joining words need their spaces.
+        let join = ownplayer.online.json.text(n, "$at.$i.joinphrase")
+        if join == "," { out.push(", ") } else if !join.is_empty() { out.push(" $join ") }
+    }
+    out.trim()
+}

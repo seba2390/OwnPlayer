@@ -1,0 +1,47 @@
+namespace ownplayer.online.text
+
+test "names compare without case, accents or punctuation" {
+    assert key("Beyoncé") == "beyonce"
+    assert key("  Sigur  Rós - Ágætis!") == "sigur ros agætis"
+    assert key("AC/DC") == "ac dc"
+    assert key("Ænima") == "ænima"
+    assert key("Tiếng Việt") == "tieng viet"
+    assert key("周杰倫 (Jay Chou)") == "周杰倫 jay chou"
+    assert key("ＡＢＣ") == "abc"
+    assert join_initials("run d m c") == "run dmc"
+    assert join_initials("r e m") == join_initials("rem")
+}
+
+test "an accent written as its own character is joined to its letter" {
+    assert ownplayer.online.letters.compose("Beyonce\u{301}") == "Beyoncé"
+    assert ownplayer.online.letters.compose("plain") == "plain"
+    assert key("Beyonce\u{301}") == key("Beyoncé")
+}
+
+test "alike names score by how much they share" {
+    assert similarity("radiohead", "radiohead") == 1.0
+    assert similarity("", "x") == 0.0
+    assert similarity("chance", "chance the rapper") == 6.0 / 17.0
+    assert similarity("hans philip", "hans phillip") > 0.9
+}
+
+test "a partial match needs every word" {
+    assert is_same_artist("the teskey brothers", "teskey brothers") == false
+    assert is_same_artist("teskey brothers", "the teskey brothers")
+    assert !is_same_artist("chance the rapper", "chance")
+    assert !is_same_artist("low", "low end")
+}
+
+test "words stand alone, and qualifiers come off" {
+    assert has_word("English rock band", "band|singer")
+    assert !has_word("Husband and wife", "band|singer")
+    assert has_word("en dansk sangerinde og sanger", "sanger")
+    assert without_qualifier("Queen (band)") == "Queen"
+    assert qualifier("Queen (band)") == "band"
+    assert qualifier("Queen") == ""
+    assert first("æøå", 2) == "æø"
+}
+
+test "query values are escaped" {
+    assert url("https://x.org/a", [("q", "a b&c"), ("n", "5")]) == "https://x.org/a?q=a%20b%26c&n=5"
+}

@@ -1,0 +1,46 @@
+/// A song's lyrics as what is shown one after another: each line with the time of its words, and the breaks between.
+namespace ownplayer.online.flow
+
+@derive(Eq, Show)
+pub struct Step {
+    pub at_ms: u64
+    pub end_ms: u64
+    /// None in a break, where nobody sings.
+    pub words: Vec<ownplayer.online.lyrics.Word> = []
+}
+
+/// Singing that pauses for less than this has no break in it.
+const BREAK_MS: u64 = 6_000
+/// A silence of this length before the first line, or one that the lyrics name themselves, counts too.
+const SHORT_BREAK_MS: u64 = 3_000
+/// A line takes its place this long before its first word.
+const LEAD_MS: u64 = 250
+
+pub fn steps(lines: [ownplayer.online.lyrics.Line], song_ms: u64) -> Vec<Step> {
+    let out: Vec<Step> = []
+    // Until when somebody sings.
+    let sung: u64 = 0
+    for n in 0..lines.len() {
+        if lines[n].text.is_empty() { continue }
+        let at = lines[n].at_ms
+        let least = if out.is_empty() || lines[n - 1].text.is_empty() { SHORT_BREAK_MS } else { BREAK_MS }
+        if at >= sung + least { out.push(Step { at_ms: sung, end_ms: at }) }
+        let words = ownplayer.online.lyrics.sung(lines, n, song_ms)
+        let end = if words.is_empty() { at } else { words[words.len() - 1].end_ms }
+        sung = std.num.max(sung, end)
+        out.push(Step { at_ms: at, end_ms: end, words })
+    }
+    out
+}
+
+/// Which step has the listener's eye at `now_ms`. Before the first it is the first.
+pub fn current(steps: [Step], now_ms: u64) -> u64 {
+    let at: u64 = 0
+    for n in 0..steps.len() { if steps[n].at_ms <= now_ms + LEAD_MS { at = n } }
+    at
+}
+
+/// How much of what lies between two times has passed, from 0 to 1.
+pub fn passed(from_ms: u64, to_ms: u64, now_ms: u64) -> f32 {
+    if now_ms >= to_ms { 1.0 } else if now_ms <= from_ms { 0.0 } else { (now_ms - from_ms).to_f32() / (to_ms - from_ms).to_f32() }
+}

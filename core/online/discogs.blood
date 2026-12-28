@@ -1,0 +1,52 @@
+/// Biographies from Discogs, which covers small labels that no encyclopedia does. Its search needs a free
+/// token.
+namespace ownplayer.online.discogs
+
+/// The biography and its page.
+pub fn bio(names: [str], token: str) -> Option<(str, str)> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    if token.is_empty() { return .None }
+    for name in names {
+        let doc = ownplayer.online.web.json_of(ask(ownplayer.online.text.url("https://api.discogs.com/database/search", [("q", name.clone()), ("type", "artist"), ("per_page", "5")]), token))?
+        let id = choose(doc.root(), name)
+        if id.is_empty() { continue }
+        let page = ownplayer.online.web.json_of(ask("https://api.discogs.com/artists/$id", token))?
+        let text = ownplayer.online.bio.short(plain(ownplayer.online.json.text(page.root(), "profile")))
+        if !text.is_empty() { return .Some((text, "https://www.discogs.com/artist/$id")) }
+    }
+    .None
+}
+
+priv fn ask(move url: str, token: str) -> ownplayer.online.web.Ask {
+    ownplayer.online.web.Ask { url, headers: [("authorization", "Discogs token=$token")] }
+}
+
+priv fn choose(n: std.json.DocNode, name: str) -> str {
+    let want = ownplayer.online.text.key(name)
+    let close = ""
+    for i in 0..ownplayer.online.json.count(n, "results") {
+        // Artists that share a name are told apart by a number: "Nirvana (2)".
+        let has = ownplayer.online.text.key(ownplayer.online.text.without_qualifier(ownplayer.online.json.text(n, "results.$i.title")))
+        let id = ownplayer.online.json.text(n, "results.$i.id")
+        if has == want { return id }
+        if close.is_empty() && ownplayer.online.text.similarity(has, want) >= 0.9 { close = id }
+    }
+    close
+}
+
+/// Text without Discogs' own markup: "[a=Talking Heads]" is "Talking Heads", and "[a1234]" names nobody.
+fn plain(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '[' && (try s.find_from("]", i)) is .Ok(end) {
+            let tag = s[i + 1..end].clone()
+            if tag.len() > 2 && tag.byte(1) == '=' && "almr".contains(std.text.lower(tag[0..1].clone())) { out.push(tag[2..tag.len()]) }
+            i = end + 1
+            continue
+        }
+        let n = s.decode_char(i).len
+        out.push(s[i..i + n])
+        i += n
+    }
+    out
+}

@@ -1,0 +1,12 @@
+namespace ownplayer.system
+
+test "the desktop's colour scheme says dark, light or nothing" {
+    assert is_dark_scheme("'prefer-dark'\n") == .Some(true)
+    assert is_dark_scheme("'default'\n") == .Some(false) && is_dark_scheme("'prefer-light'") == .Some(false)
+    assert is_dark_scheme("") is .None && is_dark_scheme("No such schema") is .None
+}
+
+test "the first language variable that is set decides" {
+    assert first_named(["", "da_DK.UTF-8", "en_US.UTF-8"]) == "da_DK.UTF-8"
+    assert first_named(["", ""]) == ""
+}

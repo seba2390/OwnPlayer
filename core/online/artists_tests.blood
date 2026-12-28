@@ -1,0 +1,42 @@
+namespace ownplayer.online.artists
+
+priv fn names(credit: str) -> Vec<str> { [a.name.clone() for a in named(split(credit))] }
+
+test "credits split into artists" {
+    assert split("A, B & C feat. D") == ["A", "B", "C", "D"]
+    assert split("A ft B; C featuring D") == ["A", "B", "C", "D"]
+    assert split("Song Man (feat. X & Y)") == ["Song Man", "X", "Y"]
+    assert split("Simon&Garfunkel") == ["Simon&Garfunkel"]
+    assert split("Leftfield") == ["Leftfield"]
+    assert split("A, a") == ["A"]
+}
+
+test "names with a comma or an ampersand stay whole" {
+    assert split("Earth, Wind & Fire") == ["Earth, Wind & Fire"]
+    assert split("tyler, the creator feat. Kali Uchis") == ["tyler, the creator", "Kali Uchis"]
+    assert split("Iron & Wine with Calexico") == ["Iron & Wine", "Calexico"]
+    assert split("The Last Artful, Dodgr") == ["The Last Artful, Dodgr"]
+}
+
+test "spellings meet, and placeholders are nobody" {
+    assert names("Hans Phillip") == ["Hans Philip"]
+    assert names("Teskey Brothers") == ["The Teskey Brothers"]
+    assert named(["KIDD"])[0].lookups == ["KIDD", "Kidd (Danish rapper)"]
+    assert names("Unknown Artist; Various Artists").is_empty()
+    assert id_of("Jay\u{2010}Z") == "jay-z"
+    assert clean("What ? No") == "What? No"
+}
+
+priv fn acts(credits: [str]) -> Vec<str> {
+    let known = leads(credits)
+    [a.name.clone() for c in credits if act(c, known) is .Some(a)]
+}
+
+test "a joint credit is one act, unless its first artist is known without the others" {
+    assert acts(["Brindle & Voss", "Simon & Garfunkel feat. Someone", "Crosby, Stills & Nash"]) == ["Brindle & Voss", "Simon & Garfunkel", "Crosby, Stills & Nash"]
+    assert acts(["Elton John & Dua Lipa", "Elton John"]) == ["Elton John", "Elton John"]
+    assert acts(["Elton John & Dua Lipa", "Elton John & RuPaul"]) == ["Elton John", "Elton John"]
+    assert acts(["Brindle & Voss", "Brindle & Voss (feat. Low)"]) == ["Brindle & Voss", "Brindle & Voss"]
+    assert acts(["Low; Dirty Three", "Song Man (feat. X & Y)"]) == ["Low", "Song Man"]
+    assert acts(["Unknown Artist", ""]).is_empty()
+}

@@ -1,0 +1,46 @@
+namespace ownplayer.online.worker
+
+priv fn someone(name: str) -> ownplayer.online.artists.Artist { ownplayer.online.artists.act(name, Set.new()) ?? ownplayer.online.artists.Artist { id: "", name: "", lookups: [] } }
+
+/// Runs one pass to its end with `before` already ordered, and answers what was told, a word for each.
+priv fn told(p: Pass, before: [Order]) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ownplayer.online.web.Web } {
+    let orders = std.sync.Channel.new<Order>(0)
+    let news = std.sync.Channel.new<ownplayer.worker.News>(0)
+    for o in before { let _ = orders.send(o) }
+    run(p, orders, news)
+    let out: Vec<str> = []
+    while move news.try_recv() is .Ok(n) {
+        let .Online { item } = n else { continue }
+        match item {
+            .Bio { artist, bio, .. } => out.push("$artist ${match bio { .Found { it } => it.text.clone(), .Nothing => "nothing", .Unasked => "unasked" }}")
+            .Lyrics { id, words, own } => out.push("$id ${if own { "own" } else { "web" }} ${words is .Found { .. }}")
+            .StepEnded { step, skipped, lost } => out.push("$step ${if skipped { "skipped" } else if lost { "lost" } else { "done" }}")
+            _ => {}
+        }
+    }
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move news)
+    out
+}
+
+const WIKI: str = "https://en.wikipedia.org/"
+
+test "a skipped step gives way to the next one, and stopping ends the pass" {
+    let p = Pass { bios: [someone("Ann")], deep: [someone("Ann")] }
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.tasks.PoolTasks, ownplayer.online.web.Web.Canned([]) } {
+        assert told(p, [.Skip]) == ["Step.Bios skipped", "ann unasked", "Step.DeepBios lost"]
+        assert told(p, [.Stop]) == ["Step.Bios skipped"]
+    }
+}
+
+test "a step is given up when nobody answers" {
+    let p = Pass { songs: [SongJob { id: "$n", path: "/none", song: ownplayer.online.lyrics.Song { title: "T$n", artist: "A" } } for n in 0..60u64] }
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.tasks.PoolTasks, ownplayer.online.web.Web.Canned([]) } {
+        let all = told(p, [])
+        assert all.len() == PATIENCE + 1 && all[all.len() - 1] == "Step.Lyrics lost"
+    }
+}
+
+test "steps with nothing to do are left out" {
+    assert Pass { bios: [someone("Ann"), someone("Bo")] }.steps() == [(Step.Bios, 2u64)]
+}

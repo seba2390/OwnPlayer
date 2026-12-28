@@ -1,0 +1,291 @@
+/// Controls in the app's own themes. Blood's `ui.kit` only knows its one dark and one light look.
+namespace ownplayer.app
+
+fn face(pt: f32, weight: u8) -> ui.Font { ui.Font.sized(pt, weight) }
+
+/// A label for screen readers only: type of no size.
+fn unseen() -> ui.Font { ui.Font.sized(0.0, ui.FACE_REGULAR) }
+
+/// One line of text in a box `w` wide.
+fn words(mut v: ui.View<Msg>, key: str, text: str, w: ui.Sizing, pt: f32, weight: u8, rgb: u32) {
+    let st = v.style(ui.Style { font: face(pt, weight), color: .Some(ownplayer.themes.ink(rgb)) })
+    v.text_box(key, text, w, .Fixed { pt: std.f32.ceil(pt * 1.36) }, st)
+}
+
+/// `words` in a box `w` wide, ending at its right edge.
+fn words_right(mut v: ui.View<Msg>, key: str, text: str, w: f32, pt: f32, rgb: u32) {
+    let st = v.style(ui.Style { font: ui.Font.aligned(pt, ui.FACE_REGULAR, .Right), color: .Some(ownplayer.themes.ink(rgb)) })
+    v.text_box(key, text, .Fixed { pt: w }, .Fixed { pt: std.f32.ceil(pt * 1.36) }, st)
+}
+
+/// A round button showing only an icon. `label` is for screen readers.
+fn icon_button(mut v: ui.View<Msg>, key: str, label: str, which: Icon, size: f32, rgb: u32, t: ownplayer.themes.Theme, move msg: Msg) {
+    v.stack(key, ui.Box { w: .Fixed { pt: size * 1.8 }, h: .Fixed { pt: size * 1.8 } }) { mut v =>
+        let st = feel(mut v, "press", t, ui.Style {
+            corners: .Circle, bg: .Some(ui.Color.clear()), font: unseen()
+        })
+        v.button_box("press", label, .Fill, .Fill, st, move msg)
+        centered_icon(mut v, which, size, rgb)
+    }
+}
+
+/// What `icon_button` would show, for when there is nothing to do.
+fn idle_icon(mut v: ui.View<Msg>, key: str, which: Icon, size: f32, rgb: u32) {
+    v.stack(key, ui.Box { w: .Fixed { pt: size * 1.8 }, h: .Fixed { pt: size * 1.8 } }) { mut v =>
+        v.decorative()
+        centered_icon(mut v, which, size, rgb)
+    }
+}
+
+fn centered_icon(mut v: ui.View<Msg>, which: Icon, size: f32, rgb: u32) {
+    v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        icon(mut v, "icon", which, size, ownplayer.themes.ink(rgb))
+    }
+}
+
+/// A round-ended button. `main` fills it with the accent; one of them at most belongs on a page.
+fn pill(mut v: ui.View<Msg>, key: str, label: str, mark: Option<Icon>, main: bool, high: f32, t: ownplayer.themes.Theme, move msg: Msg) {
+    let ink = if main { t.on_accent } else { t.text }
+    let st = feel(mut v, key, t, ui.Style {
+        corners: .Capsule, pad: ui.Insets.xy(if high < 40.0 { 15.0 } else { 20.0 }, 0.0)
+        bg: .Some(ownplayer.themes.ink(if main { t.accent } else { t.page }))
+        border_w: if main { 0.0 } else { 1.0 }, border: .Some(ownplayer.themes.ink(t.line))
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: high }, gap: 8.0, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        if mark is .Some(which) { icon(mut v, "mark", which, 16.0, ownplayer.themes.ink(ink)) }
+        words(mut v, "label", label, .Hug, if high < 40.0 { 13.0 } else { 14.0 }, if main { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD }, ink)
+    }
+}
+
+/// A plain round-ended button for a card in the chosen colour, where its line would not be seen.
+fn pill_on_card(mut v: ui.View<Msg>, key: str, label: str, high: f32, t: ownplayer.themes.Theme, move msg: Msg) {
+    let st = feel(mut v, key, t, ui.Style { corners: .Capsule, pad: ui.Insets.xy(20.0, 0.0), bg: .Some(ownplayer.themes.ink(t.page)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.page)) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: high }, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        words(mut v, "label", label, .Hug, 14.0, ui.FACE_SEMIBOLD, t.text)
+    }
+}
+
+fn filled_button(mut v: ui.View<Msg>, key: str, label: str, t: ownplayer.themes.Theme, move msg: Msg) { pill(mut v, key, label, .None, true, 38.0, t, move msg) }
+fn plain_button(mut v: ui.View<Msg>, key: str, label: str, t: ownplayer.themes.Theme, move msg: Msg) { pill(mut v, key, label, .None, false, 38.0, t, move msg) }
+
+/// One of a row of choices.
+fn choice(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: ownplayer.themes.Theme, move msg: Msg, high: f32 = 42.0, side: f32 = 20.0) {
+    let st = feel(mut v, key, t, ui.Style {
+        corners: .Capsule, pad: ui.Insets.xy(side, 0.0), bg: .Some(if on { ownplayer.themes.ink(t.selected) } else { ui.Color.clear() })
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: high }, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe(if on { ui.SELECTED } else { 0 }, "")
+        words(mut v, "label", label, .Hug, 14.0, if on { ui.FACE_BOLD } else { ui.FACE_MEDIUM }, if on { t.accent_text } else { t.text })
+    }
+}
+
+/// A section's title.
+fn section(mut v: ui.View<Msg>, key: str, title: str, t: ownplayer.themes.Theme) { words(mut v, key, title, .Fill, 20.0, ui.FACE_BOLD, t.text) }
+
+/// The pairs of colours an album without artwork gets one of, dark to light.
+const SLEEVES: [(u32, u32); 8] = [
+    (0x16324f, 0x3f88a5), (0x5b1f3a, 0xc85a6e), (0x1f4d3a, 0x6fae7a), (0x5a3312, 0xd9924a)
+    (0x34245e, 0x8a6fd0), (0x4a4010, 0xc9ac3a), (0x123f46, 0x46a8a0), (0x4b2320, 0xc4735a)
+]
+
+/// The cover of a song's album, `size` across.
+fn cover(mut v: ui.View<Msg>, key: str, a: App, song: u64, size: f32, radius: f32) {
+    near_cover(mut v, key, a, song, size, radius, 0.0)
+}
+
+/// `cover` with its picture drawn nearer as `over` goes from 0 to 1.
+fn near_cover(mut v: ui.View<Msg>, key: str, a: App, song: u64, size: f32, radius: f32, over: f32) {
+    picture(mut v, key, a, a.cover_of(song, size > 300.0), song, size, radius, over)
+}
+
+/// An artist's own picture, round, or the cover of their first song.
+fn portrait(mut v: ui.View<Msg>, key: str, a: App, artist: ownplayer.browse.Group, size: f32) {
+    near_portrait(mut v, key, a, artist, size, 0.0)
+}
+
+/// `portrait` with its picture drawn nearer as `over` goes from 0 to 1.
+fn near_portrait(mut v: ui.View<Msg>, key: str, a: App, artist: ownplayer.browse.Group, size: f32, over: f32) {
+    picture(mut v, key, a, a.portrait_of(artist), artist.songs[0], size, size / 2.0, over)
+}
+
+/// `image`, or a plain sleeve in the album's own colour where there is none.
+priv fn picture(mut v: ui.View<Msg>, key: str, a: App, image: ui.ImageId, song: u64, size: f32, radius: f32, over: f32) {
+    if !image.is_none() {
+        let edge = v.style(ui.Style { radius, clip_children: true })
+        v.stack(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: edge }) { mut v =>
+            v.decorative()
+            if over == 0.0 { v.image("picture", ui.Size { w: size, h: size }, image); return }
+            let near = v.style(ui.Style { scale: if a.theme.calm { 1.0 } else { 1.0 + ZOOM * over } })
+            v.row("near", ui.Box { w: .Fill, h: .Fill, style: near }) { mut v => v.image("picture", ui.Size { w: size, h: size }, image) }
+            ring(mut v, ownplayer.themes.ink(a.theme.accent), radius, over)
+        }
+        return
+    }
+    let t: view ownplayer.track.Track = a.tracks[song]
+    let name: str = if t.album == ownplayer.track.UNKNOWN_ALBUM { t.artist.clone() } else { t.album.clone() }
+    let (light, dark) = sleeve(name)
+    let st = v.style(ui.Style { radius, gradient: .Some(ui.Gradient { from: ownplayer.themes.ink(light), to: ownplayer.themes.ink(dark), vertical: true }) })
+    v.row(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.decorative()
+        icon(mut v, "disc", .Disc, size * 0.5, ui.Color.from_rgb(0xffffff, 0.5))
+    }
+}
+
+/// A light and a dark colour that a name always gets.
+priv fn sleeve(name: str) -> (u32, u32) {
+    let sum: u64 = 7
+    for b in std.bytes.of_str(std.text.lower(name)) { sum = (sum * 31 + b.to_u64()) % 1_000_003 }
+    let (dark, light) = SLEEVES[sum % 8]
+    (light, dark)
+}
+
+const KNOB: f32 = 12.0
+
+/// A bar to drag, `width` wide, showing `ratio` from 0 to 1. `send` hears every move, and `true` on letting go.
+/// The arrow keys step it by `step` while it has focus.
+fn slider(mut v: ui.View<Msg>, key: str, label: str, ratio: f32, step: f32, width: f32, t: ownplayer.themes.Theme, send: |f32, bool| -> Msg) {
+    let at = ui.clamp01(ratio)
+    let knob_x = (width - KNOB) * at
+    v.stack(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 20.0 } }) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), font: unseen() })
+        let owner = v.scope_id().child("grab")
+        let g = lit(mut v, "grab")
+        v.button_box("grab", label, .Fill, .Fill, clear, send(at, true))
+        v.describe_range(at * 100.0, 0.0, 100.0, true, true)
+        v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+            if ev.kind is .Cancel { return .Some(send(at, true)) }
+            let to = ui.clamp01((ev.x - ev.rect.x - KNOB / 2.0) / (ev.rect.w - KNOB))
+            .Some(send(to, ev.kind is .End))
+        })
+        v.on_key(.Left, ui.Mods {}, send(ui.clamp01(at - step), true))
+        v.on_key(.Down, ui.Mods {}, send(ui.clamp01(at - step), true))
+        v.on_key(.Right, ui.Mods {}, send(ui.clamp01(at + step), true))
+        v.on_key(.Up, ui.Mods {}, send(ui.clamp01(at + step), true))
+        v.stack("looks", ui.Box.fill()) { mut v =>
+            v.decorative()
+            v.row("track_row", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                let track = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.line)), clip_children: true })
+                v.row("track", ui.Box { w: .Fill, h: .Fixed { pt: 4.0 }, style: track }) { mut v =>
+                    let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.accent)) })
+                    v.col("fill", ui.Box { w: .Fixed { pt: knob_x + KNOB / 2.0 }, h: .Fill, style: fill }) { mut _v => }
+                }
+            }
+            v.row("knob_row", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: knob_x, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let knob = v.style(ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.accent)), focus_for: owner, scale: if t.calm { 1.0 } else { 1.0 + 0.25 * g } })
+                v.col("knob", ui.Box { w: .Fixed { pt: KNOB }, h: .Fixed { pt: KNOB }, style: knob }) { mut _v => }
+            }
+        }
+    }
+}
+
+const FADER_KNOB: f32 = 22.0
+
+/// An upright slider `height` tall for a gain, filled from the bottom. `ratio` runs from 0 at the bottom to 1.
+fn fader(mut v: ui.View<Msg>, key: str, label: str, ratio: f32, gain: f32, height: f32, t: ownplayer.themes.Theme, send: |f32, bool| -> Msg) {
+    let limit = ownplayer.equalizer.MAX_DB
+    let at = ui.clamp01(ratio)
+    let knob_y = std.num.max(height - FADER_KNOB, 1.0) * (1.0 - at)
+    let step = 0.5 / limit / 2.0
+    v.stack(key, ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: height } }) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), font: unseen() })
+        let owner = v.scope_id().child("grab")
+        let g = lit(mut v, "grab")
+        v.button_box("grab", label, .Fill, .Fill, clear, send(at, true))
+        v.describe_range(gain, -limit, limit, true, true)
+        v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+            if ev.kind is .Cancel { return .Some(send(at, true)) }
+            let to = 1.0 - ui.clamp01((ev.y - ev.rect.y - FADER_KNOB / 2.0) / (ev.rect.h - FADER_KNOB))
+            .Some(send(to, ev.kind is .End))
+        })
+        v.on_key(.Down, ui.Mods {}, send(ui.clamp01(at - step), true))
+        v.on_key(.Up, ui.Mods {}, send(ui.clamp01(at + step), true))
+        v.stack("looks", ui.Box.fill()) { mut v =>
+            v.decorative()
+            let middle = knob_y + FADER_KNOB / 2.0
+            bar(mut v, "track", 0.0, height, t.selected)
+            bar(mut v, "fill", middle, height - middle, t.accent)
+            v.col("knob_col", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: knob_y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let knob = v.style(ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.accent)), border_w: 4.0, border: .Some(ownplayer.themes.ink(t.bar)), focus_for: owner, scale: if t.calm { 1.0 } else { 1.0 + 0.15 * g } })
+                v.col("knob", ui.Box { w: .Fixed { pt: FADER_KNOB }, h: .Fixed { pt: FADER_KNOB }, style: knob }) { mut _v => }
+            }
+        }
+    }
+}
+
+/// A switch that is on or off.
+fn toggle(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: ownplayer.themes.Theme, move msg: Msg) {
+    v.stack(key, ui.Box { w: .Fixed { pt: 46.0 }, h: .Fixed { pt: 28.0 } }) { mut v =>
+        let s = if t.calm { if on { 1.0f32 } else { 0.0 } } else { v.spring("on", if on { 1.0 } else { 0.0 }, motion.SWIFT) }
+        let g = lit(mut v, "press")
+        let base = ink_between(t.page, t.accent, s)
+        let tint = ownplayer.themes.ink(if on { t.on_accent } else { t.accent })
+        let st = v.style(ui.Style {
+            corners: .Capsule, bg: .Some(ui.Color.over_srgb(base, tint, 0.12 * g)), pressed_bg: .Some(ui.Color.over_srgb(base, tint, 0.2)), border_w: 1.5, border: .Some(ink_between(t.soft, t.accent, s)), font: unseen()
+        })
+        v.button_box("press", label, .Fill, .Fill, st, move msg)
+        v.describe(if on { ui.SELECTED } else { 0 }, if on { t.tr("On") } else { t.tr("Off") })
+        v.row("knob_row", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 4.0 + 18.0 * s, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.decorative()
+            let knob = v.style(ui.Style { corners: .Circle, bg: .Some(ink_between(t.soft, t.on_accent, s)) })
+            v.rect("knob", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, style: knob })
+        }
+    }
+}
+
+/// A thin upright line, `top` down from the top of the stack it is in.
+priv fn bar(mut v: ui.View<Msg>, key: str, top: f32, height: f32, rgb: u32) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let st = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(rgb)) })
+        v.col("line", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: height }, style: st }) { mut _v => }
+    }
+}
+
+fn field(mut v: ui.View<Msg>, key: str, label: str, value: str, w: ui.Sizing, t: ownplayer.themes.Theme, send: |move str| -> Msg) {
+    let over = lit(mut v, key)
+    let st = v.style(ui.Style {
+        font: face(13.0, ui.FACE_REGULAR), color: .Some(ownplayer.themes.ink(if value.is_empty() { t.soft } else { t.text }))
+        caret_ink: .Some(ownplayer.themes.ink(t.accent_text)), bg: .Some(ownplayer.themes.ink(t.page))
+        border_w: 1.0, border: .Some(ink_between(t.line, t.soft, over)), pressed_border: .Some(ownplayer.themes.ink(t.accent)), radius: 19.0, pad: ui.Insets.xy(14.0, 9.0)
+    })
+    v.field(key, label, value, ui.FieldSpec { w, h: .Fixed { pt: 38.0 }, style: st }, send)
+}
+
+/// The song's loudness from start to end, played part in the accent. Dragging it seeks.
+fn wave_bar(mut v: ui.View<Msg>, key: str, a: App, width: f32, high: f32, t: ownplayer.themes.Theme) {
+    let total = a.player.duration_ms()
+    let at = ui.clamp01(a.scrub ?? (if total == 0 { 0.0 } else { a.position_ms.to_f32() / total.to_f32() }))
+    let n = std.num.clamp((width / 5.0).to_u64(), 1, ownplayer.waveform.PARTS)
+    let parts = if total == 0 { Vec.filled(n, 0.0) } else { ownplayer.waveform.bars(a.wave, n) }
+    v.stack(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: high } }) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), font: unseen(), radius: 8.0 })
+        let g = lit(mut v, "grab")
+        v.button_box("grab", t.tr("Position"), .Fill, .Fill, clear, .Seek { ratio: at, done: true })
+        v.describe_range(at * 100.0, 0.0, 100.0, true, true)
+        v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+            if ev.kind is .Cancel { return .Some(.Seek { ratio: at, done: true }) }
+            .Some(.Seek { ratio: ui.clamp01((ev.x - ev.rect.x) / ev.rect.w), done: ev.kind is .End })
+        })
+        v.on_key(.Left, ui.Mods {}, .Seek { ratio: ui.clamp01(at - 0.02), done: true })
+        v.on_key(.Right, ui.Mods {}, .Seek { ratio: ui.clamp01(at + 0.02), done: true })
+        v.canvas_static("wave", ui.Size { w: width, h: high }) { mut c =>
+            let gone = ui.canvas.StrokeStyle { width: 2.4, ink: ownplayer.themes.ink(t.accent) }
+            let left = ui.canvas.StrokeStyle { width: 2.4, ink: ui.Color.mix_srgb(ownplayer.themes.ink(t.bar), ownplayer.themes.ink(t.soft), 0.5 + 0.3 * g) }
+            let step = width / n.to_f32()
+            for i in 0..n {
+                let x = (i.to_f32() + 0.5) * step
+                let half = std.num.max(parts[i] * (high - 4.0) / 2.0, 1.0)
+                c.line(ui.canvas.Pt.new(x, high / 2.0 - half), ui.canvas.Pt.new(x, high / 2.0 + half), if x <= at * width { gone } else { left })
+            }
+        }
+        v.decorative()
+    }
+}
+
+/// Text over as many lines as it needs within `width` points.
+fn paragraph(mut v: ui.View<Msg>, key: str, text: str, width: f32, pt: f32, weight: u8, rgb: u32) {
+    let st = v.style(ui.Style { font: face(pt, weight), color: .Some(ownplayer.themes.ink(rgb)) })
+    v.text_box(key, text, .Fixed { pt: width }, .Hug, st)
+}

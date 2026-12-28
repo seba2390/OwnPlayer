@@ -1,0 +1,162 @@
+/// The Song info page: how complete the library is, the songs that lack something, and one song's form.
+namespace ownplayer.app
+
+const LACK_H: f32 = 92.0
+const FORM_W: f32 = 430.0
+
+fn info(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.col("page", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets { left: PAD, top: TOP, right: PAD, bottom: 0.0 } }) { mut v => gaps(a, t, mut v) }
+}
+
+priv fn gaps(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let f: view Forms = a.online.form
+    title_row(mut v, t.tr("Song info"), t.tr("See what is missing, and fill it in."), t) { mut _v => }
+    let w = (a.page_w() - 12.0 * 5.0) / 6.0
+    v.row("cards", ui.Box { w: .Fill, h: .Fixed { pt: LACK_H + 8.0 }, gap: 12.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+        for k in 0..LACKS.len() { lack_card(LACKS[k], f.missing[k], a.tracks.len(), f.only == .Some(LACKS[k]), w, t, mut v) }
+    }
+    let form = a.is_filling()
+    let list_w = if form { std.num.max(a.page_w() - FORM_W - 24.0, 190.0) } else { a.page_w() }
+    v.row("columns", ui.Box { w: .Fill, h: .Fill, gap: 24.0 }) { mut v =>
+        v.col("left", ui.Box { w: .Fixed { pt: list_w }, h: .Fill, gap: 12.0 }) { mut v =>
+            field(mut v, "find", t.tr("Find a song to change"), f.query, .Fill, t, |move text: str| -> Msg { form_msg(.Find { text }) })
+            if f.rows.is_empty() {
+                message(mut v, if f.query.is_empty() { t.tr("Nothing is missing") } else { t.tr("No songs match") }, if f.query.is_empty() { t.tr("Every song has this filled in.") } else { t.put("Nothing has \"{1}\" in its title, artist or album.", ["${f.query}"]) }, t)
+            } else {
+                let at = f.list.shown()
+                v.list("songs", ui.Box { w: .Fill, h: .Fill }, at) { mut v => for r in at.first..std.num.min(at.end, f.rows.len()) { info_row(a, r, f.rows[r], list_w, t, mut v) } }
+                v.on_input(|move ev: ui.InputEvent| -> ui.Reply<Msg> { match ev.kind { .Wheel { dy, .. } => .Send(form_msg(.Wheel { dy })), _ => .Pass } })
+            }
+        }
+        if form { form_card(a, f.open, t, mut v) }
+    }
+}
+
+priv fn lack_card(l: Lack, missing: u64, all: u64, on: bool, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let side: f32 = if w < 116.0 { 9.0 } else { 14.0 }
+    let percent = if all == 0 { 100 } else { ownplayer.health.percent(missing, all) }
+    let st = feel(mut v, l.label(), t, ui.Style { radius: 14.0, bg: .Some(ownplayer.themes.ink(if on { t.selected } else { t.bar })), pad: ui.Insets.xy(side, 10.0) })
+    v.col(l.label(), ui.Box { w: .Fixed { pt: w }, h: .Fill, gap: 3.0, style: st }) { mut v =>
+        v.on_click(form_msg(.Only { lack: if on { .None } else { .Some(l) } }))
+        v.describe(if on { ui.SELECTED } else { 0 }, "")
+        words(mut v, "name", if l is .Number { t.tr("Track") } else { t.tr(l.label()) }, .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+        words(mut v, "percent", "${percent}%", .Fill, 19.0, ui.FACE_BOLD, t.text)
+        meter(mut v, "bar", percent.to_f32() / 100.0, w - side * 2.0, 6.0, t)
+        words(mut v, "missing", t.put("{1} missing", ["$missing"]), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+    }
+}
+
+priv fn info_row(a: App, r: u64, i: u64, room: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let song: view ownplayer.track.Track = a.tracks[i]
+    let on = a.online.form.open.id == song.id
+    // Beside the form a small window has only room for the names.
+    let tight = room < 380.0
+    let st = feel_row(mut v, r, t, ui.Style {
+        radius: 10.0, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(if on { ownplayer.themes.ink(t.selected) } else { ui.Color.clear() })
+    })
+    v.row_ix(r, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, gap: 12.0, align: .Center, style: st }) { mut v =>
+        v.on_click(form_msg(.Edit { id: song.id.clone() }))
+        v.describe(if on { ui.SELECTED } else { 0 }, "")
+        cover(mut v, "cover", a, i, 36.0, 6.0)
+        v.col("names", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            words(mut v, "title", song.title, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
+            artist_link(mut v, "artist", song.artist, if tight { room - 76.0 } else { room * 0.4 }, 13.0, ui.FACE_REGULAR, t.soft, t)
+        }
+        let gone = std.text.join([t.tr(l.label()) for l in a.lacking(i)], ", ")
+        if !tight { words(mut v, "lacks", if gone.is_empty() { "" } else { t.put("No {1}", [std.text.lower(gone)]) }, .Hug, 13.0, ui.FACE_REGULAR, t.soft) }
+    }
+}
+
+priv fn form_card(a: App, f: Form, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { radius: 18.0, bg: .Some(ownplayer.themes.ink(t.bar)), pad: ui.Insets.all(18.0) })
+    v.scroll("form", ui.Box { w: .Fixed { pt: FORM_W }, h: .Fixed { pt: a.info_h() + 38.0 }, gap: 12.0, style: st }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 58.0 }, gap: 14.0, align: .Center }) { mut v =>
+            if a.place_of(f.id) is .Some(i) { cover(mut v, "cover", a, i, 58.0, 10.0) }
+            v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                words(mut v, "title", f.get(.Title), .Fill, 17.0, ui.FACE_BOLD, t.text)
+                text_button(mut v, "match", if f.matches is .Looking { t.tr("Asking MusicBrainz") } else { t.tr("Find it on MusicBrainz") }, t, form_msg(.Match))
+            }
+        }
+        matches(f, t, mut v)
+        let shown: Vec<ownplayer.edits.Field> = [x for x in ownplayer.edits.FIELDS if !(x is .Lyrics)]
+        let row: u64 = 0
+        while row * 2 < shown.len() {
+            v.row_ix(row, ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v => for k in (row * 2)..std.num.min(row * 2 + 2, shown.len()) { entry(f, shown[k], (FORM_W - 48.0) / 2.0, t, mut v) } }
+            row += 1
+        }
+        lyrics_entry(f, t, mut v)
+        if !f.note.is_empty() { paragraph(mut v, "note", f.note, FORM_W - 36.0, 13.0, ui.FACE_REGULAR, if f.wrong is .Some(_) { t.error } else { t.soft }) }
+        v.row("buttons", ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, gap: 10.0 }) { mut v =>
+            pill(mut v, "save", t.tr("Save"), .None, true, 42.0, t, form_msg(.Save))
+            pill(mut v, "lyrics", t.tr("Find lyrics"), .None, false, 42.0, t, form_msg(.FindLyrics))
+            if f.changed { pill(mut v, "revert", t.tr("Undo changes"), .None, false, 42.0, t, form_msg(.Revert)) }
+        }
+        paragraph(mut v, "promise", t.tr("Changes stay in OwnPlayer. Your music file isn't touched."), FORM_W - 36.0, 13.0, ui.FACE_REGULAR, t.soft)
+    }
+}
+
+priv fn text_button(mut v: ui.View<Msg>, key: str, label: str, t: ownplayer.themes.Theme, move msg: Msg) { link(mut v, key, label, FORM_W, 13.5, ui.FACE_SEMIBOLD, t.accent_text, t, move msg) }
+
+priv fn matches(f: Form, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    match f.matches {
+        .Nothing => words(mut v, "no_match", t.tr("MusicBrainz has nothing like it."), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+        .Failed => words(mut v, "no_match", t.tr("MusicBrainz can't be reached right now."), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+        .Found { it } => for i in 0..std.num.min(it.len(), 5) {
+            let r: view ownplayer.online.musicbrainz.Recording = it[i]
+            let st = feel(mut v, "match${i}", t, ui.Style { radius: 10.0, bg: .Some(ownplayer.themes.ink(t.page)), pad: ui.Insets.xy(12.0, 6.0) })
+            v.col("match${i}", ui.Box { w: .Fill, h: .Hug, gap: 1.0, style: st }) { mut v =>
+                v.on_click(form_msg(.Use { nth: i }))
+                words(mut v, "what", "${r.title}, ${r.artist}", .Fill, 13.5, ui.FACE_SEMIBOLD, t.text)
+                words(mut v, "where", if r.year == 0 { r.album.clone() } else { "${r.album}, ${r.year}" }, .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn entry(f: Form, which: ownplayer.edits.Field, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let bad = f.wrong == .Some(which)
+    v.col(which.key(), ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0 }) { mut v =>
+        words(mut v, "label", t.tr(which.label()), .Fill, 13.0, ui.FACE_REGULAR, if bad { t.error } else { t.soft })
+        field(mut v, "value", t.tr(which.label()), f.get(which), .Fill, t, |move text: str| -> Msg { form_msg(.Type { field: which, text }) })
+        v.on_key(.Enter, ui.Mods {}, form_msg(.Save))
+    }
+}
+
+const WORDS_SHOWN: u64 = 6
+
+/// The words as they stand. They are replaced as a whole, from the clipboard: a text editor is the better
+/// place to change a line.
+priv fn lyrics_entry(f: Form, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.col("lyrics", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        let all = f.get(.Lyrics)
+        let shown = if ownplayer.online.lyrics.is_synced(all) { ownplayer.online.lyrics.strip_times(all) } else { all.clone() }
+        let lines: Vec<str> = [l.clone() for l in shown.lines()]
+        words(mut v, "label", t.tr("Lyrics"), .Fill, 13.0, ui.FACE_REGULAR, if f.wrong == .Some(.Lyrics) { t.error } else { t.soft })
+        if lines.is_empty() { words(mut v, "none", t.tr("None yet"), .Fill, 14.0, ui.FACE_REGULAR, t.text) }
+        for i in 0..std.num.min(lines.len(), WORDS_SHOWN) { words(mut v, "line${i}", lines[i], .Fill, 13.5, ui.FACE_REGULAR, t.text) }
+        if lines.len() > WORDS_SHOWN { words(mut v, "more", t.put("and {1} more lines", ["${lines.len() - WORDS_SHOWN}"]), .Fill, 13.0, ui.FACE_REGULAR, t.soft) }
+        if ownplayer.online.lyrics.is_synced(f.get(.Lyrics)) {
+            v.row("shift", ui.Box { h: .Fixed { pt: 26.0 }, gap: 18.0, align: .Center }) { mut v =>
+                words(mut v, "how", shift_said(f.shift_ms, t), .Hug, 13.0, ui.FACE_REGULAR, t.soft)
+                text_button(mut v, "earlier", t.tr("Earlier"), t, .Online { step: .Shift { song: f.id.clone(), by_ms: SHIFT_STEP_MS } })
+                text_button(mut v, "later", t.tr("Later"), t, .Online { step: .Shift { song: f.id.clone(), by_ms: -SHIFT_STEP_MS } })
+            }
+        }
+        v.row("tools", ui.Box { h: .Fixed { pt: 26.0 }, gap: 18.0, align: .Center }) { mut v =>
+            text_button(mut v, "paste", t.tr("Paste lyrics"), t, form_msg(.Paste))
+            if !lines.is_empty() { text_button(mut v, "clear", t.tr("Remove lyrics"), t, form_msg(.Type { field: .Lyrics, text: "" })) }
+        }
+    }
+}
+
+/// How far one press moves the lyrics.
+const SHIFT_STEP_MS: i64 = 250
+
+fn shift_said(ms: i64, t: ownplayer.themes.Theme) -> str {
+    if ms == 0 { return t.tr("Shown as timed") }
+    let hundredths = (if ms < 0 { -ms } else { ms }) / 10
+    let rest = hundredths % 100
+    let much = t.tongue.decimal("${hundredths / 100}.${if rest < 10 { "0" } else { "" }}$rest")
+    t.put(if ms > 0 { "Shown {1} s earlier" } else { "Shown {1} s later" }, [much])
+}

@@ -1,0 +1,402 @@
+/// How each action and each piece of finished work changes the window's state.
+namespace ownplayer.app
+
+/// The least time between putting the library in order while a scan brings in songs.
+const ARRANGE_EVERY_NS: u64 = 1_500_000_000
+
+/// Applies `msg`. Work for the background goes out on the two channels.
+pub fn App.on(
+    mut a: App,
+    move msg: Msg,
+    decode: std.sync.Channel<ownplayer.worker.DecodeJob>,
+    scan: std.sync.Channel<ownplayer.worker.ScanJob>,
+    news: std.sync.Channel<ownplayer.worker.News>,
+) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
+    a.awake = if msg is .Tick { a.awake.saturating_sub(1) } else { AWAKE }
+    try { a.act(move msg, decode, scan, news)?; a.attend()? } catch {
+        ownplayer.output.Error.NoDevice => { a.player.lose_output(); a.say(a.theme.tr("No sound output was found.")) }
+        ownplayer.output.Error.Failed { code } => { a.player.lose_output(); a.say(a.theme.put("The sound output stopped working (code {1}).", ["$code"])) }
+        e => a.say(a.theme.put("The library could not be saved: {1}", ["$e"]))
+    }
+    a.look()
+}
+
+priv fn App.act(
+    mut a: App,
+    move msg: Msg,
+    decode: std.sync.Channel<ownplayer.worker.DecodeJob>,
+    scan: std.sync.Channel<ownplayer.worker.ScanJob>,
+    news: std.sync.Channel<ownplayer.worker.News>,
+) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } fails { sql.Error, ownplayer.output.Error } {
+    match move msg {
+        .Tick => {
+            while move news.try_recv() is .Ok(item) { a.hear(move item, decode)? }
+            if a.player.pump() {
+                if a.player.trouble is .Some(why) { a.say(a.theme.put("The song broke off: {1}", ["$why"])) }
+                let step = a.player.queue.finished(std.sys.Clock.now())
+                a.follow(step, false, decode)?
+            }
+            a.position_ms = a.player.heard_ms()
+            a.listen()
+            if a.is_opening() && !a.prefs.calm { a.ripples.tick(std.sys.Clock.now() / 1_000_000, a.w, a.h) }
+            a.now = seconds()
+            a.watch_outputs()?
+            a.tend_map()?
+        }
+        .Resize { w, h } => {
+            a.w = w
+            a.h = h
+            a.filter()
+        }
+        // A search left over from the last page would only hide what this one has.
+        .Show { page } => a.enter(page, "")
+        .Open { page, key } => a.enter(page, key)
+        .Back => if move (try a.back.pop()) is .Ok(p) { a.ahead.push(a.here()); a.land(p) }
+        .Forward => if move (try a.ahead.pop()) is .Ok(p) { a.back.push(a.here()); a.land(p) }
+        .ShowTab { tab } => { a.tab = tab; if a.at.page is .Settings { a.settle() } else { a.go(.Settings, "") }; if tab is .Library { a.weigh()? } }
+        .Search { text } => {
+            let looks_here = a.at.page is .Found || a.at.is_shelf() || (a.at.is_table() && !(a.at.page is .Queue))
+            a.selected = .None
+            // Where there is nothing to look through, a search looks through everything. Clearing it goes back.
+            if !looks_here { a.move_to(Place { page: .Found, query: move text }) }
+            else if a.at.page is .Found && text.is_empty() { if move (try a.back.pop()) is .Ok(p) { a.land(p) } }
+            else { a.query = move text }
+            a.filter()
+            let _ = a.list.scroll_to(0)
+        }
+        .FocusSearch => {}
+        .SortBy { sort } => { a.sort = sort; a.selected = .None; a.arrange() }
+        .SortAlbums => {
+            a.album_sort = match a.album_sort { .Title => .Artist, .Artist => .Newest, .Newest => .Added, .Added => .Title }
+            a.selected = .None
+            a.filter()
+        }
+        .Tiles { on } => {
+            a.tiles = on
+            ownplayer.store.set_setting("shelf", if on { "tiles" } else { "list" })?
+            a.filter()
+            let _ = a.list.scroll_to(0)
+        }
+        .Scroll { dy } => { let _ = a.list.scroll_by(dy) }
+        .Pick { row } => {
+            let now = std.sys.Clock.now()
+            let again = if a.last_pick is .Some(p) { p.0 == row && now.saturating_sub(p.1) < DOUBLE_CLICK_NS } else { false }
+            a.selected = .Some(row)
+            a.last_pick = if again { .None } else { .Some((row, now)) }
+            if again { a.play_row(row, decode)? }
+        }
+        .PlayRow { row } => a.play_row(row, decode)?
+        .Move { by } => a.move_selection(by)
+        .PlaySelected => if a.selected is .Some(row) {
+            if a.at.is_shelf() {
+                if row < a.cards.len() { let key = a.groups(a.at.page)[a.cards[row]].key.clone(); let page = a.at.page; a.enter(page, key) }
+            } else { a.play_row(row, decode)? }
+        }
+        .PlayAll { shuffle } => { let songs = a.shown.clone(); a.play_songs(songs, 0, shuffle, decode)? }
+        .ShuffleLibrary => { let songs: Vec<u64> = [i for i in 0..a.tracks.len()]; a.play_songs(songs, 0, true, decode)? }
+        .PlayAlbum { key, shuffle } => for g in a.albums { if g.key == key { let songs = g.songs.clone(); a.play_songs(songs, 0, shuffle, decode)?; break } }
+        .PlaySong { id } => if a.place_of(id) is .Some(i) { a.play_songs([i], 0, false, decode)? }
+        .Favorite { id } => if a.place_of(id) is .Some(i) {
+            let on = !a.tracks[i].favorite
+            ownplayer.store.set_favorite(id, on)?
+            a.tracks[i].favorite = on
+            a.fill_smart()
+            if a.at.page is .Favorites || a.at.page is .Playlist { a.filter() }
+        }
+        .Enqueue { id } => { a.player.queue.add(id); if a.at.page is .Queue { a.filter() } }
+        .Unqueue { row } => if a.places.get_cloned(row) is .Some(at) {
+            let step = a.player.queue.remove(at)
+            a.follow(step, false, decode)?
+        }
+        .Toggle => if a.player.queue.current() is .None && !a.tracks.is_empty() {
+            // With nothing queued, play starts the list.
+            if a.shown.is_empty() { a.play_songs([i for i in 0..a.tracks.len()], 0, false, decode)? } else { a.play_row(a.selected ?? 0, decode)? }
+        } else if a.player.toggle()? is .Some(id) { let _ = a.request(id, true, decode) }
+        .Next => { let step = a.player.queue.next(std.sys.Clock.now()); a.follow(step, true, decode)? }
+        .Previous => { let step = a.player.queue.previous(a.player.heard_ms()); a.follow(step, true, decode)? }
+        .Seek { ratio, done } => {
+            if done {
+                a.scrub = .None
+                a.player.seek((ratio * a.player.duration_ms().to_f32()).to_u64())?
+                a.position_ms = a.player.heard_ms()
+            } else { a.scrub = .Some(ratio) }
+        }
+        .Volume { ratio, done } => {
+            a.player.set_volume(ratio)
+            if done { ownplayer.store.set_setting("volume", "${a.player.volume}")? }
+        }
+        .Balance { ratio, done } => {
+            // Close to the middle means the middle, or it could hardly be found again.
+            let b = ratio * 2.0 - 1.0
+            a.player.set_balance(if std.f32.abs(b) < 0.08 { 0.0 } else { b })
+            if done { ownplayer.store.set_setting("balance", "${a.player.balance}")? }
+        }
+        .Mute => a.player.toggle_mute()
+        .Shuffle => a.player.queue.shuffle = !a.player.queue.shuffle
+        .Repeat => a.player.queue.cycle_repeat()
+        .AddFolder => match try ownplayer.folders.FolderPicker.pick(a.theme.tr("Add a music folder"), a.theme.tr("Add folder")) {
+            .Ok(.Some(path)) => a.add_folder(path, scan)?
+            .Ok(.None) => {}
+            .Err(_) => { a.typing = .Some(""); a.filter() }
+        }
+        .TypeFolder { text } => a.typing = .Some(move text)
+        .ConfirmFolder => if a.typing is .Some(typed) {
+            let path = typed.trim().clone()
+            a.typing = .None
+            if !path.is_empty() { a.add_folder(path, scan)? }
+            a.filter()
+        }
+        .CancelFolder => { a.typing = .None; a.filter() }
+        .AskRemove { path } => a.leaving = .Some(move path)
+        .KeepFolder => a.leaving = .None
+        .RemoveFolder => if a.leaving is .Some(path) { let gone = path.clone(); a.leaving = .None; a.remove_folder(gone)? }
+        .Rescan => a.start_scan(scan)
+        .List { step } => a.arrange_list(move step)?
+        .Equalize { step } => a.tune(move step)?
+        .Online { step } => a.do_online(move step)?
+        .Paint { theme } => a.choose_theme(theme)?
+        .Setting { step } => a.set(step)?
+        .Output { name } => {
+            a.output = move name
+            ownplayer.store.set_setting("output", a.output)?
+            ownplayer.output.AudioOut.choose(a.output)
+            a.player.reopen()?
+        }
+        .BringIn => {}
+        .Dance { style } => {
+            a.dance = style
+            if !(style is .Off) { a.last_dance = style; ownplayer.store.set_setting("visualizer", style.key())? }
+        }
+        .Opening { step } => a.on_opening(step)
+        .UpNext => a.next_open = !a.next_open
+        .Jump { at } => if at < a.player.queue.ids.len() { a.player.queue.at = .Some(at); a.follow(.Play, true, decode)? }
+        .Dismiss => { a.error = .None; a.filter() }
+        .Map { msg: on_map } => a.on_map(move on_map, decode)?
+    }
+}
+
+/// News from the workers.
+priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { sql.Error, ownplayer.output.Error } {
+    match move item {
+        .Online { item: found } => a.hear_online(move found)?
+        .Sound { news } => a.hear_map(move news)?
+        .Decoded { id, tape } => {
+            if a.player.loaded(id, move tape)? {
+                a.error = .None
+                a.wave = []
+                let now = seconds()
+                ownplayer.store.count_play(id, now)?
+                if (try a.by_id.get(id)) is .Ok(i) { a.tracks[i].play_count += 1; a.tracks[i].played = now; a.fill_smart() }
+                a.filter()
+            }
+        }
+        .Wave { id, parts } => if a.playing_id() == .Some(id) { a.wave = move parts }
+        .DecodeFailed { id, why } => {
+            if a.player.loading != .Some(id.clone()) { return }
+            a.player.failed(id)
+            let name = if a.track(id) is .Some(t) { t.title.clone() } else { a.theme.tr("This track") }
+            a.say(a.theme.put("{1} can't be played: {2}", ["$name", "$why"]))
+            // A song the listener picked stays put with its error. The queue moves past a bad one.
+            if !a.asked {
+                let step = a.player.queue.next(std.sys.Clock.now())
+                a.follow(step, false, decode)?
+            }
+        }
+        .Tracks { tracks, pictured, done, total } => {
+            for id in pictured { let _ = a.online.pictured.insert(id.clone()) }
+            let now = seconds()
+            for i in 0..tracks.len() { tracks[i].added = now }
+            ownplayer.store.save(tracks)?
+            for t in move tracks {
+                if (try a.by_id.get(t.id)) is .Ok(i) {
+                    let old: view ownplayer.track.Track = a.tracks[i]
+                    let kept = (old.play_count, old.favorite, old.added, old.played)
+                    a.tracks[i] = move t
+                    a.tracks[i].play_count = kept.0
+                    a.tracks[i].favorite = kept.1
+                    a.tracks[i].added = kept.2
+                    a.tracks[i].played = kept.3
+                    a.lay_fresh(i)
+                } else {
+                    let _ = a.by_id.insert(t.id.clone(), a.tracks.len())
+                    a.tracks.push(move t)
+                    a.lay_fresh(a.tracks.len() - 1)
+                }
+            }
+            a.scanning = .Some((done, total))
+            let clock = std.sys.Clock.now()
+            if a.arranged == 0 || clock.saturating_sub(a.arranged) > ARRANGE_EVERY_NS { a.arranged = clock; a.selected = .None; a.arrange() }
+        }
+        .ScanEnded { found, unread, gone } => {
+            a.scanning = .None
+            a.arranged = 0
+            a.selected = .None
+            let shut: Vec<str> = [f.clone() for f in a.folders if unread.contains(f)]
+            if !shut.is_empty() { a.say(a.theme.put("Can't open {1}, so its songs were left as they are.", ["${shut[0]}"])) }
+            match gone {
+                .Remove { ids } => if !ids.is_empty() {
+                    ownplayer.store.remove(ids)?
+                    let lost: Set<str> = Set.new()
+                    for id in ids { let _ = lost.insert(id.clone()) }
+                    a.tracks.retain(|t: ownplayer.track.Track| -> bool { !lost.contains(t.id) })
+                }
+                .Suspicious { missing } => a.say(a.theme.put("{1} songs seem to be missing, so nothing was removed. Is a disk unplugged?", ["$missing"]))
+            }
+            a.lay_over()
+            a.after_scan()?
+            if found == 0 && shut.is_empty() && a.tracks.is_empty() { a.say(a.theme.tr("No music files were found there.")) }
+        }
+    }
+}
+
+/// How often to look for new sound devices while the list of them shows.
+const LOOK_EVERY_NS: u64 = 3_000_000_000
+
+/// Keeps the list of devices current, and goes on with another one when the device in use is gone.
+priv fn App.watch_outputs(mut a: App) needs { std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
+    if ownplayer.output.AudioOut.lost() { a.player.reopen()? }
+    if !a.player.tuning { a.looked = 0; return }
+    let now = std.sys.Clock.now()
+    if a.looked > 0 && now.saturating_sub(a.looked) < LOOK_EVERY_NS { return }
+    a.looked = std.num.max(now, 1)
+    a.outputs = ownplayer.output.AudioOut.outputs()
+}
+
+/// Now, in seconds since 1970.
+fn seconds() -> u64 needs { std.sys.Clock } { std.num.max(std.sys.Clock.wall().ns, 0).to_u64() / 1_000_000_000 }
+
+priv fn App.play_row(mut a: App, row: u64, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) needs { std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
+    if row >= a.shown.len() { return }
+    if a.at.page is .Queue {
+        a.player.queue.at = a.places.get_cloned(row)
+        a.follow(.Play, true, decode)?
+    } else {
+        let songs = a.shown.clone()
+        a.play_songs(songs, row, false, decode)?
+    }
+}
+
+/// Queues `songs`, by their places in the library, and starts at `from`, or anywhere when shuffling.
+fn App.play_songs(mut a: App, songs: [u64], from: u64, shuffle: bool, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) needs { std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
+    if songs.is_empty() { return }
+    let ids: Vec<str> = []
+    for i in songs { ids.push(a.tracks[i].id.clone()) }
+    if shuffle { a.player.queue.shuffle = true }
+    let step = a.player.queue.play_from(ids, if shuffle { std.sys.Clock.now() / 1000 % ids.len() } else { from })
+    a.follow(step, true, decode)?
+}
+
+/// Acts on a queue change. A queue moving by itself passes over songs that have left the library.
+priv fn App.follow(mut a: App, step: ownplayer.queue.Step, asked: bool, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) needs { std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
+    let next = step
+    while a.player.follow(next)? is .Some(id) {
+        if a.request(id, asked, decode) || asked { break }
+        next = a.player.queue.next(std.sys.Clock.now())
+    }
+    a.scrub = .None
+    a.position_ms = a.player.heard_ms()
+    if a.at.page is .Queue { a.filter() }
+}
+
+/// Asks for a track's samples. Returns false when it is no longer in the library.
+priv fn App.request(mut a: App, id: str, asked: bool, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) -> bool {
+    a.asked = asked
+    if a.track(id) is .Some(t) {
+        let _ = decode.send(ownplayer.worker.DecodeJob { id: id.clone(), path: t.path.clone() })
+        true
+    } else {
+        a.player.failed(id)
+        a.say(a.theme.tr("That song is no longer in the library."))
+        false
+    }
+}
+
+priv fn App.move_selection(mut a: App, by: i64) {
+    if a.count() == 0 { return }
+    let across = a.across().to_i64()
+    let last = a.count().to_i64() - 1
+    let to = match a.selected {
+        .Some(r) => std.num.clamp(r.to_i64() + by * across, 0, last)
+        .None => if by > 0 { 0 } else { last }
+    }
+    a.selected = .Some(to.to_u64())
+    let row = ui.engine.units(a.row_h())
+    let top = row * (to / across)
+    let view = ui.engine.units(a.list_h())
+    if top < a.list.offset() { let _ = a.list.scroll_to(top) }
+    if top + row > a.list.offset() + view { let _ = a.list.scroll_to(top + row - view) }
+}
+
+/// Where the window is now, scrolled as it is.
+priv fn App.here(a: App) -> Place { Place { page: a.at.page, open: a.at.open.clone(), query: a.query.clone(), scroll: a.list.offset() } }
+
+/// Goes to a page, so that Back returns here. What was searched for stays, so "See all" shows the rest of it.
+/// Going to the page that is open goes to its top.
+fn App.go(mut a: App, page: Page, open: str) { let query = a.query.clone(); a.move_to(Place { page, open: open.clone(), query }) }
+
+/// Goes to one artist, album, genre, year or playlist, all of it.
+fn App.enter(mut a: App, page: Page, open: str) { a.move_to(Place { page, open: open.clone() }) }
+
+priv fn App.move_to(mut a: App, to: Place) {
+    if a.at.page != to.page || a.at.open != to.open {
+        a.back.push(a.here())
+        a.ahead = []
+    }
+    a.land(to)
+}
+
+priv fn App.land(mut a: App, to: Place) {
+    a.at = Place { page: to.page, open: to.open.clone() }
+    a.query = to.query.clone()
+    a.settle()
+    a.filter()
+    let _ = a.list.scroll_to(to.scroll)
+    if a.at.page is .Map { a.open_map() }
+}
+
+/// The page to show first.
+pub fn App.start_on(mut a: App, page: Page, open: str = "") { a.land(Place { page, open: open.clone() }) }
+
+/// Drops what belonged to the page before.
+priv fn App.settle(mut a: App) {
+    // A name in this window leads away from it.
+    a.map.similar_to = .None
+    a.selected = .None
+    a.naming = .None
+    a.leaving = .None
+    a.doomed = .None
+    a.player.tuning = a.at.page is .Settings && a.tab is .Sound
+    if a.at.page is .Info { a.check_info() }
+}
+
+priv fn App.add_folder(mut a: App, path: str, scan: std.sync.Channel<ownplayer.worker.ScanJob>) needs { sql.Db } fails { sql.Error } {
+    if !std.path.is_abs(path) { a.say(a.theme.tr("Type the folder's full path, from the top of the disk.")); return }
+    ownplayer.store.add_folder(std.path.normalize(path))?
+    a.folders = ownplayer.store.folders()?
+    a.online.fresh = true
+    a.start_scan(scan)
+}
+
+/// Takes a folder out of the library, with its songs that no other folder has.
+priv fn App.remove_folder(mut a: App, path: str) needs { sql.Db } fails { sql.Error } {
+    ownplayer.store.remove_folder(path)?
+    a.folders = ownplayer.store.folders()?
+    let lost: Vec<str> = []
+    for t in a.tracks { if ownplayer.scan.holds(t.path, [path.clone()]) && !ownplayer.scan.holds(t.path, a.folders) { lost.push(t.id.clone()) } }
+    ownplayer.store.remove(lost)?
+    let gone: Set<str> = Set.new()
+    for id in lost { let _ = gone.insert(id.clone()) }
+    a.tracks.retain(|t: ownplayer.track.Track| -> bool { !gone.contains(t.id) })
+    a.selected = .None
+    a.arrange()
+}
+
+pub fn App.start_scan(mut a: App, scan: std.sync.Channel<ownplayer.worker.ScanJob>) {
+    if a.folders.is_empty() { return }
+    let known: Vec<(str, str, u64)> = []
+    for t in a.tracks { known.push((t.id.clone(), t.path.clone(), t.size)) }
+    a.scanning = .Some((0, 0))
+    let _ = scan.send(ownplayer.worker.ScanJob { folders: a.folders.clone(), known })
+}
+
+fn App.say(mut a: App, text: str) { a.error = .Some(text.clone()); a.filter() }

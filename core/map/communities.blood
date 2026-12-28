@@ -1,0 +1,139 @@
+/// Finds groups of songs that hang together, and names them.
+namespace ownplayer.communities
+
+const ROUNDS: u64 = 24
+/// How much a song prefers the group it is already in.
+const LOYALTY: f64 = 0.32
+
+/// The group of each of `count` songs. Groups are numbered by size, the largest first.
+pub fn detect(count: u64, edges: [ownplayer.graph.Edge]) -> Vec<u64> {
+    let near: Vec<Vec<(u64, f64)>> = [[] for _ in 0..count]
+    for e in edges {
+        near[e.a].push((e.b, e.similarity))
+        near[e.b].push((e.a, e.similarity))
+    }
+    // Every song starts alone and keeps joining the group it is linked to most.
+    let labels: Vec<u64> = [i for i in 0..count]
+    for _ in 0..ROUNDS {
+        let changed = false
+        for i in 0..count {
+            let to = strongest(labels, near[i], labels[i])
+            if to != labels[i] { labels[i] = to; changed = true }
+        }
+        if !changed { break }
+    }
+    merge_small(mut labels, edges)
+    let sizes = sizes_of(labels)
+    let order: Vec<u64> = [l for l in 0..count if sizes[l] > 0]
+    order.sort_by(|x: u64, y: u64| -> Ordering { match sizes[y].cmp(sizes[x]) { .Equal => x.cmp(y), other => other } })
+    let rank: Vec<u64> = Vec.filled(count, 0)
+    for r in 0..order.len() { rank[order[r]] = r }
+    [rank[l] for l in labels]
+}
+
+priv fn strongest(labels: [u64], near: [(u64, f64)], own: u64) -> u64 {
+    let pull: Vec<(u64, f64)> = [(own, LOYALTY)]
+    for n in near { add(mut pull, labels[n.0], n.1) }
+    let best = pull[0]
+    for p in pull { if p.1 > best.1 || (p.1 == best.1 && p.0 < best.0) { best = p } }
+    best.0
+}
+
+priv fn add(mut to: Vec<(u64, f64)>, label: u64, weight: f64) {
+    for i in 0..to.len() { if to[i].0 == label { to[i].1 += weight; return } }
+    to.push((label, weight))
+}
+
+priv fn sizes_of(labels: [u64]) -> Vec<u64> {
+    let sizes: Vec<u64> = Vec.filled(labels.len(), 0)
+    for l in labels { sizes[l] += 1 }
+    sizes
+}
+
+/// Joins the smallest group to the one it leans on most, until there are at most twelve and none is tiny.
+priv fn merge_small(mut labels: Vec<u64>, edges: [ownplayer.graph.Edge]) {
+    let count = labels.len().to_f64()
+    let most = std.num.clamp(std.f64.round(std.f64.sqrt(count) / 3.0), 4.0, 12.0).to_u64()
+    let least = std.num.max(std.f64.round(count / 100.0), 4.0).to_u64()
+    let sizes = sizes_of(labels)
+    loop {
+        let groups: u64 = 0
+        let small: Option<u64> = .None
+        for l in 0..sizes.len() {
+            if sizes[l] == 0 { continue }
+            groups += 1
+            if small is .Some(s) { if sizes[l] >= sizes[s] { continue } }
+            small = .Some(l)
+        }
+        let .Some(from) = small else { return }
+        if groups <= 1 || (groups <= most && sizes[from] >= least) { return }
+        let to = leans_on(from, labels, sizes, edges)
+        for i in 0..labels.len() { if labels[i] == from { labels[i] = to } }
+        sizes[to] += sizes[from]
+        sizes[from] = 0
+    }
+}
+
+priv fn leans_on(from: u64, labels: [u64], sizes: [u64], edges: [ownplayer.graph.Edge]) -> u64 {
+    let pull: Vec<(u64, f64)> = []
+    for e in edges {
+        let (a, b) = (labels[e.a], labels[e.b])
+        if a == from && b != from { add(mut pull, b, e.similarity) } else if b == from && a != from { add(mut pull, a, e.similarity) }
+    }
+    // A group with no links out joins the largest.
+    if pull.is_empty() { for l in 0..sizes.len() { if l != from && sizes[l] > 0 { pull.push((l, sizes[l].to_f64() * std.f64.sqrt(sizes[l].to_f64()))) } } }
+    let best: Option<(u64, f64)> = .None
+    for p in pull {
+        let score = p.1 / std.f64.sqrt(sizes[p.0].to_f64())
+        if best is .Some(b) { if score < b.1 || (score == b.1 && p.0 > b.0) { continue } }
+        best = .Some((p.0, score))
+    }
+    match best { .Some(b) => b.0, .None => from }
+}
+
+/// A size and a name for each group. Two groups with the same name are told apart by their decade.
+pub fn summarize(songs: [ownplayer.graph.Song], groups: [u64]) -> Vec<ownplayer.graph.Group> {
+    let count: u64 = 0
+    for g in groups { count = std.num.max(count, g + 1) }
+    let members: Vec<Vec<u64>> = [[] for _ in 0..count]
+    for i in 0..groups.len() { members[groups[i]].push(i) }
+    let names = [name(songs, m) for m in members]
+    let out: Vec<ownplayer.graph.Group> = []
+    for g in 0..count {
+        let same: u64 = 0
+        for n in names { if n == names[g] { same += 1 } }
+        let label = if same > 1 { "${names[g]} · ${era(songs, members[g])}" } else { names[g].clone() }
+        out.push(ownplayer.graph.Group { size: members[g].len(), label })
+    }
+    out
+}
+
+/// The two things said most often about the songs. What the model hears counts double.
+priv fn name(songs: [ownplayer.graph.Song], members: [u64]) -> str {
+    let counts: Map<str, u64> = Map.new()
+    for m in members {
+        let s: view ownplayer.graph.Song = songs[m]
+        for k in 0..std.num.min(s.tags.len(), 3) { let _ = counts.insert(s.tags[k].clone(), (counts.get(s.tags[k]) ?? 0) + 2) }
+        for g in ownplayer.graph.split_genre(s.genre) { let _ = counts.insert(g.clone(), (counts.get(g) ?? 0) + 1) }
+    }
+    let order = counts.entries()
+    order.sort_by(|x: (str, u64), y: (str, u64)| -> Ordering { match y.1.cmp(x.1) { .Equal => std.text.cmp(x.0, y.0), other => other } })
+    let words: Vec<str> = [title_case(order[i].0) for i in 0..std.num.min(order.len(), 2)]
+    if words.is_empty() { "Mixed sound" } else { std.text.join(words, " · ") }
+}
+
+priv fn era(songs: [ownplayer.graph.Song], members: [u64]) -> str {
+    let years: Vec<u64> = [songs[m].year for m in members if songs[m].year > 0]
+    if years.is_empty() { return "mixed eras" }
+    years.sort()
+    "${years[years.len() / 2] / 10 * 10}s"
+}
+
+priv fn title_case(s: str) -> str {
+    if s == "r&b" { return "R&B" }
+    std.text.join([if w.is_empty() { w.clone() } else {
+        let n = w.floor_char_boundary(1)
+        let first = if n == 0 { w.clone() } else { "${std.text.upper(w[0..n])}${w[n..w.len()]}" }
+        first
+    } for w in s.split(" ")], " ")
+}

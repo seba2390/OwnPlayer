@@ -1,0 +1,256 @@
+/// Albums and artists as covers or lines, what an open one starts with, and years and genres.
+namespace ownplayer.app
+
+fn shelf(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let albums = a.at.page is .Albums
+    v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: TOP, right: PAD, bottom: 0.0 } }) { mut v =>
+        title_row(mut v, if albums { t.tr("Albums") } else { t.tr("Artists") }, t.count(a.cards.len(), if albums { "album" } else { "artist" }), t) { mut v =>
+            if albums {
+                let by = match a.album_sort { .Title => t.tr("Title"), .Artist => t.tr("Artist"), .Newest => t.tr("Newest first"), .Added => t.tr("Recently added") }
+                pill(mut v, "sort", by, .Some(.Down), false, 42.0, t, .SortAlbums)
+            }
+            let st = v.style(ui.Style { corners: .Capsule, border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), pad: ui.Insets.all(3.0) })
+            v.row("switch", ui.Box { w: .Hug, h: .Fixed { pt: 42.0 }, align: .Center, style: st }) { mut v =>
+                half(mut v, "tiles", t.tr("Covers"), .Grid, a.tiles, t, .Tiles { on: true })
+                half(mut v, "list", t.tr("List"), .Lines, !a.tiles, t, .Tiles { on: false })
+            }
+        }
+        if a.cards.is_empty() { message(mut v, t.tr("Nothing matches"), t.put(if albums { "No album has \"{1}\" in its name." } else { "No artist has \"{1}\" in its name." }, [a.query.clone()]), t); return }
+        let at = a.list.shown()
+        v.list("cards", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
+            for r in at.first..std.num.min(at.end, a.rows()) {
+                if !a.tiles { line(a, r, t, mut v); continue }
+                v.row_ix(r, ui.Box { w: .Fill, h: .Fixed { pt: a.row_h() }, gap: TILE_GAP }) { mut v =>
+                    for c in (r * a.across())..std.num.min((r + 1) * a.across(), a.cards.len()) {
+                        let g: view ownplayer.browse.Group = a.groups(a.at.page)[a.cards[c]]
+                        tile(a, g, a.tile_w(), a.at.page, a.selected == .Some(c), t, mut v)
+                    }
+                }
+            }
+        }
+        v.on_input(|move ev: ui.InputEvent| -> ui.Reply<Msg> { wheel(move ev) })
+    }
+}
+
+priv fn half(mut v: ui.View<Msg>, key: str, label: str, mark: Icon, on: bool, t: ownplayer.themes.Theme, move msg: Msg) {
+    v.stack(key, ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 34.0 } }) { mut v =>
+        let st = feel(mut v, "press", t, ui.Style { corners: .Capsule, font: unseen(), bg: .Some(if on { ownplayer.themes.ink(t.selected) } else { ui.Color.clear() }) })
+        v.button_box("press", label, .Fill, .Fill, st, move msg)
+        v.describe(if on { ui.SELECTED } else { 0 }, "")
+        centered_icon(mut v, mark, 17.0, if on { t.accent_text } else { t.soft })
+    }
+}
+
+/// An album's cover, or an artist's round picture, over its name.
+fn tile(a: App, g: ownplayer.browse.Group, w: f32, page: Page, picked: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { radius: 14.0, bg: .Some(ui.Color.clear()), pressed_opacity: .Some(HELD) })
+    let over = lit(mut v, g.key)
+    v.col(g.key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 1.0, style: st }) { mut v =>
+        v.on_click(.Open { page, key: g.key.clone() })
+        v.describe(if picked { ui.SELECTED } else { 0 }, "")
+        let round = page is .Artists
+        if round { near_portrait(mut v, "cover", a, g, w, over) } else { near_cover(mut v, "cover", a, g.songs[0], w, 14.0, over) }
+        v.spacer("space", .Fill, .Fixed { pt: 8.0 })
+        let align = if round { ui.TextAlign.Center } else { ui.TextAlign.Left }
+        let name = v.style(ui.Style { font: ui.Font.aligned(15.0, ui.FACE_BOLD, align), color: .Some(ink_between(if picked { t.accent_text } else { t.text }, t.accent_text, over)) })
+        v.text_box("name", t.name_of(g.title), .Fill, .Fixed { pt: 21.0 }, name)
+        if !round { credit(mut v, "note", g, w, 14.0, ui.FACE_REGULAR, t.soft, t); return }
+        let note = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_REGULAR, align), color: .Some(ownplayer.themes.ink(t.soft)) })
+        v.text_box("note", t.count(g.songs.len(), "song"), .Fill, .Fixed { pt: 20.0 }, note)
+    }
+}
+
+priv fn line(a: App, r: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let g: view ownplayer.browse.Group = a.groups(a.at.page)[a.cards[r]]
+    let picked = a.selected == .Some(r)
+    let st = feel_row(mut v, r, t, ui.Style {
+        radius: 10.0, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(if picked { ownplayer.themes.ink(t.selected) } else { ui.Color.clear() })
+    })
+    v.row_ix(r, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, gap: 12.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Open { page: a.at.page, key: g.key.clone() })
+        if a.at.page is .Artists { portrait(mut v, "cover", a, g, 36.0) } else { cover(mut v, "cover", a, g.songs[0], 36.0, 6.0) }
+        words(mut v, "title", t.name_of(g.title), .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
+        if a.at.page is .Artists { v.spacer("note", .Fill, .Fixed { pt: 1.0 }) } else {
+            let room = (a.page_w() - 180.0) / 2.0
+            v.row("note", ui.Box { w: .Fill, h: .Hug }) { mut v => credit(mut v, "by", g, room, 14.0, ui.FACE_REGULAR, t.soft, t) }
+        }
+        words_right(mut v, "count", t.count(g.songs.len(), "song"), 76.0, 14.0, t.soft)
+    }
+}
+
+/// The top of an open album, artist or playlist.
+fn hero(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let size = a.hero()
+    let total: u64 = 0
+    for i in a.shown { total += a.tracks[i].duration_ms }
+    let length = if a.shown.is_empty() { t.tr("No songs yet") } else { "${t.count(a.shown.len(), "song")}, ${t.span(total)}" }
+    v.row("hero", ui.Box { h: .Fixed { pt: size + 22.0 }, gap: 26.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 22.0 } }) { mut v =>
+        if a.playlist() is .Some(p) {
+            mosaic(a, a.present(p), size, t, mut v)
+            let sort = if p.smart is .Some(_) { t.tr("Smart playlist") } else { t.tr("Playlist") }
+            hero_words(mut v, |mut v: ui.View<Msg>| -> () { words(mut v, "above", sort, .Fill, 14.0, ui.FACE_SEMIBOLD, t.soft) }, p.name, length, size, t) { mut v =>
+                if !a.shown.is_empty() { pill(mut v, "play", t.tr("Play"), .Some(.Play), true, 44.0, t, .PlayAll { shuffle: false }) }
+                if p.smart is .Some(_) { pill(mut v, "rules", t.tr("Rules"), .Some(.Sliders), false, 44.0, t, .List { step: .AskRules }) }
+                pill(mut v, "rename", t.tr("Rename"), .Some(.Pencil), false, 44.0, t, .List { step: .AskRename })
+                pill(mut v, "delete", t.tr("Delete"), .None, false, 44.0, t, .List { step: .AskDelete })
+            }
+        } else if a.opened() is .Some(g) {
+            let artist = a.at.page is .Artists
+            if artist { portrait(mut v, "cover", a, g, size) } else { cover(mut v, "cover", a, g.songs[0], size, 16.0) }
+            let short = if artist && a.online.person.bio is .Some(b) { ownplayer.online.bio.fit(b.text, 240, 240) } else { "" }
+            hero_words(mut v, |mut v: ui.View<Msg>| -> () {
+                if artist { words(mut v, "above", t.tr("Artist"), .Fill, 14.0, ui.FACE_SEMIBOLD, t.soft) } else { credit(mut v, "above", g, a.page_w() - size - 26.0, 14.0, ui.FACE_SEMIBOLD, t.soft, t) }
+            }, t.name_of(g.title), if short.is_empty() { length } else { short }, size, t) { mut v =>
+                pill(mut v, "play", t.tr("Play"), .Some(.Play), true, 44.0, t, .PlayAll { shuffle: false })
+                // Where the four don't fit with their names, the two with a well-known symbol go without.
+                let tight = artist && a.page_w() - size - 26.0 < 540.0
+                if tight { icon_button(mut v, "shuffle", t.tr("Shuffle"), .Shuffle, 20.0, t.text, t, .PlayAll { shuffle: true }) } else {
+                    pill(mut v, "shuffle", t.tr("Shuffle"), .Some(.Shuffle), false, 44.0, t, .PlayAll { shuffle: true })
+                }
+                if artist && a.lead(g.title) is .Some(_) { pill(mut v, "story", if tight { t.tr("Biography") } else { t.tr("Full biography") }, .None, false, 44.0, t, .Open { page: .Story, key: g.key.clone() }) }
+                if artist {
+                    let alike = Msg.Map { msg: .Similar { id: a.tracks[g.songs[0]].id.clone() } }
+                    if tight { icon_button(mut v, "similar", t.tr("Similar songs"), .Map, 20.0, t.text, t, alike) } else { pill(mut v, "similar", t.tr("Similar songs"), .None, false, 44.0, t, alike) }
+                }
+            }
+        }
+    }
+}
+
+priv fn hero_words(mut v: ui.View<Msg>, above: |mut ui.View<Msg>| -> (), title: str, under: str, size: f32, t: ownplayer.themes.Theme, buttons: |mut ui.View<Msg>| -> ()) {
+    v.col("words", ui.Box { w: .Fill, h: .Fill, gap: 2.0, justify: .Center }) { mut v =>
+        above(mut v)
+        words(mut v, "title", title, .Fill, if size < 150.0 { 30.0 } else { 40.0 }, ui.FACE_BOLD, t.text)
+        // A biography takes a few lines; everything else has one.
+        if under.char_count() > 90 { paragraph(mut v, "under", under, 580.0, 15.0, ui.FACE_REGULAR, t.soft) } else { words(mut v, "under", under, .Fill, 14.0, ui.FACE_REGULAR, t.soft) }
+        v.spacer("space", .Fill, .Fixed { pt: if size < 150.0 { 4.0 } else { 14.0 } })
+        v.row("buttons", ui.Box { h: .Fixed { pt: 44.0 }, gap: 10.0, align: .Center }) { mut v => buttons(mut v) }
+    }
+}
+
+/// The first four albums of a playlist, or fewer as one cover.
+priv fn mosaic(a: App, songs: [u64], size: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let first: Vec<u64> = []
+    let seen: Set<str> = Set.new()
+    for i in songs { if first.len() < 4 && seen.insert(a.tracks[i].album.clone()) { first.push(i) } }
+    if first.is_empty() { blank_cover(mut v, "cover", size, 16.0, t); return }
+    if first.len() < 4 { cover(mut v, "cover", a, first[0], size, 16.0); return }
+    let st = v.style(ui.Style { radius: 16.0, clip_children: true })
+    v.col("cover", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: st }) { mut v =>
+        for y in 0..2u64 {
+            v.row_ix(y, ui.Box { w: .Fill, h: .Fixed { pt: size / 2.0 } }) { mut v =>
+                cover(mut v, "left", a, first[y * 2], size / 2.0, 0.0)
+                cover(mut v, "right", a, first[y * 2 + 1], size / 2.0, 0.0)
+            }
+        }
+    }
+}
+
+/// An open artist's albums, beside the songs.
+fn beside(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let .Some(artist) = a.opened() else { return }
+    v.col("beside", ui.Box { w: .Fixed { pt: BESIDE_W }, h: .Fill, gap: 10.0 }) { mut v =>
+        section(mut v, "title", t.tr("Albums"), t)
+        v.scroll("albums", ui.Box { w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
+            let mine: Vec<u64> = []
+            for k in 0..a.albums.len() { for i in artist.songs { if a.albums[k].songs.contains(i) { mine.push(k); break } } }
+            let row: u64 = 0
+            while row * 2 < mine.len() {
+                v.row_ix(row, ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v =>
+                    for k in (row * 2)..std.num.min(row * 2 + 2, mine.len()) { tile(a, a.albums[mine[k]], (BESIDE_W - 16.0) / 2.0, .Albums, false, t, mut v) }
+                }
+                row += 1
+            }
+        }
+    }
+}
+
+/// The least a genre's card takes.
+const GENRE_W: f32 = 190.0
+const GENRE_H: f32 = 136.0
+const GENRE_GAP: f32 = 14.0
+
+fn explore(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.scroll("page", ui.Box { w: .Fill, h: .Fill, gap: GENRE_GAP, pad: ui.Insets { left: PAD, top: TOP, right: PAD, bottom: PAD } }) { mut v =>
+        words(mut v, "years", t.tr("Years"), .Fill, 32.0, ui.FACE_BOLD, t.text)
+        years(a, t, mut v)
+        v.spacer("space", .Fill, .Fixed { pt: 14.0 })
+        words(mut v, "genres", t.tr("Genres"), .Fill, 32.0, ui.FACE_BOLD, t.text)
+        let across = std.num.clamp(((a.page_w() + GENRE_GAP) / (GENRE_W + GENRE_GAP)).to_u64(), 2, 6)
+        let w = (a.page_w() - GENRE_GAP * (across - 1).to_f32()) / across.to_f32()
+        let row: u64 = 0
+        while row * across < a.genres.len() {
+            v.row_ix(row, ui.Box { w: .Fill, h: .Fixed { pt: GENRE_H }, gap: GENRE_GAP }) { mut v =>
+                for k in (row * across)..std.num.min((row + 1) * across, a.genres.len()) { genre(a, k, w, mut v) }
+            }
+            row += 1
+        }
+    }
+}
+
+/// A genre's card: its own colour and picture, the same in every theme.
+priv fn genre(a: App, k: u64, w: f32, mut v: ui.View<Msg>) {
+    let g: view ownplayer.browse.Group = a.genres[k]
+    let (_, color) = ownplayer.genres.picture_for(g.title)
+    let songs = a.theme.count(g.songs.len(), "song")
+    let years = if g.since == 0 { "" } else if g.since == g.year { "${g.year}" } else { a.theme.put("{1} to {2}", ["${g.since}", "${g.year}"]) }
+    let st = v.style(ui.Style { radius: 18.0, bg: .Some(ownplayer.themes.ink(color)), clip_children: true, pressed_opacity: .Some(HELD) })
+    let grown = lit(mut v, g.key)
+    v.stack(g.key, ui.Box { w: .Fixed { pt: w }, h: .Fill, style: st }) { mut v =>
+        v.on_click(.Open { page: .Genre, key: g.key.clone() })
+        let image = a.genre_picture(k)
+        if !image.is_none() {
+            // Laid out within the card and scaled up from the corner until it covers it.
+            let size = ui.Size { w: GENRE_H * ownplayer.drawing.WIDE / ownplayer.drawing.HIGH, h: GENRE_H }
+            v.row("corner", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+                v.decorative()
+                let cover = v.style(ui.Style { scale: std.num.max(w / size.w, 1.0) * (1.0 + ZOOM * grown), anchor_x: 1.0, anchor_y: 1.0 })
+                v.row("grow", ui.Box { w: .Fixed { pt: size.w }, h: .Fill, style: cover }) { mut v => v.image("picture", size, image) }
+            }
+        }
+        ring(mut v, ui.Color.from_rgb(0xffffff, 1.0), 18.0, grown)
+        v.col("words", ui.Box { w: .Fill, h: .Fill, gap: 1.0, pad: ui.Insets { left: 16.0, top: 12.0, right: 12.0, bottom: 0.0 } }) { mut v =>
+            words(mut v, "name", a.theme.name_of(g.title), .Fill, 19.0, ui.FACE_BOLD, 0xffffff)
+            let pale = v.style(ui.Style { font: face(13.0, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(0xffffff, 0.88)) })
+            v.text_box("count", songs, .Fill, .Fixed { pt: 18.0 }, pale)
+            if !years.is_empty() { v.text_box("years", years, .Fill, .Fixed { pt: 18.0 }, pale) }
+        }
+    }
+}
+
+/// What the four digits of a year take.
+const LABEL_W: f32 = 38.0
+
+/// A bar for each year with songs, the oldest first. The year of the current song has the accent.
+priv fn years(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let said: Vec<u64> = []
+    let most: u64 = 1
+    for k in 0..a.years.len() { if a.years[k].year > 0 { said.push(k); most = std.num.max(most, a.years[k].songs.len()) } }
+    said.reverse()
+    if said.is_empty() { words(mut v, "no_years", t.tr("No song says what year it is from."), .Fill, 14.0, ui.FACE_REGULAR, t.soft); return }
+    let now = if a.playing_id() is .Some(id) && a.track(id) is .Some(s) { s.year } else { 0 }
+    let space: f32 = if said.len() > 40 { 2.0 } else { 6.0 }
+    let w = std.num.min((a.page_w() - space * (said.len() - 1).to_f32()) / said.len().to_f32(), 72.0)
+    // With narrow bars only some get a label.
+    let every = std.num.max(std.f32.ceil(LABEL_W / (w + space)).to_u64(), 1)
+    v.row("bars", ui.Box { w: .Fill, h: .Fixed { pt: 190.0 }, gap: space, align: .End }) { mut v =>
+        for k in said {
+            let g: view ownplayer.browse.Group = a.years[k]
+            // Strong enough to be seen, and not as strong as the year that is pointed at or playing.
+            let much = if g.year == now { 1.0 } else { 0.45 + 0.55 * lit(mut v, g.title) }
+            let st = v.style(ui.Style { radius: std.num.min(8.0, w / 3.0), bg: .Some(ink_between(t.page, t.accent, much)), pressed_bg: .Some(ink_between(t.accent, t.text, 0.2)), font: unseen() })
+            v.button_box(g.title, "${g.title}, ${t.count(g.songs.len(), "song")}", .Fixed { pt: w }, .Fixed { pt: 12.0 + 178.0 * g.songs.len().to_f32() / most.to_f32() }, st, .Open { page: .Year, key: g.key.clone() })
+        }
+    }
+    // The last year always has its label, at the end of its own bar, and a label too close to it is left out.
+    v.stack("labels", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 } }) { mut v =>
+        let last = said.len() - 1
+        let end = last.to_f32() * (w + space) + w
+        for n in 0..said.len() {
+            let x = if n == last { std.num.max(std.num.min(n.to_f32() * (w + space), end - LABEL_W + 6.0), 0.0) } else { n.to_f32() * (w + space) }
+            if n != last && (n % every != 0 || x + LABEL_W * 2.0 > end + 6.0 && every > 1) { continue }
+            let y: view ownplayer.browse.Group = a.years[said[n]]
+            v.row(y.title, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: x, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => link(mut v, "year", y.title, LABEL_W, 13.0, ui.FACE_REGULAR, t.soft, t, to_year(y.year)) }
+        }
+    }
+}

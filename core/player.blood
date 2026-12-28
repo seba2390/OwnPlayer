@@ -1,0 +1,276 @@
+/// The transport: feeds a song's samples from disk to `AudioOut` and keeps the queue, position and output settings.
+/// Getting a song ready happens elsewhere, since it can take seconds: a call that needs one returns the id
+/// of the track, and `loaded` or `failed` answers it.
+namespace ownplayer.player
+
+/// Frames handed over per write. The device's own buffer decides how many it takes.
+const CHUNK_FRAMES: u64 = 8192
+
+/// How far ahead the device is fed while the listener is adjusting the equalizer, in milliseconds. Short
+/// enough to hear a change almost at once, long enough to outlast a slow frame. Otherwise it takes what it can.
+const TUNING_LEAD_MS: u64 = 300
+
+/// How much is made ready at once when a song starts or the listener jumps, in milliseconds. The next `pump`
+/// brings the rest, so jumping often stays light.
+const START_MS: u64 = 1000
+
+/// How much of what was heard is kept for `heard`, in frames.
+const KEPT_FRAMES: u64 = 4096
+
+pub struct Player {
+    pub queue: ownplayer.queue.Queue = ownplayer.queue.Queue {}
+    pub volume: f32 = 0.8
+    pub balance: f32 = 0.0
+    pub muted: bool = false
+    pub playing: bool = false
+    pub equalizer: ownplayer.equalizer.Settings = ownplayer.equalizer.Settings {}
+    /// Whether the equalizer is on screen.
+    pub tuning: bool = false
+    /// The track being decoded, if any.
+    pub loading: Option<str> = .None
+    priv filter: ownplayer.equalizer.Filter = ownplayer.equalizer.Filter.new()
+    /// Why the last song broke off, if it did.
+    pub trouble: Option<str> = .None
+    priv tape: ownplayer.tape.Tape = ownplayer.tape.blank()
+    /// Whether there is a song on the tape.
+    priv ready: bool = false
+    /// The samples from the frame `held_from` on: a little that was heard, and what comes next.
+    priv held: Vec<f32> = []
+    priv held_from: u64 = 0
+    priv rate: u32 = 0
+    /// The next frame to queue, and the frame the device's count started from.
+    priv next: u64 = 0
+    priv base: u64 = 0
+}
+
+pub fn Player.new() -> Player { Player {} }
+
+/// Acts on a queue change. Returns the id of a track to decode.
+pub fn Player.follow(mut p: Player, step: ownplayer.queue.Step) -> Option<str> needs { ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
+    match step {
+        .Keep => .None
+        .Rewind => { p.seek(0)?; .None }
+        .Stop => { p.unload()?; .None }
+        .Play => {
+            p.unload()?
+            p.loading = p.queue.current()
+            p.loading.clone()
+        }
+    }
+}
+
+priv fn Player.unload(mut p: Player) needs { ownplayer.output.AudioOut } fails { ownplayer.output.Error } {
+    p.tape = ownplayer.tape.blank()
+    p.ready = false
+    p.held = []
+    p.loading = .None
+    p.playing = false
+    p.next = 0
+    p.base = 0
+    if p.rate > 0 {
+        ownplayer.output.AudioOut.set_running(false)?
+        ownplayer.output.AudioOut.flush()?
+    }
+}
+
+/// Starts `tape` if `id` is still the track being waited for. Returns whether it did.
+pub fn Player.loaded(mut p: Player, id: str, move tape: ownplayer.tape.Tape) -> bool needs { ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
+    if p.loading != .Some(id.clone()) { return false }
+    p.loading = .None
+    if tape.rate != p.rate {
+        p.rate = 0
+        ownplayer.output.AudioOut.open(tape.rate)?
+        p.rate = tape.rate
+    }
+    p.trouble = .None
+    p.held = []
+    p.held_from = 0
+    p.tape = move tape
+    p.ready = true
+    p.filter.reset()
+    p.filter.set(p.equalizer, p.rate)
+    p.apply_mix()
+    let _ = p.feed(p.ahead(if p.tuning { TUNING_LEAD_MS } else { START_MS }))
+    ownplayer.output.AudioOut.set_running(true)?
+    p.playing = true
+    true
+}
+
+pub fn Player.failed(mut p: Player, id: str) {
+    if p.loading == .Some(id.clone()) { p.loading = .None }
+}
+
+/// Lets go of an output that stopped working. The next `toggle` or song opens it afresh.
+pub fn Player.lose_output(mut p: Player) {
+    p.tape = ownplayer.tape.blank()
+    p.ready = false
+    p.held = []
+    p.loading = .None
+    p.playing = false
+    p.rate = 0
+}
+
+/// Tops up the device. Returns true once the track has played to its end, or breaks off with `trouble`.
+pub fn Player.pump(mut p: Player) -> bool needs { ownplayer.output.AudioOut, std.sys.Fs } {
+    if !p.ready { return false }
+    let total = p.frames()
+    if !p.feed(if p.tuning { p.ahead(TUNING_LEAD_MS) } else { total }) { return true }
+    p.playing && p.next >= total && p.at_frame() >= total
+}
+
+/// The frame that is `ms` after the one heard now.
+priv fn Player.ahead(p: Player, ms: u64) -> u64 needs { ownplayer.output.AudioOut } { p.at_frame() + ms * p.rate.to_u64() / 1000 }
+
+/// Queues what comes before `limit`, as far as the device takes it. Returns false when the file can't be read.
+priv fn Player.feed(mut p: Player, limit: u64) -> bool needs { ownplayer.output.AudioOut, std.sys.Fs } {
+    let until = std.num.min(limit, p.frames())
+    p.let_go()
+    while p.next < until {
+        let end = std.num.min(p.next + CHUNK_FRAMES, until)
+        if !p.hold(end) { return false }
+        let part = p.held.slice((p.next - p.held_from) * 2, (end - p.held_from) * 2)
+        let took = if p.equalizer.is_flat() { ownplayer.output.AudioOut.write(part) } else { p.write_filtered(part) }
+        p.next += took
+        if took < part.len() / 2 { break }
+    }
+    true
+}
+
+/// Reads until everything before `end` is held. Returns false when the file can't be read any more.
+priv fn Player.hold(mut p: Player, end: u64) -> bool needs { std.sys.Fs } {
+    while p.held_from + p.held.len() / 2 < end {
+        match try p.tape.read(CHUNK_FRAMES) {
+            .Ok(more) => {
+                if more.is_empty() { p.trouble = .Some("the file ends too early"); return false }
+                for v in more { p.held.push(v) }
+            }
+            .Err(e) => { p.trouble = .Some("$e"); return false }
+        }
+    }
+    true
+}
+
+/// Drops what was heard a while ago, about once a second.
+priv fn Player.let_go(mut p: Player) needs { ownplayer.output.AudioOut } {
+    let old = std.num.min(p.at_frame().saturating_sub(KEPT_FRAMES), p.next).saturating_sub(p.held_from)
+    if old < p.rate.to_u64() { return }
+    p.held = p.held.slice(old * 2, p.held.len())
+    p.held_from += old
+}
+
+/// Filters `part` and offers it, keeping the filters in step with what the device took.
+priv fn Player.write_filtered(mut p: Player, part: [f32]) -> u64 needs { ownplayer.output.AudioOut } {
+    let before = p.filter.mark()
+    let took = ownplayer.output.AudioOut.write(p.filter.run(part))
+    if took * 2 < part.len() {
+        p.filter.back_to(before)
+        let _ = p.filter.run(part[0..(took * 2)])
+    }
+    took
+}
+
+/// Changes the equalizer. What is already queued with the old sound is dropped if it would take long to play.
+pub fn Player.equalize(mut p: Player, s: ownplayer.equalizer.Settings) needs { ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
+    p.equalizer = s
+    p.filter.set(s, p.rate)
+    if p.rate > 0 && p.next > p.at_frame() + 2 * TUNING_LEAD_MS * p.rate.to_u64() / 1000 { p.seek(p.position_ms())? }
+}
+
+priv fn Player.frames(p: Player) -> u64 { p.tape.frames }
+
+priv fn Player.at_frame(p: Player) -> u64 needs { ownplayer.output.AudioOut } {
+    if !p.ready { 0 } else { std.num.min(p.base + ownplayer.output.AudioOut.played(), p.frames()) }
+}
+
+pub fn Player.position_ms(p: Player) -> u64 needs { ownplayer.output.AudioOut } {
+    if p.rate == 0 { 0 } else { p.at_frame() * 1000 / p.rate.to_u64() }
+}
+
+/// What can be heard right now, which is a little behind what the device has taken. Pictures and words follow this.
+/// After a jump it waits at the new place until the sound arrives.
+pub fn Player.heard_ms(p: Player) -> u64 needs { ownplayer.output.AudioOut } {
+    if p.rate == 0 || !p.ready { return 0 }
+    let from = p.base * 1000 / p.rate.to_u64()
+    std.num.max(p.position_ms().saturating_sub(ownplayer.output.AudioOut.delay_ms()), from)
+}
+
+/// Moves the sound to the device that is chosen now, going on where it was.
+pub fn Player.reopen(mut p: Player) needs { ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
+    if p.rate == 0 { return }
+    let at = p.at_frame()
+    let rate = p.rate
+    p.rate = 0
+    ownplayer.output.AudioOut.open(rate)?
+    p.rate = rate
+    p.go_to(at)
+    p.filter.reset()
+    p.apply_mix()
+    let _ = p.feed(p.ahead(if p.tuning { TUNING_LEAD_MS } else { START_MS }))
+    if p.playing { ownplayer.output.AudioOut.set_running(true)? }
+}
+
+/// The last `n` samples that were heard, both channels as one. Shorter just after a song or a jump starts.
+pub fn Player.heard(p: Player, n: u64) -> Vec<f32> needs { ownplayer.output.AudioOut } {
+    let held_to = p.held_from + p.held.len() / 2
+    let end = std.num.clamp(p.at_frame(), p.held_from, held_to) - p.held_from
+    [(p.held[i * 2] + p.held[i * 2 + 1]) / 2.0 for i in end.saturating_sub(n)..end]
+}
+
+pub fn Player.sample_rate(p: Player) -> u32 { p.rate }
+
+/// The loaded track's real length, which can differ from its tag. Zero while nothing is loaded.
+pub fn Player.duration_ms(p: Player) -> u64 {
+    if p.rate == 0 { 0 } else { p.frames() * 1000 / p.rate.to_u64() }
+}
+
+pub fn Player.seek(mut p: Player, ms: u64) needs { ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
+    if !p.ready { return }
+    let frame = std.num.min(ms * p.rate.to_u64() / 1000, p.frames())
+    ownplayer.output.AudioOut.flush()?
+    p.go_to(frame)
+    p.filter.reset()
+    let _ = p.feed(p.ahead(if p.tuning { TUNING_LEAD_MS } else { START_MS }))
+}
+
+/// Goes on from `frame`, with nothing queued yet.
+priv fn Player.go_to(mut p: Player, frame: u64) needs { std.sys.Fs } {
+    p.next = frame
+    p.base = frame
+    let held_to = p.held_from + p.held.len() / 2
+    if frame >= p.held_from && frame <= held_to { return }
+    p.held = []
+    p.held_from = frame
+    if (try p.tape.seek(frame)) is .Err(e) { p.trouble = .Some("$e") }
+}
+
+/// Pauses or resumes. With a current track but nothing loaded, returns its id to decode.
+pub fn Player.toggle(mut p: Player) -> Option<str> needs { ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
+    if !p.ready {
+        if p.loading is .Some(_) { return .None }
+        return p.follow(if p.queue.current() is .Some(_) { .Play } else { .Keep })?
+    }
+    ownplayer.output.AudioOut.set_running(!p.playing)?
+    p.playing = !p.playing
+    .None
+}
+
+/// Raising the volume past zero also unmutes.
+pub fn Player.set_volume(mut p: Player, volume: f32) needs { ownplayer.output.AudioOut } {
+    p.volume = std.num.clamp(volume, 0.0, 1.0)
+    if p.volume > 0.0 { p.muted = false }
+    p.apply_mix()
+}
+
+pub fn Player.set_balance(mut p: Player, balance: f32) needs { ownplayer.output.AudioOut } {
+    p.balance = std.num.clamp(balance, -1.0, 1.0)
+    p.apply_mix()
+}
+
+pub fn Player.toggle_mute(mut p: Player) needs { ownplayer.output.AudioOut } {
+    p.muted = !p.muted
+    p.apply_mix()
+}
+
+priv fn Player.apply_mix(p: Player) needs { ownplayer.output.AudioOut } {
+    ownplayer.output.AudioOut.set_mix(ownplayer.output.mix_for(p.volume, p.balance, p.muted))
+}

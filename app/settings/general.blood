@@ -1,0 +1,68 @@
+/// The General tab: language, how the app starts, less movement, the shortcuts, and starting over.
+namespace ownplayer.app
+
+fn general(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    plate(mut v, "app", t) { mut v =>
+        setting(mut v, "language", t.tr("Language"), t.tr("System uses the language of your computer."), true, t) { mut v =>
+            let names: Vec<str> = [t.tr("System")]
+            let at: u64 = 0
+            for i in 0..ownplayer.words.TONGUES.len() {
+                names.push(ownplayer.words.TONGUES[i].name())
+                if a.prefs.tongue == .Some(ownplayer.words.TONGUES[i]) { at = i + 1 }
+            }
+            segments(mut v, "choice", t.tr("Language"), names, at, t, |i: u64| -> Msg { setting_msg(.Tongue { to: if i == 0 { .None } else { .Some(ownplayer.words.TONGUES[i - 1]) } }) })
+        }
+        setting(mut v, "start", t.tr("When OwnPlayer opens"), t.tr("Start on Home, or where you left off."), true, t) { mut v =>
+            segments(mut v, "choice", t.tr("When OwnPlayer opens"), [t.tr("Home"), t.tr("Last page")], if a.prefs.last_page { 1 } else { 0 }, t, |i: u64| -> Msg { setting_msg(.LastPage { on: i == 1 }) })
+        }
+        switch_row(mut v, "calm", t.tr("Less movement"), t.tr("Turns off zooming, sliding and ripples."), a.prefs.calm, false, t, .Calm { on: !a.prefs.calm })
+    }
+    card_title(mut v, "keys_title", t.tr("Keyboard shortcuts"), t)
+    plate(mut v, "keys", t) { mut v => shortcuts(a.settings_w(), t, mut v) }
+    card_title(mut v, "over_title", t.tr("Start over"), t)
+    plate(mut v, "over", t) { mut v =>
+        if a.doomed is .Some(.Settings) { confirm_row(mut v, "ask", t.tr("Put all settings back as they were at first?"), t.tr("Put back"), false, t); return }
+        setting(mut v, "reset", t.tr("Put all settings back"), t.tr("Your music, playlists and favorites stay as they are."), false, t) { mut v =>
+            plain_button(mut v, "button", t.tr("Put back"), t, setting_msg(.Ask { what: .Settings }))
+        }
+    }
+}
+
+/// What is held down with a key: Cmd on a Mac and Ctrl elsewhere, or Option on a Mac and Alt elsewhere.
+@derive(Copy, Eq)
+priv enum Held { Nothing, Main, Alt }
+
+priv fn Held.sign(h: Held) -> str {
+    let mac = std.os.target() is .MacOs
+    match h { .Nothing => "", .Main => if mac { "⌘ " } else { "Ctrl " }, .Alt => if mac { "⌥ " } else { "Alt " } }
+}
+
+/// What a shortcut does, and its key.
+priv struct Shortcut { does: str, press: str, held: Held = .Main }
+
+const SHORTCUTS: [Shortcut; 6] = [
+    Shortcut { does: "Play or pause", press: "Space", held: .Nothing }, Shortcut { does: "Search", press: "F" }
+    Shortcut { does: "Next song", press: "→" }, Shortcut { does: "Back", press: "←", held: .Alt }
+    Shortcut { does: "Previous song", press: "←" }, Shortcut { does: "Settings", press: "," }
+]
+
+priv fn shortcuts(w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let across: u64 = if w < 560.0 { 1 } else { 2 }
+    let n = SHORTCUTS.len()
+    for r in 0..(n + across - 1) / across {
+        v.row_ix(r, ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, gap: 36.0 }) { mut v =>
+            for i in (r * across)..std.num.min((r + 1) * across, n) {
+                v.row(SHORTCUTS[i].does, ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center }) { mut v =>
+                    words(mut v, "does", t.tr(SHORTCUTS[i].does), .Fill, 14.0, ui.FACE_MEDIUM, t.text)
+                    let press = if SHORTCUTS[i].press == "Space" { t.tr("Space") } else { SHORTCUTS[i].press.clone() }
+                    key_cap(mut v, "${SHORTCUTS[i].held.sign()}$press", t)
+                }
+            }
+        }
+    }
+}
+
+priv fn key_cap(mut v: ui.View<Msg>, text: str, t: ownplayer.themes.Theme) {
+    let st = v.style(ui.Style { radius: 8.0, bg: .Some(ownplayer.themes.ink(t.page)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), pad: ui.Insets.xy(10.0, 5.0) })
+    v.row("cap", ui.Box { w: .Hug, h: .Hug, style: st }) { mut v => words(mut v, "text", text, .Hug, 13.0, ui.FACE_SEMIBOLD, t.text) }
+}

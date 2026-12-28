@@ -1,0 +1,89 @@
+namespace ownplayer.tape
+
+const RATE: u32 = 8000
+
+/// 16-bit stereo that never repeats itself soon: left and right differ.
+fn sound(frames: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let noise: u64 = 1
+    for i in 0..frames {
+        noise = (noise * 1103515245 + 12345) & 0x7FFF_FFFF
+        let wave = (std.f64.sin(i.to_f64() / 9.0) * 9000.0).to_i64()
+        for v in [wave + (noise >> 20 & 0xFF).to_i64(), -wave] {
+            let bits = (v & 0xFFFF).to_u64()
+            out.push((bits & 0xFF).to_u8())
+            out.push((bits >> 8).to_u8())
+        }
+    }
+    out
+}
+
+fn packed(pcm: [u8]) -> Vec<u8> fails { flac.Error } {
+    flac.encode(flac.Format { sample_rate: RATE, channels: 2, bits_per_sample: 16 }, pcm)?
+}
+
+fn played(path: str, frames: u64) -> Vec<f32> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let t = move open(path)? ?? blank()
+    t.read(frames)?
+}
+
+test "FLAC read in pieces is the sound that went in, from any place" {
+    provide { std.sys.MemFs } {
+        let pcm = sound(60_000)
+        let want = stereo(pcm, 2, .Whole { width: 2, order: .Little }, 0)
+        std.sys.Fs.write("/a.flac", packed(pcm)?)?
+        let t = move open("/a.flac")? ?? blank()
+        assert t.frames == 60_000 && t.rate == RATE
+        let all: Vec<f32> = []
+        loop {
+            let some = t.read(1000)?
+            if some.is_empty() { break }
+            for v in some { all.push(v) }
+        }
+        assert all == want
+        for at in [0u64, 59_999, 4096, 4095, 31_234, 12, 60_000] {
+            t.seek(at)?
+            let end = std.num.min(at + 5000, 60_000)
+            assert t.read(5000)? == want.slice(at * 2, end * 2)
+        }
+    }
+}
+
+test "a damaged stretch of FLAC is silent, and the rest stays in time" {
+    provide { std.sys.MemFs } {
+        let pcm = sound(60_000)
+        let want = stereo(pcm, 2, .Whole { width: 2, order: .Little }, 0)
+        let bytes = packed(pcm)?
+        let middle = bytes.len() / 2
+        for i in middle..(middle + 40) { bytes[i] = 0x55 }
+        std.sys.Fs.write("/a.flac", bytes)?
+        let got = played("/a.flac", 60_000)?
+        assert got.len() == want.len()
+        let wrong: u64 = 0
+        for i in 0..got.len() { if got[i] != want[i] { assert got[i] == 0.0; wrong += 1 } }
+        assert wrong > 0 && wrong <= 2 * 4096 * 2
+        assert got.slice(100_000, 120_000) == want.slice(100_000, 120_000)
+    }
+}
+
+test "FLAC with a tag behind it, without a length, or cut short still plays" {
+    provide { std.sys.MemFs } {
+        let pcm = sound(20_000)
+        let want = stereo(pcm, 2, .Whole { width: 2, order: .Little }, 0)
+        let tagged = packed(pcm)?
+        for b in std.bytes.of_str("TAG") { tagged.push(b) }
+        for _ in 0..125u64 { tagged.push(0) }
+        std.sys.Fs.write("/a.flac", tagged)?
+        assert played("/a.flac", 20_000)? == want
+        let endless = packed(pcm)?
+        endless[21] = endless[21] & 0xF0
+        for i in 22..26u64 { endless[i] = 0 }
+        std.sys.Fs.write("/b.flac", endless)?
+        assert played("/b.flac", 99_000)? == want
+        let whole = packed(pcm)?
+        std.sys.Fs.write("/c.flac", whole.slice(0, whole.len() * 2 / 3))?
+        let cut = played("/c.flac", 20_000)?
+        assert cut.len() == 40_000 && cut.slice(0, 16_000) == want.slice(0, 16_000)
+        for n in 0..60u64 { std.sys.Fs.write("/d.flac", whole.slice(0, n))?; let _ = open("/d.flac")? }
+    }
+}

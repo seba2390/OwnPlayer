@@ -1,0 +1,55 @@
+namespace ownplayer.online.lyrics
+
+const FILE: str = """
+version: 1
+lines:
+- text: Hello, big world
+  start_ms: 5330
+  end_ms: 13101
+  words:
+  - text: 'Hello, '
+    start_ms: 5330
+  - text: "big "
+    start_ms: 9522
+  - text: it''s: so
+    start_ms: 10092
+- text: ''
+  start_ms: 14000
+- text: 'Don''t'
+  start_ms: 75005
+plain: |
+  - text: not a line
+"""
+
+test "LRCLIB's word times are read" {
+    assert [l.clone() for l in from_lyricsfile(FILE).lines()] == [
+        "[00:05.330]<00:05.330>Hello, <00:09.522>big <00:10.092>it''s: so<00:13.101>", "[00:14.000]", "[01:15.005]Don't"
+    ]
+    assert from_lyricsfile("").is_empty() && from_lyricsfile("lines: []\nx").is_empty()
+}
+
+test "NetEase's word times are read" {
+    let yrc = "{\"t\":0,\"c\":[]}\n[39750,2100](39750,1200,0)Let (40950,700,0)it(be)\n[x](1,2,0)no"
+    assert from_yrc(yrc) == "[00:39.750]<00:39.750>Let <00:40.950>it(be)<00:41.850>"
+    let l = parse(from_yrc(yrc))
+    assert l.len() == 1 && l[0].text == "Let it(be)" && l[0].words[1] == Word { at_ms: 40_950, end_ms: 41_850, text: "it(be)" }
+}
+
+test "the times most uploads agree on win, and word times go first" {
+    let a = "[00:10.00]one\n[00:20.00]two\n[00:30.00]three"
+    let near = "[00:10.05]One\n[00:20.05]two!\n[00:30.05]three"
+    let off = "[00:10.60]one\n[00:20.60]two\n[00:30.60]three"
+    assert most_agreed([off.clone(), a.clone(), near.clone()]) == 1
+    let worded = "[00:10.40]<00:10.40>one\n[00:20.40]two\n[00:30.40]three"
+    assert most_agreed([off.clone(), a, near, worded]) == 3
+    assert most_agreed([off]) == 0
+}
+
+test "answers shaped like the real ones give clean lines" {
+    let yrc = "[0,1000](0,1000,0) 作词 : Ann Example/Bo Example\n[1000,1000](1000,1000,0) 制作人 : Ann Example\n[6190,4440](6190,2190,0)Green(8380,540,0), (8920,360,0)it's (9280,1350,0)me"
+    let l = timed(Words { synced: from_yrc(yrc) })
+    assert [x.text.clone() for x in l] == ["Green, it's me"] && l[0].words[0] == Word { at_ms: 6_190, end_ms: 8_920, text: "Green," }
+    let file = "version: '1.0'\nmetadata:\n  title: a\n  language: en\nlines:\n- text: a, it's b\n  start_ms: 6000\n  words:\n  - text: 'a, '\n    start_ms: 6320\n  - text: 'it''s '\n    start_ms: 9000\n  - text: b\n    start_ms: 9340\nplain: |-\n  text: no\n\n  - text: no"
+    let m = parse(from_lyricsfile(file))
+    assert m.len() == 1 && m[0].text == "a, it's b" && [w.at_ms for w in m[0].words] == [6_320u64, 9_000, 9_340]
+}

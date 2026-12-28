@@ -1,0 +1,47 @@
+namespace ownplayer.clmr
+
+/// What ONNX Runtime 1.x answers for `tune()` with the same model.
+const EXPECTED: [f32; 50] = [
+    -4.8491, -6.8009, -1.372, -0.5874, -5.3908, -4.0726, -0.6904, -6.3191, -4.1296, -6.1139
+    -2.3274, -3.0834, -6.0288, -4.8053, -0.7736, -5.5168, -7.0533, -9.8124, -5.6582, -5.8697
+    -5.2139, -3.4164, -10.4844, -5.0597, -5.4138, -6.6842, -5.2802, -5.5198, -3.3981, -6.5514
+    -4.5712, -7.6577, -6.5898, -6.1665, -8.5632, -10.3498, -4.8607, -3.9895, -4.151, -5.7347
+    -5.6683, -5.4132, -8.8628, -7.9773, -4.5862, -3.9579, -9.482, -7.207, -6.2065, -10.1591
+]
+
+/// Three notes with some noise, from whole numbers so that every machine hears the same.
+fn tune() -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(SAMPLES)
+    let seed: u64 = 1
+    for i in 0..SAMPLES {
+        seed = seed * 48271 % 2147483647
+        let wave = (i * (1 + i / 20000) * 200 % 22050).to_f64() / 22050.0 - 0.5
+        out.push((wave + (seed.to_f64() / 2147483647.0 - 0.5) * 0.2).to_f32())
+    }
+    out
+}
+
+test "the network answers what ONNX Runtime answers" {
+    provide { std.sys.SystemFs } {
+        let net = Net.from_onnx(std.sys.Fs.read("assets/clmr-mtt-v1.onnx")?)?
+        let samples = tune()
+        let got = net.run(samples)
+        for i in 0..OUTPUTS { assert std.f32.abs(got[i] - EXPECTED[i]) < 0.001 }
+        // Hearing the same stretch twice is hearing it once.
+        let once = summarize(net, samples)?
+        let square: f32 = 0.0
+        for x in once.vector { square += x * x }
+        assert std.f32.abs(square - 1.0) < 0.0001
+        assert once.tags.len() == 5 && once.tags[0] == LABELS[3]
+    }
+}
+
+test "a missing or damaged model says why instead of stopping the app" {
+    provide { std.sys.MemFs } {
+        assert load("/none.onnx") is .Err(_)
+        std.sys.Fs.write("/bad.onnx", Vec.filled(200, 0x3au8))?
+        assert load("/bad.onnx") is .Err(_)
+        std.sys.Fs.write("/empty.onnx", [])?
+        assert load("/empty.onnx") is .Err(_)
+    }
+}

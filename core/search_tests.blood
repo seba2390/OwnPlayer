@@ -1,0 +1,35 @@
+namespace ownplayer.search
+
+fn library() -> Vec<ownplayer.track.Track> {
+    let all: Vec<ownplayer.track.Track> = []
+    for (title, artist, album) in [("Hyperballad", "Björk", "Post"), ("Post Office", "Ann", "Letters"), ("Rød grød", "Bo", "Compost"), ("Quiet", "Ann", "Letters")] {
+        all.push(ownplayer.track.from_file("/m/$title.flac", 1, ownplayer.track.Tags { title: title.clone(), artist: artist.clone(), album: album.clone() }))
+    }
+    all
+}
+
+fn look(query: str) -> (Vec<str>, Vec<str>, Vec<str>) {
+    let t = library()
+    let artists = ownplayer.browse.groups(t, .Artist)
+    let albums = ownplayer.browse.groups(t, .Album)
+    let f = find(t, artists, albums, query)
+    ([artists[i].title.clone() for i in f.artists], [albums[i].title.clone() for i in f.albums], [t[i].title.clone() for i in f.songs])
+}
+
+test "accents and letters like ø don't have to be typed" {
+    assert look("bjork").0 == ["Björk"]
+    assert look("rod grod").2 == ["Rød grød"]
+    assert plain("Bjo\u{308}rk") == "bjork"
+    assert plain("Ænima – “Sigur Rós”") == "aenima - \"sigur ros\""
+}
+
+test "a whole name comes before a start, a start before a middle" {
+    assert look("post").1 == ["Post", "Compost"]
+    assert look("post").2 == ["Post Office", "Hyperballad", "Rød grød"]
+}
+
+test "words may come from the title and the artist, and letters may be missing" {
+    assert look("quiet ann").2 == ["Quiet"]
+    assert look("hyprballad").2 == ["Hyperballad"]
+    assert look("zzzz").2.is_empty() && look("  ").2.is_empty()
+}

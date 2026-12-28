@@ -1,0 +1,120 @@
+/// The window's icons, drawn from strokes and triangles so they look the same on every platform.
+namespace ownplayer.app
+
+@derive(Copy, Eq)
+pub enum Icon {
+    Play, Pause, Next, Previous, Shuffle, Repeat, RepeatOne, Heart, HeartFull, Speaker, Muted, Plus, Close, Restore
+    Home, Note, Person, Disc, Bars, Search, Sliders, Equalizer, Down, Up, Back, Forward, Grid, Lines, AddToList, Queue, Folder, Check, Pencil, Map, Expand, Gear
+}
+
+/// Each icon is laid out on a 20 by 20 grid and scaled to `size`.
+pub fn icon(mut v: ui.View<Msg>, key: str, which: Icon, size: f32, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
+        let k = size / 20.0
+        let pen = ui.canvas.StrokeStyle { width: 1.8 * k, ink }
+        let wide = ui.canvas.StrokeStyle { width: 3.6 * k, ink }
+        match which {
+            .Play => c.tri_solid(pt(k, 5.5, 3.0), pt(k, 17.0, 10.0), pt(k, 5.5, 17.0), ink, 0)
+            .Pause => { c.line(pt(k, 6.8, 4.0), pt(k, 6.8, 16.0), wide); c.line(pt(k, 13.2, 4.0), pt(k, 13.2, 16.0), wide) }
+            .Next => { c.tri_solid(pt(k, 4.0, 4.0), pt(k, 13.5, 10.0), pt(k, 4.0, 16.0), ink, 0); c.line(pt(k, 15.3, 4.5), pt(k, 15.3, 15.5), pen) }
+            .Previous => { c.tri_solid(pt(k, 16.0, 4.0), pt(k, 6.5, 10.0), pt(k, 16.0, 16.0), ink, 0); c.line(pt(k, 4.7, 4.5), pt(k, 4.7, 15.5), pen) }
+            .Shuffle => {
+                c.cubic_bezier(pt(k, 2.0, 5.5), pt(k, 8.0, 5.5), pt(k, 10.0, 14.5), pt(k, 16.5, 14.5), pen)
+                c.cubic_bezier(pt(k, 2.0, 14.5), pt(k, 8.0, 14.5), pt(k, 10.0, 5.5), pt(k, 16.5, 5.5), pen)
+                c.tri_solid(pt(k, 15.5, 2.6), pt(k, 19.0, 5.5), pt(k, 15.5, 8.4), ink, 0)
+                c.tri_solid(pt(k, 15.5, 11.6), pt(k, 19.0, 14.5), pt(k, 15.5, 17.4), ink, 0)
+            }
+            .Repeat | .RepeatOne => {
+                c.line(pt(k, 5.0, 5.0), pt(k, 14.0, 5.0), pen)
+                c.quad_bezier(pt(k, 14.0, 5.0), pt(k, 17.5, 5.0), pt(k, 17.5, 10.0), pen)
+                c.line(pt(k, 15.0, 15.0), pt(k, 6.0, 15.0), pen)
+                c.quad_bezier(pt(k, 6.0, 15.0), pt(k, 2.5, 15.0), pt(k, 2.5, 10.0), pen)
+                c.tri_solid(pt(k, 6.0, 2.0), pt(k, 2.5, 5.0), pt(k, 6.0, 8.0), ink, 0)
+                c.tri_solid(pt(k, 14.0, 12.0), pt(k, 17.5, 15.0), pt(k, 14.0, 18.0), ink, 0)
+                if which is .RepeatOne { c.line(pt(k, 10.0, 7.8), pt(k, 10.0, 12.4), pen); c.line(pt(k, 8.8, 8.6), pt(k, 10.0, 7.8), pen) }
+            }
+            .Heart | .HeartFull => {
+                c.cubic_bezier(pt(k, 10.0, 16.5), pt(k, 1.0, 10.5), pt(k, 3.0, 3.5), pt(k, 7.0, 4.0), pen)
+                c.quad_bezier(pt(k, 7.0, 4.0), pt(k, 9.2, 4.3), pt(k, 10.0, 6.6), pen)
+                c.quad_bezier(pt(k, 10.0, 6.6), pt(k, 10.8, 4.3), pt(k, 13.0, 4.0), pen)
+                c.cubic_bezier(pt(k, 13.0, 4.0), pt(k, 17.0, 3.5), pt(k, 19.0, 10.5), pt(k, 10.0, 16.5), pen)
+                if which is .HeartFull {
+                    let edge = [(10.0f32, 6.6f32), (8.8, 4.7), (7.0, 4.0), (4.6, 4.5), (3.3, 6.6), (3.6, 9.4), (5.6, 12.6), (10.0, 16.5)]
+                    for i in 1..edge.len() {
+                        let (x0, y0) = edge[i - 1]
+                        let (x1, y1) = edge[i]
+                        c.tri_solid(pt(k, 10.0, 9.5), pt(k, x0, y0), pt(k, x1, y1), ink, 0)
+                        c.tri_solid(pt(k, 10.0, 9.5), pt(k, 20.0 - x0, y0), pt(k, 20.0 - x1, y1), ink, 0)
+                    }
+                }
+            }
+            .Speaker | .Muted => {
+                c.tri_solid(pt(k, 3.0, 7.0), pt(k, 3.0, 13.0), pt(k, 10.0, 10.0), ink, 0)
+                c.tri_solid(pt(k, 4.0, 10.0), pt(k, 10.5, 3.5), pt(k, 10.5, 16.5), ink, 0)
+                if which is .Speaker { c.arc(pt(k, 10.5, 10.0), 5.2 * k, -0.8, 0.8, pen) } else {
+                    c.line(pt(k, 13.5, 7.5), pt(k, 18.0, 12.5), pen)
+                    c.line(pt(k, 18.0, 7.5), pt(k, 13.5, 12.5), pen)
+                }
+            }
+            .Home => { c.line(pt(k, 3.0, 9.6), pt(k, 10.0, 3.6), pen); c.line(pt(k, 10.0, 3.6), pt(k, 17.0, 9.6), pen); c.line(pt(k, 5.0, 8.4), pt(k, 5.0, 16.4), pen); c.line(pt(k, 15.0, 8.4), pt(k, 15.0, 16.4), pen); c.line(pt(k, 5.0, 16.4), pt(k, 15.0, 16.4), pen) }
+            .Note => { c.arc(pt(k, 6.4, 14.6), 2.3 * k, 0.0, 6.2832, pen); c.arc(pt(k, 14.0, 12.8), 2.3 * k, 0.0, 6.2832, pen); c.line(pt(k, 8.7, 14.6), pt(k, 8.7, 5.4), pen); c.line(pt(k, 16.3, 12.8), pt(k, 16.3, 3.6), pen); c.line(pt(k, 8.7, 5.4), pt(k, 16.3, 3.6), pen) }
+            .Person => { c.arc(pt(k, 10.0, 6.8), 3.2 * k, 0.0, 6.2832, pen); c.cubic_bezier(pt(k, 3.8, 17.0), pt(k, 4.4, 10.8), pt(k, 15.6, 10.8), pt(k, 16.2, 17.0), pen) }
+            .Disc => { c.arc(pt(k, 10.0, 10.0), 7.2 * k, 0.0, 6.2832, pen); c.arc(pt(k, 10.0, 10.0), 2.0 * k, 0.0, 6.2832, pen) }
+            .Bars => { c.line(pt(k, 4.0, 16.0), pt(k, 4.0, 11.0), pen); c.line(pt(k, 8.0, 16.0), pt(k, 8.0, 5.0), pen); c.line(pt(k, 12.0, 16.0), pt(k, 12.0, 8.0), pen); c.line(pt(k, 16.0, 16.0), pt(k, 16.0, 3.8), pen) }
+            .Search => { c.arc(pt(k, 8.8, 8.8), 5.2 * k, 0.0, 6.2832, pen); c.line(pt(k, 12.7, 12.7), pt(k, 16.8, 16.8), pen) }
+            .Sliders => { c.line(pt(k, 3.0, 6.5), pt(k, 17.0, 6.5), pen); c.line(pt(k, 3.0, 13.5), pt(k, 17.0, 13.5), pen); c.line(pt(k, 12.6, 4.2), pt(k, 12.6, 8.8), wide); c.line(pt(k, 7.4, 11.2), pt(k, 7.4, 15.8), wide) }
+            .Gear => {
+                for i in 0..GEAR.len() {
+                    let (from, to) = (GEAR[i], GEAR[(i + 1) % GEAR.len()])
+                    c.line(pt(k, from.0, from.1), pt(k, to.0, to.1), ui.canvas.StrokeStyle { width: 1.5 * k, ink, caps: ui.CAP_ROUND })
+                }
+                c.arc(pt(k, 10.0, 10.0), 2.7 * k, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.5 * k, ink })
+            }
+            .Equalizer => { c.line(pt(k, 5.0, 3.0), pt(k, 5.0, 17.0), pen); c.line(pt(k, 10.0, 3.0), pt(k, 10.0, 17.0), pen); c.line(pt(k, 15.0, 3.0), pt(k, 15.0, 17.0), pen); c.line(pt(k, 3.6, 12.6), pt(k, 6.4, 12.6), wide); c.line(pt(k, 8.6, 7.0), pt(k, 11.4, 7.0), wide); c.line(pt(k, 13.6, 11.0), pt(k, 16.4, 11.0), wide) }
+            .Down => { c.line(pt(k, 5.0, 8.0), pt(k, 10.0, 13.0), pen); c.line(pt(k, 10.0, 13.0), pt(k, 15.0, 8.0), pen) }
+            .Up => { c.line(pt(k, 5.0, 12.0), pt(k, 10.0, 7.0), pen); c.line(pt(k, 10.0, 7.0), pt(k, 15.0, 12.0), pen) }
+            .Back => { c.line(pt(k, 12.0, 5.0), pt(k, 7.0, 10.0), pen); c.line(pt(k, 7.0, 10.0), pt(k, 12.0, 15.0), pen) }
+            .Forward => { c.line(pt(k, 8.0, 5.0), pt(k, 13.0, 10.0), pen); c.line(pt(k, 13.0, 10.0), pt(k, 8.0, 15.0), pen) }
+            .Grid => for p in [(4.0f32, 4.0f32), (11.4, 4.0), (4.0, 11.4), (11.4, 11.4)] {
+                c.line(pt(k, p.0, p.1), pt(k, p.0 + 4.6, p.1), pen); c.line(pt(k, p.0 + 4.6, p.1), pt(k, p.0 + 4.6, p.1 + 4.6), pen)
+                c.line(pt(k, p.0 + 4.6, p.1 + 4.6), pt(k, p.0, p.1 + 4.6), pen); c.line(pt(k, p.0, p.1 + 4.6), pt(k, p.0, p.1), pen)
+            }
+            .Lines => for y in [5.0f32, 10.0, 15.0] { c.line(pt(k, 3.5, y), pt(k, 16.5, y), pen) }
+            .AddToList => { c.line(pt(k, 3.0, 5.0), pt(k, 14.5, 5.0), pen); c.line(pt(k, 3.0, 9.6), pt(k, 14.5, 9.6), pen); c.line(pt(k, 3.0, 14.2), pt(k, 8.5, 14.2), pen); c.line(pt(k, 14.4, 11.8), pt(k, 14.4, 17.4), pen); c.line(pt(k, 11.6, 14.6), pt(k, 17.2, 14.6), pen) }
+            .Queue => { c.line(pt(k, 3.0, 5.0), pt(k, 16.5, 5.0), pen); c.line(pt(k, 3.0, 9.6), pt(k, 9.5, 9.6), pen); c.line(pt(k, 3.0, 14.2), pt(k, 9.5, 14.2), pen); c.tri_solid(pt(k, 12.2, 8.8), pt(k, 18.0, 12.2), pt(k, 12.2, 15.6), ink, 0) }
+            .Folder => { c.line(pt(k, 3.0, 5.0), pt(k, 8.0, 5.0), pen); c.line(pt(k, 8.0, 5.0), pt(k, 10.0, 7.2), pen); c.line(pt(k, 10.0, 7.2), pt(k, 17.0, 7.2), pen); c.line(pt(k, 17.0, 7.2), pt(k, 17.0, 15.6), pen); c.line(pt(k, 17.0, 15.6), pt(k, 3.0, 15.6), pen); c.line(pt(k, 3.0, 15.6), pt(k, 3.0, 5.0), pen) }
+            .Check => { c.line(pt(k, 4.0, 10.6), pt(k, 8.2, 14.6), pen); c.line(pt(k, 8.2, 14.6), pt(k, 16.0, 5.8), pen) }
+            .Pencil => { c.line(pt(k, 4.2, 15.8), pt(k, 5.0, 12.2), pen); c.line(pt(k, 5.0, 12.2), pt(k, 13.6, 3.6), pen); c.line(pt(k, 13.6, 3.6), pt(k, 16.4, 6.4), pen); c.line(pt(k, 16.4, 6.4), pt(k, 7.8, 15.0), pen); c.line(pt(k, 7.8, 15.0), pt(k, 4.2, 15.8), pen) }
+            .Plus => { c.line(pt(k, 10.0, 4.5), pt(k, 10.0, 15.5), pen); c.line(pt(k, 4.5, 10.0), pt(k, 15.5, 10.0), pen) }
+            .Restore => {
+                c.arc(pt(k, 10.0, 10.5), 6.0 * k, -2.2, 2.4, pen)
+                c.tri_solid(pt(k, 3.0, 3.6), pt(k, 9.4, 5.0), pt(k, 4.4, 9.4), ink, 0)
+            }
+            .Map => {
+                for (x, y) in [(4.5f32, 5.0f32), (15.5, 7.0), (8.0, 15.5)] {
+                    c.line(pt(k, 9.5, 9.0), pt(k, x, y), ui.canvas.StrokeStyle { width: 1.4 * k, ink })
+                    c.line(pt(k, x, y), pt(k, x, y), ui.canvas.StrokeStyle { width: 4.4 * k, ink, caps: ui.CAP_ROUND })
+                }
+                c.line(pt(k, 9.5, 9.0), pt(k, 9.5, 9.0), ui.canvas.StrokeStyle { width: 5.6 * k, ink, caps: ui.CAP_ROUND })
+            }
+            .Expand => {
+                for (x, y, by) in [(17.0f32, 3.0f32, -1.0f32), (3.0, 17.0, 1.0)] {
+                    c.line(pt(k, x, y), pt(k, x + by * 5.5, y), pen); c.line(pt(k, x, y), pt(k, x, y - by * 5.5), pen)
+                    c.line(pt(k, x, y), pt(k, x + by * 5.4, y - by * 5.4), pen)
+                }
+            }
+            .Close => { c.line(pt(k, 5.5, 5.5), pt(k, 14.5, 14.5), pen); c.line(pt(k, 14.5, 5.5), pt(k, 5.5, 14.5), pen) }
+        }
+    }
+    v.decorative()
+}
+
+/// The outline of the gear, which has eight teeth.
+const GEAR: [(f32, f32); 32] = [
+    (8.58, 4.07), (8.83, 1.78), (11.17, 1.78), (11.42, 4.07), (13.19, 4.8), (14.98, 3.36), (16.64, 5.02), (15.2, 6.81)
+    (15.93, 8.58), (18.22, 8.83), (18.22, 11.17), (15.93, 11.42), (15.2, 13.19), (16.64, 14.98), (14.98, 16.64), (13.19, 15.2)
+    (11.42, 15.93), (11.17, 18.22), (8.83, 18.22), (8.58, 15.93), (6.81, 15.2), (5.02, 16.64), (3.36, 14.98), (4.8, 13.19)
+    (4.07, 11.42), (1.78, 11.17), (1.78, 8.83), (4.07, 8.58), (4.8, 6.81), (3.36, 5.02), (5.02, 3.36), (6.81, 4.8)
+]
+
+priv fn pt(k: f32, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * k, y * k) }

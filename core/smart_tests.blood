@@ -1,0 +1,44 @@
+namespace ownplayer.smart
+
+const NOW: u64 = 1_800_000_000
+
+fn made(title: str, genre: str, year: u64, plays: u64, days_ago: u64) -> ownplayer.track.Track {
+    let t = ownplayer.track.from_file("/m/$title.flac", 1, ownplayer.track.Tags { title: title.clone(), genre: genre.clone(), year })
+    t.play_count = plays
+    t.added = NOW - days_ago * 86_400
+    t
+}
+
+fn library() -> Vec<ownplayer.track.Track> {
+    [made("Ash", "Jazz", 1959, 9, 3), made("Beech", "Électro", 1998, 2, 40), made("Cedar", "Jazz fusion", 1975, 0, 400)]
+}
+
+fn titles(s: Smart) -> Vec<str> {
+    let t = library()
+    [t[i].title.clone() for i in pick(t, s, NOW)]
+}
+
+fn rule(field: Field, how: Test, value: str) -> Rule { Rule { field, how, value: value.clone() } }
+
+test "rules on text, numbers and dates pick the songs" {
+    assert titles(Smart { rules: [rule(.Genre, .Contains, "jazz")] }) == ["Ash", "Cedar"]
+    assert titles(Smart { rules: [rule(.Genre, .Starts, "electro ")] }) == ["Beech"]
+    assert titles(Smart { rules: [rule(.Genre, .IsNot, "Jazz")] }) == ["Beech", "Cedar"]
+    assert titles(Smart { rules: [rule(.Year, .Between, "1999 - 1970")] }) == ["Beech", "Cedar"]
+    assert titles(Smart { rules: [rule(.Plays, .Over, "1")] }) == ["Ash", "Beech"]
+    assert titles(Smart { rules: [rule(.Added, .Within, "30")] }) == ["Ash"]
+    assert titles(Smart { rules: [rule(.Added, .NotWithin, "30")] }) == ["Beech", "Cedar"]
+}
+
+test "all rules or any, an order, and a limit after the order" {
+    let rules: Vec<Rule> = [rule(.Genre, .Contains, "jazz"), rule(.Plays, .Under, "5")]
+    assert titles(Smart { rules: rules.clone() }) == ["Cedar"]
+    assert titles(Smart { rules, all: false, order: .MostPlayed, most: 2 }) == ["Ash", "Beech"]
+}
+
+test "a rule that isn't finished doesn't count, and none at all picks nothing" {
+    assert titles(Smart { rules: [rule(.Genre, .Contains, " "), rule(.Year, .Is, "1959")] }) == ["Ash"]
+    assert titles(Smart {}).is_empty() && titles(Smart { rules: [rule(.Year, .Over, "abc")] }).is_empty()
+}
+
+test "every field has a test of its own kind" { for f in FIELDS { assert !f.tests().is_empty() && !f.name().is_empty() } }

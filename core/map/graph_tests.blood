@@ -1,0 +1,77 @@
+namespace ownplayer.graph
+
+/// Songs of four kinds, six artists each. Songs of a kind sound alike.
+fn songs(n: u64) -> Vec<Song> {
+    let seed: u64 = 7
+    let out: Vec<Song> = []
+    let kinds = ["rock", "jazz", "electronic", "folk"]
+    for i in 0..n {
+        let kind = i % 4
+        let v: Vec<f32> = []
+        for d in 0..16 {
+            seed = seed * 48271 % 2147483647
+            v.push((seed % 1000).to_f32() / 1000.0 * 0.5 + if d / 4 == kind { 1.0 } else { 0.0 })
+        }
+        out.push(Song {
+            id: "s${1000 + i}", artist: "artist $kind ${i / 4 % 6}", album: "album ${i / 24}", genre: kinds[kind].clone()
+            year: 1990 + kind * 8, duration_ms: 200_000, vector: v, tags: [kinds[kind].clone()]
+        })
+    }
+    out
+}
+
+test "the same library gives the same map" {
+    provide { std.tasks.PoolTasks } {
+        let (a, b) = (build(songs(60)), build(songs(60)))
+        assert a.nodes == b.nodes && a.edges == b.edges && a.groups == b.groups
+    }
+}
+
+test "links are few, and every song has at least the three closest" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let g = build(songs(120))
+        assert g.edges.len() < 120 * 9
+        for n in g.nodes { assert n.degree >= 3 }
+        for e in g.edges { assert e.a < e.b && e.similarity >= 0.0 && e.similarity <= 1.0 && !e.reasons.is_empty() }
+    }
+}
+
+test "songs that sound alike are grouped, and none lie on top of each other" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let list = songs(120)
+        let g = build(list)
+        assert g.groups.len() >= 2 && g.groups.len() <= 12
+        for i in 0..120 { for j in (i + 1)..120 {
+            if g.nodes[i].group == g.nodes[j].group { assert list[i].genre == list[j].genre }
+            let (dx, dy) = (g.nodes[i].x - g.nodes[j].x, g.nodes[i].y - g.nodes[j].y)
+            assert dx * dx + dy * dy > 28.0 * 28.0
+        } }
+    }
+}
+
+test "tags alone make a map before anything has been heard" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let list = songs(40)
+        for i in 0..list.len() { list[i].vector = []; list[i].tags = [] }
+        let g = build(list)
+        assert g.nodes.len() == 40 && !g.edges.is_empty()
+        for (other, _) in g.neighbors(0) { assert list[other].genre == "rock" }
+    }
+}
+
+test "an empty library and a single song make small maps" {
+    provide { std.tasks.Tasks.Deterministic } {
+        assert build([]).nodes.is_empty()
+        let one = build(songs(1))
+        assert one.nodes.len() == 1 && one.edges.is_empty() && one.find("s1000") == .Some(0) && one.find("x") is .None
+    }
+}
+
+test "one artist gets two places in a list, and one album one" {
+    let own = Label { artist: "Ann", album: "First" }
+    let v = Variety {}
+    assert own.kin(Label { artist: " ann", album: "first" }) is .Album
+    assert own.kin(Label { artist: "Ann", album: "Second" }) is .Artist
+    assert own.kin(Label { artist: "Bo", album: "First" }) is .None
+    assert v.admits(.Album) && !v.admits(.Album) && v.admits(.Artist) && !v.admits(.Artist) && v.admits(.None)
+}

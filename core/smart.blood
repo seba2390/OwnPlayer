@@ -1,0 +1,154 @@
+/// Playlists that fill themselves: rules that a song has to meet, an order, and how many songs at most.
+/// The first OwnPlayer had such rules in its code but no screen for them, and never applied their order.
+namespace ownplayer.smart
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Field { Title, Artist, Album, Genre, Year, Plays, Favorite, Added, Played, Minutes }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Test { Contains, Lacks, Is, IsNot, Starts, Ends, Over, Under, Between, Within, NotWithin }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Order { Title, Artist, Newest, MostPlayed, LastPlayed, Longest, Mixed }
+
+@derive(Eq, Show, std.Json)
+pub struct Rule { pub field: Field = .Genre, pub how: Test = .Contains, pub value: str = "" }
+
+@derive(Eq, Show, std.Json)
+pub struct Smart {
+    /// Whether every rule has to be met, or just one.
+    pub all: bool = true
+    pub rules: Vec<Rule> = []
+    pub order: Order = .Title
+    /// Zero is no limit.
+    pub most: u64 = 0
+}
+
+pub const FIELDS: [Field; 10] = [.Genre, .Artist, .Album, .Title, .Year, .Plays, .Favorite, .Added, .Played, .Minutes]
+pub const ORDERS: [Order; 7] = [.Title, .Artist, .Newest, .MostPlayed, .LastPlayed, .Longest, .Mixed]
+pub const LIMITS: [u64; 6] = [0, 10, 25, 50, 100, 200]
+
+pub fn Field.name(f: Field) -> str {
+    match f {
+        .Title => "Title", .Artist => "Artist", .Album => "Album", .Genre => "Genre", .Year => "Year", .Plays => "Times played"
+        .Favorite => "Favorite", .Added => "Added", .Played => "Last played", .Minutes => "Length in minutes"
+    }
+}
+
+pub fn Test.name(t: Test) -> str {
+    match t {
+        .Contains => "contains", .Lacks => "doesn't contain", .Is => "is", .IsNot => "is not", .Starts => "starts with", .Ends => "ends with"
+        .Over => "is over", .Under => "is under", .Between => "is between", .Within => "in the last days", .NotWithin => "not in the last days"
+    }
+}
+
+pub fn Order.name(o: Order) -> str {
+    match o {
+        .Title => "By title", .Artist => "By artist", .Newest => "Newest first", .MostPlayed => "Most played first"
+        .LastPlayed => "Last played first", .Longest => "Longest first", .Mixed => "Mixed"
+    }
+}
+
+/// The tests that make sense for a field, the usual one first.
+pub fn Field.tests(f: Field) -> Vec<Test> {
+    match f {
+        .Title | .Artist | .Album | .Genre => [.Contains, .Lacks, .Is, .IsNot, .Starts, .Ends]
+        .Year | .Plays | .Minutes => [.Is, .IsNot, .Over, .Under, .Between]
+        .Favorite => [.Is, .IsNot]
+        .Added | .Played => [.Within, .NotWithin]
+    }
+}
+
+/// An example of what to type, or "" for a field that needs nothing typed.
+pub fn Rule.hint(r: Rule) -> str {
+    match r.field {
+        .Favorite => ""
+        .Added | .Played => "30"
+        .Year => if r.how is .Between { "1990-1999" } else { "1997" }
+        .Plays | .Minutes => if r.how is .Between { "2-5" } else { "5" }
+        _ => "Text"
+    }
+}
+
+/// The songs that meet the rules at `now`, in seconds since 1970, as places in `tracks`. A rule still
+/// without a value is passed over, and with no rule left there are no songs.
+pub fn pick(tracks: [ownplayer.track.Track], s: Smart, now: u64) -> Vec<u64> {
+    let rules: Vec<Rule> = [Rule { value: ownplayer.search.plain(r.value).trim().clone(), ..r.clone() } for r in s.rules if r.field is .Favorite || !r.value.trim().is_empty()]
+    let out: Vec<u64> = []
+    if rules.is_empty() { return out }
+    for i in 0..tracks.len() {
+        let met: u64 = 0
+        for r in rules { if meets(tracks[i], r, now) { met += 1 } }
+        if (if s.all { met == rules.len() } else { met > 0 }) { out.push(i) }
+    }
+    let order = s.order
+    out.sort_by(|x: u64, y: u64| -> Ordering {
+        let (a, b): (view ownplayer.track.Track, view ownplayer.track.Track) = (tracks[x], tracks[y])
+        let first = match order {
+            .Title => Ordering.Equal
+            .Artist => std.text.lower(a.artist).cmp(std.text.lower(b.artist))
+            .Newest => b.added.cmp(a.added)
+            .MostPlayed => b.play_count.cmp(a.play_count)
+            .LastPlayed => b.played.cmp(a.played)
+            .Longest => b.duration_ms.cmp(a.duration_ms)
+            // The ids are digests, so their order has nothing to do with the songs. It stays the same all day.
+            .Mixed => mixed(a.id, now / 86_400).cmp(mixed(b.id, now / 86_400))
+        }
+        if first is .Equal { ownplayer.track.compare_title(a, b) } else { first }
+    })
+    if s.most > 0 { out.truncate(s.most) }
+    out
+}
+
+priv fn mixed(id: str, day: u64) -> u64 {
+    let h: u64 = day + 1
+    for b in std.bytes.of_str(id) { h = (h * 131 + b.to_u64()) % 1_000_000_007 }
+    h
+}
+
+priv fn meets(t: ownplayer.track.Track, r: Rule, now: u64) -> bool {
+    match r.field {
+        .Title => says(t.title, r)
+        .Artist => says(t.artist, r)
+        .Album => says(t.album, r)
+        .Genre => says(t.genre, r)
+        .Year => counts(t.year.to_f64(), r)
+        .Plays => counts(t.play_count.to_f64(), r)
+        .Minutes => counts(t.duration_ms.to_f64() / 60_000.0, r)
+        .Favorite => t.favorite == (r.how is .Is)
+        .Added => recent(t.added, r, now)
+        .Played => recent(t.played, r, now)
+    }
+}
+
+priv fn says(text: str, r: Rule) -> bool {
+    let has = ownplayer.search.plain(text).trim().clone()
+    match r.how {
+        .Contains => has.contains(r.value)
+        .Lacks => !has.contains(r.value)
+        .Is => has == r.value
+        .IsNot => has != r.value
+        .Starts => has.starts_with(r.value)
+        .Ends => has.ends_with(r.value)
+        _ => false
+    }
+}
+
+priv fn counts(n: f64, r: Rule) -> bool {
+    if r.how is .Between {
+        let dash = r.value.find("-") ?? r.value.len()
+        if dash == r.value.len() { return false }
+        let .Some(a) = (try std.num.parse_f64(r.value[0..dash].trim())).ok() else { return false }
+        let .Some(b) = (try std.num.parse_f64(r.value[dash + 1..r.value.len()].trim())).ok() else { return false }
+        return n >= std.num.min(a, b) && n <= std.num.max(a, b)
+    }
+    let .Some(to) = (try std.num.parse_f64(r.value)).ok() else { return false }
+    match r.how { .Is => n == to, .IsNot => n != to, .Over => n > to, .Under => n < to, _ => false }
+}
+
+/// A time that never was is not recent.
+priv fn recent(at: u64, r: Rule, now: u64) -> bool {
+    let .Some(days) = (try std.num.parse_u64(r.value)).ok() else { return false }
+    let within = at > 0 && at + std.num.min(days, 100_000) * 86_400 >= now
+    if r.how is .Within { within } else { !within }
+}

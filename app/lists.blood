@@ -1,0 +1,191 @@
+/// Playlists: what is asked about them, and what the answers do.
+namespace ownplayer.app
+
+pub enum ListStep {
+    /// Asks which playlist a song goes in.
+    Offer { song: str }
+    /// Puts the offered song in a playlist, or takes it out.
+    Put { list: i64 }
+    /// Asks for the name of a new playlist, which `song` goes in, or of the open one.
+    AskNew { song: str }
+    /// Asks for the rules of a new playlist that fills itself.
+    AskSmart
+    /// Opens the rules of the open playlist.
+    AskRules
+    Rule { step: RuleStep }
+    AskRename
+    Name { text: str }
+    Keep
+    AskDelete
+    Delete
+    Cancel
+    /// Takes a row out of the open playlist, or moves it up or down.
+    DropRow { row: u64 }
+    MoveRow { row: u64, by: i64 }
+}
+
+/// What the card with the rules does. The choices step through what there is.
+pub enum RuleStep {
+    Add
+    Drop { at: u64 }
+    /// Shows what a rule can be about, or hides it again.
+    PickField { at: u64 }
+    Field { at: u64, to: ownplayer.smart.Field }
+    Test { at: u64 }
+    Value { at: u64, text: str }
+    All
+    Order
+    Most
+}
+
+/// The question in front of the window.
+@derive(Eq, Show)
+pub enum Popup {
+    None
+    Choose { song: str }
+    Name { text: str, song: str, rename: bool }
+    /// Rules being written. The page behind shows what they pick.
+    Rules
+    Delete
+}
+
+pub struct Lists {
+    pub all: Vec<ownplayer.playlists.Playlist> = []
+    pub popup: Popup = .None
+    /// The rule whose field is being chosen.
+    pub picking: Option<u64> = .None
+}
+
+/// Where the open playlist is in `lists.all`.
+priv fn App.open_list(a: App) -> Option<u64> {
+    if !(a.at.page is .Playlist) { return .None }
+    for i in 0..a.lists.all.len() { if "${a.lists.all[i].id}" == a.at.open { return .Some(i) } }
+    .None
+}
+
+fn App.playlist(a: App) -> Option<ownplayer.playlists.Playlist> {
+    match a.open_list() { .Some(i) => .Some(a.lists.all[i].clone()), .None => .None }
+}
+
+/// Works out again which songs the playlists with rules hold.
+fn App.fill_smart(mut a: App) {
+    a.glance.stale = true
+    for i in 0..a.lists.all.len() {
+        if a.lists.all[i].smart is .Some(s) {
+            let songs: Vec<str> = [a.tracks[k].id.clone() for k in ownplayer.smart.pick(a.tracks, s, a.now)]
+            a.lists.all[i].songs = songs
+        }
+    }
+}
+
+fn change_rules(mut s: ownplayer.smart.Smart, move step: RuleStep) {
+    match move step {
+        .Add => s.rules.push(ownplayer.smart.Rule {})
+        .Drop { at } => { let _ = (try s.rules.remove(at)).ok() }
+        .Field { at, to } => if at < s.rules.len() && s.rules[at].field != to {
+            // A value of another kind would mean nothing.
+            s.rules[at] = ownplayer.smart.Rule { field: to, how: to.tests()[0] }
+        }
+        .PickField { .. } => {}
+        .Test { at } => if at < s.rules.len() { s.rules[at].how = after(s.rules[at].field.tests(), s.rules[at].how) }
+        .Value { at, text } => if at < s.rules.len() { s.rules[at].value = move text }
+        .All => s.all = !s.all
+        .Order => s.order = after(ownplayer.smart.ORDERS, s.order)
+        .Most => s.most = after(ownplayer.smart.LIMITS, s.most)
+    }
+}
+
+/// The one that follows `now`, and the first after the last.
+priv fn after<T: std.Eq + std.Copy>(all: [T], now: T) -> T {
+    for i in 0..all.len() { if all[i] == now { return all[(i + 1) % all.len()] } }
+    all[0]
+}
+
+/// Whether the open playlist fills itself.
+fn App.is_smart(a: App) -> bool { if a.open_list() is .Some(i) { a.lists.all[i].smart is .Some(_) } else { false } }
+
+fn App.arrange_list(mut a: App, move step: ListStep) needs { sql.Db } fails { sql.Error } {
+    match move step {
+        .Offer { song } => a.lists.popup = if a.lists.all.is_empty() { .Name { text: "", song: move song, rename: false } } else { .Choose { song: move song } }
+        .AskSmart => {
+            // The name that was typed before the rules were asked for.
+            let typed = if a.lists.popup is .Name { text, .. } { text.trim().clone() } else { "" }
+            let name: str = if typed.is_empty() { a.theme.tr("Smart playlist") } else { typed }
+            let id = ownplayer.playlists.create(name)?
+            let s = ownplayer.smart.Smart { rules: [ownplayer.smart.Rule {}] }
+            ownplayer.playlists.set_rules(id, s)?
+            a.lists.all.push(ownplayer.playlists.Playlist { id, name, smart: .Some(s) })
+            a.enter(.Playlist, "${id}")
+            a.lists.popup = .Rules
+        }
+        .AskRules => a.lists.popup = .Rules
+        .Rule { step } => if step is .PickField { at } { a.lists.picking = if a.lists.picking == .Some(at) { .None } else { .Some(at) } } else if a.open_list() is .Some(i) {
+            if a.lists.all[i].smart is .Some(old) {
+                let s = old.clone()
+                a.lists.picking = .None
+                change_rules(mut s, move step)
+                ownplayer.playlists.set_rules(a.lists.all[i].id, s)?
+                a.lists.all[i].smart = .Some(s)
+                a.fill_smart()
+            }
+        }
+        .Put { list } => if a.lists.popup is .Choose { song } {
+            let id = song.clone()
+            for i in 0..a.lists.all.len() {
+                if a.lists.all[i].id != list { continue }
+                if a.lists.all[i].songs.contains(id) { a.lists.all[i].songs.retain(|s: str| -> bool { s != id }) } else { a.lists.all[i].songs.push(id) }
+                ownplayer.playlists.set_songs(a.lists.all[i])?
+                break
+            }
+        }
+        .AskNew { song } => a.lists.popup = .Name { text: "", song: move song, rename: false }
+        .AskRename => if a.playlist() is .Some(p) { a.lists.popup = .Name { text: p.name.clone(), song: "", rename: true } }
+        .Name { text } => if a.lists.popup is .Name { text: _, song, rename } { a.lists.popup = .Name { text: move text, song: song.clone(), rename } }
+        .Keep => a.keep_name()?
+        .AskDelete => if a.playlist() is .Some(_) { a.lists.popup = .Delete }
+        .Delete => if a.open_list() is .Some(i) {
+            ownplayer.playlists.delete(a.lists.all[i].id)?
+            let _ = (try a.lists.all.remove(i)).ok()
+            a.lists.popup = .None
+            a.go(.Home, "")
+        }
+        .Cancel => a.lists.popup = .None
+        .DropRow { row } => if a.open_list() is .Some(i) && a.places.get_cloned(row) is .Some(at) {
+            let _ = (try a.lists.all[i].songs.remove(at)).ok()
+            ownplayer.playlists.set_songs(a.lists.all[i])?
+        }
+        .MoveRow { row, by } => {
+            let to = row.to_i64() + by
+            if to >= 0 && a.open_list() is .Some(i) && a.places.get_cloned(row) is .Some(at) && a.places.get_cloned(to.to_u64()) is .Some(other) {
+                let song = a.lists.all[i].songs[at].clone()
+                a.lists.all[i].songs[at] = a.lists.all[i].songs[other].clone()
+                a.lists.all[i].songs[other] = song
+                ownplayer.playlists.set_songs(a.lists.all[i])?
+                a.selected = .Some(to.to_u64())
+            }
+        }
+    }
+    a.filter()
+}
+
+priv fn App.keep_name(mut a: App) needs { sql.Db } fails { sql.Error } {
+    let typed = ""
+    let first = ""
+    let renaming = false
+    if a.lists.popup is .Name { text, song, rename } { typed = text.clone(); first = song.clone(); renaming = rename } else { return }
+    let .Some(name) = ownplayer.playlists.clean_name(typed) else { return }
+    a.lists.popup = .None
+    if renaming {
+        if a.open_list() is .Some(i) {
+            ownplayer.playlists.rename(a.lists.all[i].id, name)?
+            a.lists.all[i].name = name
+        }
+        return
+    }
+    let p = ownplayer.playlists.Playlist { id: ownplayer.playlists.create(name)?, name }
+    if !first.is_empty() { p.songs.push(first.clone()); ownplayer.playlists.set_songs(p)? }
+    let key = "${p.id}"
+    a.lists.all.push(p)
+    // A playlist made for a song leaves the listener where they were.
+    if first.is_empty() { a.go(.Playlist, key) }
+}

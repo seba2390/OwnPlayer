@@ -1,0 +1,18 @@
+namespace ownplayer.drawing
+
+fn red(i: image.Image, x: u64, y: u64) -> u8 { i.pixels[(y * i.w.to_u64() + x) * 4] }
+
+test "shapes cover their place, see-through ones mix, and a pen's own overlaps don't add up" {
+    let i = paint("<rect x='10' y='10' width='20' height='20' fill='#ff0000'/><rect x='100' y='10' width='20' height='20' fill='rgba(255,255,255,0.5)'/>", 0x000000, 220)
+    assert red(i, 20, 20) == 255 && red(i, 40, 20) == 0 && red(i, 110, 20) == 128 && red(i, 10, 10) == 255 && red(i, 9, 10) == 0
+    let short = paint("<rect x='10' y='10' width='20' height='20' fill='#f80'/>", 0x000000, 220)
+    assert red(short, 20, 20) == 255 && short.pixels[(20 * 220 + 20) * 4 + 1] == 0x88 && short.pixels[(20 * 220 + 20) * 4 + 2] == 0
+    let bent = paint("<path d='M50 50h40v40' stroke='rgba(255,255,255,0.5)' stroke-width='10'/>", 0x000000, 220)
+    assert red(bent, 70, 50) == 128 && red(bent, 90, 50) == 128 && red(bent, 90, 80) == 128 && red(bent, 60, 80) == 0
+}
+
+test "curves and arcs end where they should" {
+    // A half circle over a line, and a circle.
+    let i = paint("<path d='M60 100a40 40 0 0 1 80 0z' fill='#ffffff'/><circle cx='180' cy='60' r='20' fill='#ffffff'/>", 0x000000, 220)
+    assert red(i, 100, 70) == 255 && red(i, 100, 110) == 0 && red(i, 64, 64) == 0 && red(i, 180, 60) == 255 && red(i, 198, 78) == 0
+}

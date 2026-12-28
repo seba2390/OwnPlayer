@@ -1,0 +1,118 @@
+/// Works out what each page lists.
+namespace ownplayer.app
+
+/// Sorts the library, groups it, and works out the rows again.
+fn App.arrange(mut a: App) {
+    let sort = a.sort
+    a.tracks.sort_by(|x: ownplayer.track.Track, y: ownplayer.track.Track| -> Ordering {
+        let first = match sort {
+            .Title => Ordering.Equal
+            .Artist => std.text.lower(x.artist).cmp(std.text.lower(y.artist))
+            .Album => std.text.lower(x.album).cmp(std.text.lower(y.album))
+        }
+        if !(first is .Equal) { return first }
+        if sort is .Album && x.number != y.number { return x.number.cmp(y.number) }
+        ownplayer.track.compare_title(x, y)
+    })
+    a.by_id = Map.new()
+    for i in 0..a.tracks.len() { let _ = a.by_id.insert(a.tracks[i].id.clone(), i) }
+    a.artists = ownplayer.browse.groups(a.tracks, .Artist)
+    a.online.leads = ownplayer.online.artists.leads([g.title.clone() for g in a.artists])
+    a.albums = ownplayer.browse.groups(a.tracks, .Album)
+    a.on_album = Vec.filled(a.tracks.len(), 0)
+    for k in 0..a.albums.len() { for i in a.albums[k].songs { a.on_album[i] = k } }
+    a.genres = ownplayer.browse.groups(a.tracks, .Genre)
+    a.years = ownplayer.browse.groups(a.tracks, .Year)
+    a.fill_smart()
+    a.frame_covers()
+    a.map.changed = true
+    a.filter()
+}
+
+/// The groups of a page that has some.
+fn App.groups(a: App, page: Page) -> view Vec<ownplayer.browse.Group> {
+    match page { .Artists => a.artists, .Genre => a.genres, .Year => a.years, _ => a.albums }
+}
+
+/// Whether songs are filed under `key` on that page.
+fn App.has(a: App, page: Page, key: str) -> bool {
+    for g in a.groups(page) { if g.key == key { return true } }
+    false
+}
+
+/// What is open on the page, when it is an artist, album, genre or year.
+fn App.opened(a: App) -> Option<ownplayer.browse.Group> {
+    if !(a.at.page is .Artists || a.at.page is .Albums || a.at.page is .Genre || a.at.page is .Year) { return .None }
+    for g in a.groups(a.at.page) { if g.key == a.at.open { return .Some(g.clone()) } }
+    .None
+}
+
+/// Works out the rows for the current page and search, keeping the scroll position where it fits.
+fn App.filter(mut a: App) {
+    let keep = a.list.offset()
+    let rows: Vec<u64> = []
+    let places: Vec<u64> = []
+    let cards: Vec<u64> = []
+    if a.at.page is .Found {
+        a.found = ownplayer.search.find(a.tracks, a.artists, a.albums, a.query)
+        rows = a.found.songs.clone()
+    } else if a.at.is_shelf() { cards = a.shelf() } else if a.at.page is .Queue || a.at.page is .Playlist {
+        let ids = if a.at.page is .Queue { a.player.queue.ids.clone() } else if a.playlist() is .Some(p) { p.songs.clone() } else { [] }
+        for at in 0..ids.len() {
+            if a.place_of(ids[at]) is .Some(i) && (a.at.page is .Queue || ownplayer.track.matches(a.tracks[i], a.query)) { rows.push(i); places.push(at) }
+        }
+    } else if a.at.is_table() { rows = a.table() }
+    a.shown = rows
+    a.places = places
+    a.cards = cards
+    a.list = rows_of(a.rows(), a.list_h(), a.row_h())
+    let _ = a.list.scroll_to(keep)
+    if a.selected is .Some(r) && r >= a.count() { a.selected = .None }
+    // What fits on the map's page may have changed too.
+    if a.at.page is .Map && !a.map.moved { a.fit_map() }
+}
+
+/// How many songs or cards the page lists.
+fn App.count(a: App) -> u64 { if a.at.is_shelf() { a.cards.len() } else { a.shown.len() } }
+
+priv fn App.table(a: App) -> Vec<u64> {
+    let from: Vec<u64> = []
+    if a.opened() is .Some(g) { from = g.songs.clone() } else { for i in 0..a.tracks.len() { from.push(i) } }
+    let gap = ownplayer.health.from_key(a.at.open)
+    let out: Vec<u64> = []
+    for i in from {
+        let t: view ownplayer.track.Track = a.tracks[i]
+        let fits = match a.at.page { .Favorites => t.favorite, .Played => t.played > 0, .Most => t.play_count > 0, .Gaps => a.lacks(i, gap), _ => true }
+        if fits && ownplayer.track.matches(t, a.query) { out.push(i) }
+    }
+    match a.at.page {
+        .Added => out.sort_by(|x: u64, y: u64| -> Ordering { a.tracks[y].added.cmp(a.tracks[x].added) })
+        .Most => out.sort_by(|x: u64, y: u64| -> Ordering { a.tracks[y].play_count.cmp(a.tracks[x].play_count) })
+        .Played => out.sort_by(|x: u64, y: u64| -> Ordering { a.tracks[y].played.cmp(a.tracks[x].played) })
+        _ => {}
+    }
+    out
+}
+
+priv fn App.shelf(a: App) -> Vec<u64> {
+    let all = a.groups(a.at.page)
+    let out: Vec<u64> = []
+    for i in 0..all.len() { if ownplayer.browse.matches(all[i], a.query) { out.push(i) } }
+    if a.at.page is .Albums {
+        let sort = a.album_sort
+        out.sort_by(|x: u64, y: u64| -> Ordering {
+            match sort {
+                .Title => x.cmp(y)
+                .Artist => std.text.cmp(std.text.lower(all[x].note), std.text.lower(all[y].note))
+                .Newest => all[y].year.cmp(all[x].year)
+                .Added => all[y].added.cmp(all[x].added)
+            }
+        })
+    }
+    out
+}
+
+/// The album a song is on.
+fn App.album_of(a: App, song: u64) -> Option<ownplayer.browse.Group> {
+    if song < a.on_album.len() { .Some(a.albums[a.on_album[song]].clone()) } else { .None }
+}

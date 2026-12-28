@@ -1,0 +1,162 @@
+namespace ownplayer.words
+
+/// Whether it has `english`. English has everything.
+fn Tongue.has(t: Tongue, english: str) -> bool { t is .English || t.find(english) is .Some(_) }
+fn Tongue.has_thing(t: Tongue, one: str) -> bool { t is .English || t.thing(one) is .Some(_) }
+
+test "a language puts values where it wants them, counts, and falls back to English" {
+    assert Tongue.Danish.tr("Settings") == "Indstillinger" && Tongue.English.tr("Settings") == "Settings"
+    assert Tongue.Danish.tr("Nobody wrote this") == "Nobody wrote this"
+    assert Tongue.Danish.tr("Lyrics#many") == "Sangtekster" && Tongue.English.tr("Lyrics#many") == "Lyrics"
+    assert Tongue.English.put("{2} before {1}, {2}", ["a", "b"]) == "b before a, b" && Tongue.English.put("{3}", ["a"]) == "{3}"
+    assert Tongue.Danish.count(1, "song") == "1 sang" && Tongue.Danish.count(2, "song") == "2 sange" && Tongue.English.count(2, "biography") == "2 biographies"
+    assert Tongue.English.span(3_900_000) == "1 hour 5 minutes" && Tongue.Danish.decimal("4.5") == "4,5"
+    assert Tongue.English.count(1808, "song") == "1,808 songs" && Tongue.Danish.count(1808, "song") == "1.808 sange" && Tongue.English.count(808, "song") == "808 songs"
+}
+
+test "sizes are written the way people read them" {
+    assert Tongue.English.size(200) == "1 KB" && Tongue.English.size(96_400_000) == "96 MB"
+    assert Tongue.English.size(1_440_000_000) == "1.4 GB" && Tongue.Danish.size(1_440_000_000) == "1,4 GB"
+}
+
+test "a language is known by its code, however the system writes it" {
+    assert speaks("da-DK") == .Some(.Danish) && speaks("da_DK.UTF-8") == .Some(.Danish) && speaks("en") == .Some(.English)
+    assert speaks("dan") is .None && speaks("") is .None && speaks("de-DE") is .None
+}
+
+/// `{1}` and the like in `text`, in order of their numbers.
+fn holes(text: str) -> str { std.text.join(["$n" for n in 1..6u64 if text.contains("{$n}")], " ") }
+
+test "the Danish table is in order, and keeps every value of the English" {
+    let table: [(str, str)] = ownplayer.words.danish.TEXTS
+    let wrong: Vec<str> = []
+    for i in 0..table.len() {
+        let sorted = i == 0 || std.text.cmp(table[i - 1].0, table[i].0) is .Less
+        if !sorted || holes(table[i].0) != holes(table[i].1) || table[i].1.is_empty() { wrong.push(table[i].0.clone()) }
+    }
+    assert wrong == []
+}
+
+/// A piece of text in a source file.
+struct Literal {
+    text: str
+    line: u64
+    /// Whether it is handed to `tr`, `put` or `count`, and whether to something that shows it.
+    asked: bool
+    shown: bool
+}
+
+const ASKS: [str; 3] = ["tr", "put", "count"]
+const SHOWS: [str; 24] = [
+    "words", "words_right", "paragraph", "wrapped", "section", "card_title", "first_title", "message", "title_row", "pill", "pill_on_card", "plain_button", "filled_button"
+    "icon_button", "choice", "setting", "switch_row", "confirm_row", "toggle", "slider", "field", "text_button", "say", "centred"
+]
+
+fn is_word(b: u8) -> bool { b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') }
+fn is_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b >= 0x80 }
+
+fn one_of(names: [str], name: str) -> bool {
+    for n in names { if n == name { return true } }
+    false
+}
+
+/// Whether a person is meant to read it: a word with a capital, or words with spaces between. Keys are neither.
+fn reads(text: str) -> bool {
+    let n = text.len()
+    if n > 1 && text.byte(0) >= 'A' && text.byte(0) <= 'Z' && text.byte(1) >= 'a' { return true }
+    for i in 1..std.num.max(n, 2) - 1 { if text.byte(i) == ' ' && is_letter(text.byte(i - 1)) && is_letter(text.byte(i + 1)) { return true } }
+    false
+}
+
+/// Every piece of text in a source file, without its comments. What a text has inserted is left out of it.
+fn literals(source: str) -> Vec<Literal> {
+    let out: Vec<Literal> = []
+    let calls: Vec<str> = []
+    let line: u64 = 1
+    let i: u64 = 0
+    while i < source.len() {
+        let b = source.byte(i)
+        if b == '\n' { line += 1 }
+        if b == '/' && i + 1 < source.len() && source.byte(i + 1) == '/' { while i < source.len() && source.byte(i) != '\n' { i += 1 }; continue }
+        if b == '\'' && i + 2 < source.len() && (source.byte(i + 2) == '\'' || source.byte(i + 1) == '\\') { i += if source.byte(i + 1) == '\\' { 4 } else { 3 }; continue }
+        if b == '(' {
+            let from = i
+            while from > 0 && is_word(source.byte(from - 1)) { from -= 1 }
+            calls.push(source[from..i].clone())
+        }
+        if b == ')' { let _ = (try calls.pop()).ok() }
+        if b != '"' { i += 1; continue }
+        let text = ""
+        i += 1
+        while i < source.len() && source.byte(i) != '"' {
+            if source.byte(i) == '\\' { text.push(source[i + 1..i + 2]); i += 2; continue }
+            if source.byte(i) == '$' && source.byte(i + 1) == '$' { text.push("$$"); i += 2; continue }
+            if source.byte(i) == '$' && source.byte(i + 1) == '{' {
+                let deep: u64 = 0
+                while true {
+                    if source.byte(i) == '{' { deep += 1 }
+                    if source.byte(i) == '}' { deep -= 1; if deep == 0 { break } }
+                    i += 1
+                }
+                i += 1
+                continue
+            }
+            if source.byte(i) == '$' { i += 1; while is_word(source.byte(i)) { i += 1 }; continue }
+            let n = source.decode_char(i).len
+            text.push(source[i..i + n])
+            i += n
+        }
+        i += 1
+        let asked = false
+        let shown = false
+        for c in calls { if one_of(ASKS, c) { asked = true }; if one_of(SHOWS, c) { shown = true } }
+        out.push(Literal { text, line, asked, shown })
+    }
+    out
+}
+
+test "the reader of the sources sees texts, and what they are handed to" {
+    let found = literals("words(mut v, \"title\", t.tr(\"All songs\"), 2) // \"no\"\npill(\"Go on\"); x('\"', \"$${a(\"b\")} of $$c\")")
+    assert found.len() == 4
+    assert found[1].text == "All songs" && found[1].asked && found[2].text == "Go on" && !found[2].asked && found[2].shown && found[2].line == 2
+    assert reads("Go on") && reads("Albums") && reads("a b") && !reads("title") && !reads("start.last") && !reads("KB") && !reads("")
+    assert found[3].text == " of "
+}
+
+/// Texts in the app that no language changes: its name, a key's name, and what is only used inside the program.
+const SAME_EVERYWHERE: [str; 7] = ["OwnPlayer", "Ctrl ", "Alt ", "Text", "Various Artists", "deep bio", "n n"]
+/// Files outside `app` whose names for things are shown.
+const NAMES_IN: [str; 6] = ["core/health.blood", "core/presets.blood", "core/edits.blood", "core/smart.blood", "core/online/worker.blood", "main.blood"]
+
+fn is_theme(name: str) -> bool {
+    for t in ownplayer.themes.THEMES { if t.name == name { return true } }
+    false
+}
+
+fn sources(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(folder)? {
+        let path = std.path.join(folder, e.name)
+        if e.kind is .Dir { for p in move sources(path)? { out.push(p) } }
+        else if path.ends_with(".blood") && !path.ends_with("_tests.blood") { out.push(path) }
+    }
+    out
+}
+
+test "everything the window says goes through this, and every language has it" {
+    provide { std.sys.SystemFs } {
+        let wrong: Vec<str> = []
+        let files = sources("app")?
+        for f in NAMES_IN { files.push(f.clone()) }
+        for path in files {
+            for l in move literals(std.text.from_utf8_lossy(std.sys.Fs.read(path)?)) {
+                if one_of(SAME_EVERYWHERE, l.text) || is_theme(l.text) || (!l.asked && !reads(l.text)) { continue }
+                if path == "main.blood" && !l.asked { continue }
+                if l.shown && !l.asked { wrong.push("$path:${l.line} shows \"${l.text}\" without tr or put") }
+                if !l.asked && !path.starts_with("app") && l.text.contains(" ") && l.text.ends_with(".") { continue }
+                for t in TONGUES { if !t.has(l.text) && !t.has_thing(l.text) && (!l.asked || reads(l.text)) { wrong.push("$path:${l.line} ${t.name()} lacks \"${l.text}\"") } }
+            }
+        }
+        assert wrong == []
+    }
+}

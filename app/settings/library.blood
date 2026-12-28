@@ -1,0 +1,75 @@
+/// The Library tab: the music folders, the earlier OwnPlayer, song info, the sound map, and what is kept.
+namespace ownplayer.app
+
+fn library(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    first_title(mut v, "folders_title", t.tr("Music folders"), t)
+    plate(mut v, "folders", t) { mut v =>
+        for path in a.folders { folder(a, path, t, mut v) }
+        if a.folders.is_empty() { setting(mut v, "none", t.tr("No folders yet"), t.tr("Songs are read where they are, and never changed."), true, t) { mut _v => } }
+        v.row("buttons", ui.Box { h: .Fixed { pt: SETTING_H }, gap: 10.0, align: .Center }) { mut v =>
+            pill(mut v, "add", t.tr("Add folder"), .Some(.Plus), true, 38.0, t, .AddFolder)
+            if !a.folders.is_empty() { pill(mut v, "scan", if a.scanning is .Some(_) { t.tr("Scanning") } else { t.tr("Scan again") }, .Some(.Restore), false, 38.0, t, .Rescan) }
+        }
+        rule_line(mut v, "buttons_rule", t)
+        switch_row(mut v, "at_start", t.tr("Look for new songs when OwnPlayer opens"), t.tr("Your music files are only read, never changed."), a.prefs.scan, false, t, .Scan { on: !a.prefs.scan })
+    }
+    if !a.earlier.is_empty() {
+        card_title(mut v, "earlier_title", t.tr("Your earlier OwnPlayer"), t)
+        plate(mut v, "earlier", t) { mut v =>
+            setting(mut v, "bring", t.tr("Bring in its library"), if a.brought.is_empty() { t.tr("Its songs, favorites, play counts, playlists and equalizer presets can come along. Nothing is changed there.") } else { a.brought }, false, t) { mut v =>
+                plain_button(mut v, "button", t.tr("Bring in"), t, .BringIn)
+            }
+        }
+    }
+    card_title(mut v, "info_title", t.tr("Song info"), t)
+    plate(mut v, "info", t) { mut v =>
+        setting(mut v, "open", t.tr("Titles, artists, genres and years"), t.tr("See what is missing, and fill it in."), false, t) { mut v => plain_button(mut v, "button", t.tr("Open"), t, .Show { page: .Info }) }
+    }
+    card_title(mut v, "map_title", t.tr("Sound map"), t)
+    plate(mut v, "map", t) { mut v => switch_row(mut v, "listen", t.tr("Listen to new songs automatically"), a.heard_note(), a.prefs.listen, false, t, .Listen { on: !a.prefs.listen }) }
+    card_title(mut v, "kept_title", t.tr("Downloaded and saved"), t)
+    plate(mut v, "kept", t) { mut v =>
+        kept(a, "pictures", .Pictures, t.tr("Pictures"), t.tr("Covers and artist photos from the internet."), a.kept.pictures, true, t, mut v)
+        kept(a, "texts", .Texts, t.tr("Lyrics and biographies"), t.tr("Lyrics files beside your songs are never touched."), a.kept.texts, true, t, mut v)
+        kept(a, "sounds", .Sounds, t.tr("Sound map"), t.tr("Clearing it means every song is listened to again."), a.kept.sounds, false, t, mut v)
+    }
+}
+
+/// How far the listening is.
+priv fn App.heard_note(a: App) -> str {
+    let t: view ownplayer.themes.Theme = a.theme
+    let all = a.tracks.len()
+    if a.map.deaf is .Some(_) || all == 0 { return t.tr("It happens on this computer.") }
+    let heard = std.num.min(if a.map.wanted && !a.map.heard.is_empty() { a.map.heard.len() } else { a.kept.heard }, all)
+    if heard == all { t.put("All {1} are heard. It happens on this computer.", [t.count(all, "song")]) } else { t.put("{1} of {2} heard. It happens on this computer.", [t.number(heard), t.count(all, "song")]) }
+}
+
+/// Something that is kept, how much room it takes, and a way to clear it.
+priv fn kept(a: App, key: str, what: Doomed, label: str, note: str, bytes: u64, rule: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if a.doomed == .Some(what) {
+        confirm_row(mut v, key, if what is .Sounds { t.tr("Forget what was heard? Every song is listened to again.") } else { t.tr("Remove what was downloaded? It can be fetched again.") }, t.tr("Clear"), rule, t)
+        return
+    }
+    setting(mut v, key, label, note, rule, t) { mut v =>
+        words(mut v, "size", if bytes == 0 { t.tr("Nothing saved") } else { t.size(bytes) }, .Hug, 14.0, ui.FACE_REGULAR, t.soft)
+        if bytes > 0 { plain_button(mut v, "clear", t.tr("Clear"), t, setting_msg(.Ask { what })) }
+    }
+}
+
+priv fn folder(a: App, path: str, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let n: u64 = 0
+    for s in a.tracks { if ownplayer.scan.holds(s.path, [path.clone()]) { n += 1 } }
+    v.row(path, ui.Box { h: .Fixed { pt: SETTING_H }, gap: 14.0, align: .Center }) { mut v =>
+        icon(mut v, "mark", .Folder, 20.0, ownplayer.themes.ink(t.accent_text))
+        if a.leaving == .Some(path.clone()) {
+            words(mut v, "ask", t.put("Take {1} out of the library? The files stay.", [t.count(n, "song")]), .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
+            filled_button(mut v, "yes", t.tr("Remove"), t, .RemoveFolder)
+            plain_button(mut v, "no", t.tr("Keep"), t, .KeepFolder)
+        } else {
+            words(mut v, "path", path, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
+            words(mut v, "count", t.count(n, "song"), .Hug, 14.0, ui.FACE_REGULAR, t.soft)
+            icon_button(mut v, "remove", t.tr("Remove folder"), .Close, 15.0, t.soft, t, .AskRemove { path: path.clone() })
+        }
+    }
+    rule_line(mut v, "$path rule", t)
+}

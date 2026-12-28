@@ -1,0 +1,106 @@
+/// Song details changed by hand. They are kept beside what the files say, never written into them, so a
+/// new scan can't undo them.
+namespace ownplayer.edits
+
+@derive(Copy, Eq, Show)
+pub enum Field { Title, Artist, Album, AlbumArtist, Genre, Year, Number, Disc, Bpm, Composer, Comments, Recording, Release, MbArtist, Lyrics }
+
+/// Every field in the order the form shows them.
+pub const FIELDS: [Field; 15] = [
+    .Title, .Artist, .Album, .AlbumArtist, .Genre, .Year, .Number, .Disc, .Bpm, .Composer, .Comments, .Lyrics, .Recording, .Release, .MbArtist
+]
+
+/// The name the database keeps a field under.
+pub fn Field.key(f: Field) -> str {
+    match f {
+        .Title => "title", .Artist => "artist", .Album => "album", .AlbumArtist => "album_artist", .Genre => "genre", .Year => "year"
+        .Number => "track_number", .Disc => "disc_number", .Bpm => "bpm", .Composer => "composer", .Comments => "comments"
+        .Recording => "mb_recording", .Release => "mb_release", .MbArtist => "mb_artist", .Lyrics => "lyrics"
+    }
+}
+
+pub fn Field.label(f: Field) -> str {
+    match f {
+        .Title => "Title", .Artist => "Artist", .Album => "Album", .AlbumArtist => "Album artist", .Genre => "Genre", .Year => "Year"
+        .Number => "Track number", .Disc => "Disc number", .Bpm => "BPM", .Composer => "Composer", .Comments => "Comments"
+        .Recording => "MusicBrainz recording", .Release => "MusicBrainz release", .MbArtist => "MusicBrainz artist", .Lyrics => "Lyrics"
+    }
+}
+
+pub fn from_key(key: str) -> Option<Field> {
+    for f in FIELDS { if f.key() == key { return .Some(f) } }
+    .None
+}
+
+/// The least and most a number may be, and the longest a text may be.
+priv fn Field.range(f: Field) -> Option<(u64, u64)> {
+    match f { .Year => .Some((1000, 3000)), .Number | .Disc => .Some((1, 999)), .Bpm => .Some((1, 400)), _ => .None }
+}
+
+/// The most bytes of lyrics to take from the clipboard. The limit below counts characters.
+pub const MOST_LYRICS: u64 = 480_000
+
+priv fn Field.longest(f: Field) -> u64 {
+    match f { .Genre => 160, .Comments => 4_000, .Lyrics => 120_000, .Recording | .Release | .MbArtist => 36, _ => 240 }
+}
+
+/// The value as it is kept, or what is wrong with it.
+pub fn check(f: Field, raw: str, tongue: ownplayer.words.Tongue) -> Result<str, str> {
+    let v = raw.trim()
+    let name = tongue.tr(f.label())
+    if v.is_empty() { return if f is .Title || f is .Artist || f is .Album { .Err(tongue.put("{1} is required.", [name])) } else { .Ok("") } }
+    if f.range() is .Some(r) {
+        let digits = true
+        for i in 0..v.len() { if v.byte(i) < '0' || v.byte(i) > '9' { digits = false } }
+        if !digits { return .Err(tongue.put("{1} takes digits only.", [name])) }
+        let n = if v.len() > 6 { 0u64 } else { std.num.parse_u64(v) ?? 0 }
+        return if n < r.0 || n > r.1 { .Err(tongue.put("{1} must be between {2} and {3}.", [name, "${r.0}", "${r.1}"])) } else { .Ok("$n") }
+    }
+    if v.char_count() > f.longest() { return .Err(tongue.put("{1} is too long.", [name])) }
+    if f is .Recording || f is .Release || f is .MbArtist {
+        let id = ownplayer.online.musicbrainz.id_of(v)
+        return if id.is_empty() { .Err(tongue.put("{1} should look like 5b11f4ce-a62d-471e-81fc-a69a8278c7da.", [name])) } else { .Ok(id) }
+    }
+    .Ok(if f is .Genre { ownplayer.online.genre.tidy(v) } else { v })
+}
+
+/// Changes to one song.
+@derive(Eq, Show)
+pub struct Edits { pub values: Vec<(Field, str)> = [] }
+
+pub fn Edits.get(e: Edits, f: Field) -> Option<str> {
+    for v in e.values { if v.0 == f { return .Some(v.1.clone()) } }
+    .None
+}
+
+pub fn Edits.set(mut e: Edits, f: Field, value: str) {
+    for i in 0..e.values.len() { if e.values[i].0 == f { e.values[i].1 = value.clone(); return } }
+    e.values.push((f, value.clone()))
+}
+
+/// Lays the changes over what the library shows.
+pub fn Edits.apply(e: Edits, mut t: ownplayer.track.Track) {
+    for v in e.values {
+        match v.0 {
+            .Title => t.title = v.1.clone(), .Artist => t.artist = v.1.clone(), .Album => t.album = v.1.clone(), .Genre => t.genre = v.1.clone()
+            .Year => t.year = std.num.parse_u64(v.1) ?? 0, .Number => t.number = std.num.parse_u64(v.1) ?? 0
+            _ => {}
+        }
+    }
+}
+
+/// Everything the form shows about a song: its details as they stand, and what its file adds.
+pub fn values(t: ownplayer.track.Track, x: ownplayer.extras.Extras, e: Edits, lyrics: str) -> Vec<(Field, str)> {
+    let out: Vec<(Field, str)> = []
+    for f in FIELDS {
+        let now = match f {
+            .Title => t.title.clone(), .Artist => t.artist.clone(), .Album => t.album.clone(), .Genre => t.genre.clone(), .Year => written(t.year), .Number => written(t.number)
+            .AlbumArtist => x.album_artist.clone(), .Disc => written(x.disc), .Bpm => written(x.bpm), .Composer => x.composer.clone(), .Comments => x.comments.clone()
+            .Recording => x.recording.clone(), .Release => x.release.clone(), .MbArtist => x.mb_artist.clone(), .Lyrics => lyrics.clone()
+        }
+        out.push((f, e.get(f) ?? now))
+    }
+    out
+}
+
+priv fn written(n: u64) -> str { if n == 0 { "" } else { "$n" } }

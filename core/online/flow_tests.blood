@@ -1,0 +1,16 @@
+namespace ownplayer.online.flow
+
+test "the words of a line follow one another, and long silences become breaks" {
+    let lines = ownplayer.online.lyrics.parse("[00:05.00]Down the river\n[00:08.00]and home\n[00:20.00]\n[00:24.00]Again\n")
+    let all = steps(lines, 30_000)
+    assert [s.words.len() for s in all] == [0u64, 3, 2, 0, 1]
+    assert all[0].at_ms == 0 && all[0].end_ms == 5_000 && all[1].at_ms == 5_000 && all[3].end_ms == 24_000
+    for s in all { for k in 1..std.num.max(s.words.len(), 1) { assert s.words[k].at_ms >= s.words[k - 1].end_ms } }
+    // A word lasts no longer than anybody sings one, however late the next line is.
+    assert all[2].end_ms < 10_000
+    assert current(all, 0) == 0 && current(all, 4_700) == 0 && current(all, 4_800) == 1 && current(all, 60_000) == 4 && current([], 5) == 0
+}
+
+test "the part that has passed stays between none and all" {
+    assert passed(100, 200, 50) == 0.0 && passed(100, 200, 150) == 0.5 && passed(100, 200, 900) == 1.0 && passed(100, 100, 100) == 1.0
+}

@@ -1,0 +1,59 @@
+namespace ownplayer.online.gather
+
+const MBID: str = "a74b1b7f-71a5-4011-9441-d0b5e4122711"
+
+priv fn radiohead() -> ownplayer.online.artists.Artist { ownplayer.online.artists.act("Radiohead", Set.new()) ?? ownplayer.online.artists.Artist { id: "", name: "", lookups: [] } }
+
+priv fn world() -> Vec<(str, u64, str)> {
+    [
+        ("https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&prop=description", 200, "{\"query\":{\"pages\":[{\"title\":\"Radiohead\",\"description\":\"English rock band\",\"extract\":\"Radiohead are an English rock band.\",\"thumbnail\":{\"source\":\"https://upload.wikimedia.org/r.jpg\"},\"pageprops\":{\"wikibase_item\":\"Q44190\"}}]}}")
+        ("https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&prop=extracts", 200, "{\"query\":{\"pages\":[{\"extract\":\"Radiohead are a band.\\n== History ==\\nThey met.\"}]}}")
+        ("https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&ids=Q44190", 200, "{\"entities\":{\"Q44190\":{\"descriptions\":{\"en\":{\"value\":\"English band\"}},\"claims\":{\"P434\":[{\"mainsnak\":{\"datavalue\":{\"value\":\"$MBID\"}}}],\"P136\":[{\"mainsnak\":{\"datavalue\":{\"value\":{\"id\":\"Q1\"}}}}],\"P571\":[{\"mainsnak\":{\"datavalue\":{\"value\":{\"time\":\"+1985-00-00T00:00:00Z\",\"precision\":9}}}}],\"P856\":[{\"mainsnak\":{\"datavalue\":{\"value\":\"https://www.radiohead.com\"}}}]}}}}")
+        ("https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&ids=Q1", 200, "{\"entities\":{\"Q1\":{\"labels\":{\"mul\":{\"value\":\"art rock\"}}}}}")
+        ("https://musicbrainz.org/ws/2/artist/$MBID", 200, "{\"type\":\"Group\",\"begin-area\":{\"name\":\"Abingdon\"},\"life-span\":{\"begin\":\"1991\"},\"relations\":[{\"type\":\"member of band\",\"direction\":\"backward\",\"attributes\":[\"original\",\"guitar\"],\"artist\":{\"name\":\"Ed O'Brien\"}},{\"type\":\"wikidata\",\"url\":{\"resource\":\"https://www.wikidata.org/wiki/Q44190\"}}]}")
+        ("https://musicbrainz.org/ws/2/release-group", 200, "{\"release-group-count\":2,\"release-groups\":[{\"id\":\"b1392450-e666-3926-a536-22c65f834433\",\"title\":\"OK Computer\",\"primary-type\":\"Album\",\"first-release-date\":\"1997-05-21\"},{\"id\":\"cd76f76b-ff15-3784-a71d-4da3078a6851\",\"title\":\"Pablo Honey\",\"primary-type\":\"Album\",\"first-release-date\":\"1993\"}]}")
+        ("https://www.theaudiodb.com/", 200, "{\"artists\":null}")
+        ("https://api.deezer.com/", 200, "{\"data\":[]}")
+    ]
+}
+
+test "a profile draws on every source" {
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(world()) } {
+        let g = profile(radiohead(), "", Keys {}, |_s: Stage| {})?
+        let p = move g.profile
+        assert p.mbid == MBID
+        assert p.sections.len() == 2
+        assert p.facts.origin == "Abingdon" && p.facts.began == "1985" && p.facts.genres == ["art rock"]
+        assert p.members == [ownplayer.online.profile.Member { name: "Ed O'Brien", role: "guitar" }]
+        assert p.releases[0].title == "Pablo Honey" && p.releases.len() == 2
+        assert g.picture == "https://upload.wikimedia.org/r.jpg" && !g.cut_short
+        assert p.is_complete()
+    }
+}
+
+test "one source being down only cuts the profile short" {
+    let pages: Vec<(str, u64, str)> = [(p.0.clone(), if p.0.contains("theaudiodb") { 503u64 } else { p.1 }, p.2.clone()) for p in world()]
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages) } {
+        let g = profile(radiohead(), "", Keys {}, |_s: Stage| {})?
+        assert g.cut_short && g.profile.releases.len() == 2
+    }
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([]) } {
+        assert (try profile(radiohead(), "Known.", Keys {}, |_s: Stage| {})) is .Err(_)
+    }
+}
+
+test "a photo falls through to the next source" {
+    let picture = ownplayer.online.web.sample_picture()
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([
+        ("https://www.theaudiodb.com/", 200, "{\"artists\":[{\"idArtist\":\"1\",\"strArtist\":\"Radiohead\",\"strArtistThumb\":\"https://r2.org/a.jpg\"}]}")
+        ("https://r2.org/a.jpg", 403, ""), ("https://cdn.org/b.jpg", 200, picture)
+        ("https://api.deezer.com/", 200, "{\"data\":[{\"name\":\"Radiohead\",\"nb_fan\":3000,\"picture_xl\":\"https://cdn.org/b.jpg\"}]}")
+    ]) } {
+        let .Some(p) = photo(radiohead(), "")? else { assert false; return }
+        assert p.url == "https://cdn.org/b.jpg"
+    }
+}
+
+test "Discogs markup is read, not shown" {
+    assert ownplayer.online.discogs.plain("With [a=Talking Heads] on [l=Sire], see [a123].") == "With Talking Heads on Sire, see ."
+}

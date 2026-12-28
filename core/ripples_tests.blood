@@ -1,0 +1,38 @@
+namespace ownplayer.ripples
+
+const FAR: Hole = Hole { x: 0.0, y: 0.0, half_w: 1.0, half_h: 1.0 }
+
+fn hottest(f: Field) -> Dot {
+    let all = f.dots(800.0, 600.0, FAR)
+    let best = all[0]
+    for d in all { if d.radius > best.radius { best = d } }
+    best
+}
+
+test "dots swell at the pointer, and a press sends a ring outward that dies away" {
+    let f = Field {}
+    f.tick(10_000, 800.0, 600.0)
+    f.point(400.0, 300.0)
+    let d = hottest(f)
+    assert std.f32.abs(d.x - 400.0) < SPACING && std.f32.abs(d.y - 300.0) < SPACING && d.radius > 9.0
+    f.press(400.0, 300.0)
+    f.tick(11_000, 800.0, 600.0)
+    // After a second the front is 300 points out.
+    let front = [d for d in f.dots(800.0, 600.0, FAR) if std.f32.abs(d.x - 100.0) < 20.0 && std.f32.abs(d.y - 300.0) < 20.0]
+    assert front.len() > 0 && front[0].heat > 0.4
+    f.tick(13_000, 800.0, 600.0)
+    assert [r for r in f.rings if r.strength == 1.0].is_empty()
+}
+
+test "left alone, the field moves by itself, and no dots stand behind the text" {
+    let f = Field {}
+    f.tick(5_000, 800.0, 600.0)
+    assert f.is_alone() && f.at is .Some(_) && f.rings.len() == 1
+    f.point(10.0, 10.0)
+    assert !f.is_alone()
+    f.tick(8_000, 800.0, 600.0)
+    assert f.is_alone()
+    for d in f.dots(800.0, 600.0, Hole { x: 400.0, y: 300.0, half_w: 200.0, half_h: 100.0 }) {
+        assert std.f32.abs(d.x - 400.0) > 100.0 || std.f32.abs(d.y - 300.0) > 50.0
+    }
+}

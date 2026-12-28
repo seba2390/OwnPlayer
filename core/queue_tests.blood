@@ -1,0 +1,79 @@
+namespace ownplayer.queue
+
+priv fn playing(ids: Vec<str>, at: u64) -> Queue {
+    let q = Queue {}
+    let step = q.play_from(ids, at)
+    assert step is .Play
+    q
+}
+
+// The first two cases mirror renderer.playback-controller.queue.test.ts.
+test "the first manual add keeps the current track and drops the implicit rest" {
+    let q = playing(["cur", "other"], 0)
+    q.add("added")
+    assert q.ids == ["cur", "added"] && q.at == .Some(0) && q.explicit
+    q.add("second")
+    assert q.ids == ["cur", "added", "second"]
+}
+
+test "adding the current track first does not queue it twice" {
+    let q = playing(["cur", "other"], 0)
+    q.add("cur")
+    assert q.ids == ["cur"] && q.explicit
+}
+
+test "an add on an idle player makes that track current" {
+    let q = Queue {}
+    q.add("a")
+    assert q.current() == .Some("a")
+}
+
+test "next removes the finished track and stops when none are left" {
+    let q = playing(["a", "b", "c"], 1)
+    assert q.next(0) is .Play && q.current() == .Some("c") && q.ids == ["a", "c"]
+    assert q.next(0) is .Play && q.current() == .Some("a")
+    assert q.next(0) is .Stop && q.current() is .None
+}
+
+test "shuffle picks by the roll" {
+    let q = playing(["a", "b", "c", "d"], 0)
+    q.shuffle = true
+    assert q.next(5) is .Play && q.current() == .Some("d")
+}
+
+test "previous restarts after three seconds, else steps back" {
+    let q = playing(["a", "b"], 1)
+    assert q.previous(3001) is .Rewind && q.current() == .Some("b")
+    assert q.previous(3000) is .Play && q.current() == .Some("a")
+    assert q.previous(0) is .Rewind
+    q.repeat = .All
+    assert q.previous(0) is .Play && q.current() == .Some("b")
+}
+
+test "previous goes back to the songs that were heard, also after shuffling" {
+    let q = playing(["a", "b", "c", "d"], 0)
+    q.shuffle = true
+    let _ = q.next(5)
+    let _ = q.next(0)
+    assert q.current() == .Some("b")
+    assert q.previous(0) is .Play && q.current() == .Some("d")
+    assert q.previous(0) is .Play && q.current() == .Some("a")
+    assert q.previous(0) is .Rewind
+    assert q.ids.len() == 4
+}
+
+test "removing around the current track keeps it current" {
+    let q = playing(["a", "b", "c"], 1)
+    assert q.remove(0) is .Keep && q.current() == .Some("b")
+    assert q.remove(0) is .Play && q.current() == .Some("c")
+    assert q.remove(0) is .Stop && q.at is .None
+}
+
+test "repeat decides what follows a finished track" {
+    let q = playing(["a", "b"], 0)
+    q.repeat = .One
+    assert q.finished(0) is .Play && q.current() == .Some("a")
+    q.repeat = .All
+    assert q.finished(0) is .Play && q.current() == .Some("b") && q.ids == ["b", "a"]
+    assert q.finished(0) is .Play && q.current() == .Some("a")
+}

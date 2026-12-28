@@ -1,0 +1,85 @@
+/// The first page: where the listener left off, what is new, and what was played last.
+namespace ownplayer.app
+
+fn home(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.scroll("page", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets { left: PAD, top: TOP, right: PAD, bottom: PAD } }) { mut v =>
+        feature(a, t, mut v)
+        v.spacer("space_1", .Fill, .Fixed { pt: 6.0 })
+        heading(mut v, "added", t.tr("Recently added"), .Added, t)
+        let across: u64 = if a.page_w() < 700.0 { 4 } else { 5 }
+        let w = (a.page_w() - 18.0 * (across - 1).to_f32()) / across.to_f32()
+        v.row("newest", ui.Box { w: .Fill, h: .Hug, gap: 18.0 }) { mut v =>
+            for k in a.glance.newest[0..std.num.min(across, a.glance.newest.len())] { tile(a, a.albums[k], w, .Albums, false, t, mut v) }
+        }
+        songs_of(a, "played", t.tr("Recently played"), .Played, a.glance.last, t, mut v)
+        songs_of(a, "most", t.tr("Most played"), .Most, a.glance.most, t, mut v)
+        v.spacer("space_health", .Fill, .Fixed { pt: 6.0 })
+        section(mut v, "health_title", t.tr("Your library"), t)
+        numbers(a, t, mut v)
+        health(a, t, mut v)
+    }
+}
+
+/// A section with a few songs, two in a row. Nothing at all when there are none.
+priv fn songs_of(a: App, key: str, title: str, page: Page, songs: [u64], t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if songs.is_empty() { return }
+    v.col("${key} part", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        heading(mut v, key, title, page, t)
+        let row: u64 = 0
+        while row * 2 < songs.len() {
+            v.row_ix(row, ui.Box { w: .Fill, h: .Fixed { pt: 64.0 }, gap: 18.0 }) { mut v =>
+                for k in (row * 2)..std.num.min(row * 2 + 2, songs.len()) { played(a, songs[k], (a.page_w() - 18.0) / 2.0, t, mut v) }
+            }
+            row += 1
+        }
+    }
+}
+
+/// A section's title that opens the whole of it.
+fn heading(mut v: ui.View<Msg>, key: str, title: str, page: Page, t: ownplayer.themes.Theme) {
+    v.row(key, ui.Box { h: .Fixed { pt: 38.0 }, align: .Center }) { mut v =>
+        section(mut v, "title", title, t)
+        plain_button(mut v, "all", t.tr("See all"), t, .Show { page })
+    }
+}
+
+/// The current song's album, or the one played last, or the newest.
+priv fn feature(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let now = if a.playing_id() is .Some(id) { a.place_of(id) } else { Option<u64>.None }
+    let last: view Vec<u64> = a.glance.last
+    if a.glance.newest.is_empty() { return }
+    let from = now ?? (if last.is_empty() { a.albums[a.glance.newest[0]].songs[0] } else { last[0] })
+    let .Some(g) = a.album_of(from) else { return }
+    let size = a.hero()
+    let st = v.style(ui.Style { radius: 22.0, bg: .Some(ownplayer.themes.ink(t.selected)), pad: ui.Insets.all(22.0) })
+    v.row("feature", ui.Box { w: .Fill, h: .Fixed { pt: size + 44.0 }, gap: 26.0, style: st }) { mut v =>
+        cover(mut v, "cover", a, from, size, 14.0)
+        let room = a.page_w() - size - 26.0 - 44.0
+        v.col("words", ui.Box { w: .Fill, h: .Fill, gap: 3.0, justify: .Center }) { mut v =>
+            words(mut v, "above", if now is .Some(_) { t.tr("Playing now") } else if last.is_empty() { t.tr("New in your library") } else { t.tr("Pick up where you left off") }, .Fill, 14.0, ui.FACE_SEMIBOLD, t.soft)
+            link(mut v, "title", g.title, room, if size < 150.0 { 28.0 } else { 36.0 }, ui.FACE_BOLD, t.text, t, a.to_album(from))
+            credit(mut v, "note", g, room, 16.0, ui.FACE_REGULAR, t.soft, t)
+            v.spacer("space", .Fill, .Fixed { pt: if size < 150.0 { 4.0 } else { 14.0 } })
+            v.row("buttons", ui.Box { h: .Fixed { pt: 44.0 }, gap: 10.0 }) { mut v =>
+                if now is .Some(_) {
+                    pill(mut v, "toggle", if a.player.playing { t.tr("Pause") } else { t.tr("Play") }, .Some(if a.player.playing { Icon.Pause } else { Icon.Play }), true, 44.0, t, .Toggle)
+                } else { pill(mut v, "play", t.tr("Play"), .Some(.Play), true, 44.0, t, .PlayAlbum { key: g.key.clone(), shuffle: false }) }
+                pill_on_card(mut v, "open", t.tr("Open album"), 44.0, t, .Open { page: .Albums, key: g.key.clone() })
+            }
+        }
+    }
+}
+
+priv fn played(a: App, song: u64, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let s: view ownplayer.track.Track = a.tracks[song]
+    let st = feel(mut v, s.id, t, ui.Style { radius: 12.0, bg: .Some(ownplayer.themes.ink(t.hover)), pad: ui.Insets { left: 8.0, top: 0.0, right: 14.0, bottom: 0.0 } })
+    v.row(s.id, ui.Box { w: .Fixed { pt: w }, h: .Fill, gap: 12.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.PlaySong { id: s.id.clone() })
+        cover(mut v, "cover", a, song, 48.0, 8.0)
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            words(mut v, "title", s.title, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
+            artist_link(mut v, "artist", s.artist, w - 150.0, 14.0, ui.FACE_REGULAR, t.soft, t)
+        }
+        words(mut v, "time", ownplayer.track.format_duration(s.duration_ms), .Hug, 14.0, ui.FACE_REGULAR, t.soft)
+    }
+}

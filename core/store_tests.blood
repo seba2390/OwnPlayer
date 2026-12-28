@@ -1,0 +1,36 @@
+namespace ownplayer.store
+
+priv fn sample(path: str, title: str) -> ownplayer.track.Track {
+    ownplayer.track.from_file(path, 10, ownplayer.track.Tags { title: title.clone(), duration_ms: 1500 })
+}
+
+test "a rescan refreshes tags but keeps plays and favourites" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        migrate()?
+        save([sample("/m/b.mp3", "beta"), sample("/m/a.mp3", "Alpha")])?
+        let id = ownplayer.track.stable_id("/m/b.mp3")
+        count_play(id, 77)?
+        set_favorite(id, true)?
+        save([sample("/m/b.mp3", "Beta 2")])?
+        let all = tracks()?
+        assert [t.title.clone() for t in all] == ["Alpha", "Beta 2"]
+        assert all[1].play_count == 1 && all[1].played == 77 && all[1].favorite && all[1].duration_ms == 1500
+        remove([id])?
+        assert tracks()?.len() == 1
+    }
+}
+
+test "folders and settings survive, and quotes in them are safe" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        migrate()?
+        add_folder("/it's")?
+        add_folder("/it's")?
+        assert folders()? == ["/it's"]
+        remove_folder("/it's")?
+        assert folders()?.is_empty()
+        assert setting("theme")? is .None
+        set_setting("theme", "mistral")?
+        set_setting("theme", "midnight")?
+        assert setting("theme")? == .Some("midnight")
+    }
+}

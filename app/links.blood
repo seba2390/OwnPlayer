@@ -1,0 +1,52 @@
+/// Names that lead to their songs. Wherever an artist, album, year or genre is written, a click on it opens it.
+namespace ownplayer.app
+
+fn to_artist(credit: str) -> Msg { .Open { page: .Artists, key: std.text.lower(ownplayer.online.artists.without_guests(credit)) } }
+fn to_genre(name: str) -> Msg { .Open { page: .Genre, key: std.text.lower(name) } }
+fn to_year(year: u64) -> Msg { .Open { page: .Year, key: "$year" } }
+
+/// Opens the album that the song at `song` in the library is on.
+fn App.to_album(a: App, song: u64) -> Msg {
+    if a.album_of(song) is .Some(g) { .Open { page: .Albums, key: g.key.clone() } } else { .Show { page: .Albums } }
+}
+
+/// One line of text that opens something, no wider than `room`. Under the pointer it takes the accent and a line.
+/// Only the text itself can be clicked, so what it stands on keeps its own click.
+fn link(mut v: ui.View<Msg>, key: str, text: str, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme, move msg: Msg) {
+    let text = t.name_of(text)
+    let w = std.num.min(v.measure_text(text, face(pt, weight)) + 0.5, std.num.max(room, 0.0))
+    let high = std.f32.ceil(pt * 1.36)
+    let g = lit(mut v, key)
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: high } }) { mut v =>
+        v.on_click(move msg)
+        let ink = v.style(ui.Style { font: face(pt, weight), color: .Some(ink_between(rgb, t.accent_text, g)), pressed_opacity: .Some(HELD), inherit_hover: true })
+        v.text_box("text", text, .Fill, .Fill, ink)
+        v.col("under", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+            v.decorative()
+            let line = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.accent_text).with_alpha(g)) })
+            v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+        }
+    }
+}
+
+/// A song's artist, or an empty space when nobody says who it is.
+fn artist_link(mut v: ui.View<Msg>, key: str, credit: str, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme) {
+    link(mut v, key, credit, room, pt, weight, rgb, t, to_artist(credit))
+}
+
+/// Who an album is by and its year, each opening its own songs.
+fn credit(mut v: ui.View<Msg>, key: str, album: ownplayer.browse.Group, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme) {
+    let font = face(pt, weight)
+    v.row(key, ui.Box { w: .Fixed { pt: room }, h: .Hug }) { mut v =>
+        // Where the two don't fit together, the artist's whole name is worth more than the year.
+        let both = v.measure_text("${album.by}, ${album.year}", font) + 4.0 <= room
+        let year = if album.year == 0 || !both { "" } else { "${album.year}" }
+        let after = if year.is_empty() { 0.0 } else { std.f32.ceil(v.measure_text(", ", font)) + std.f32.ceil(v.measure_text(year, font)) + 3.0 }
+        // An album by several artists has no page of its artist to open.
+        if album.mixed { words(mut v, "by", t.name_of(album.by), .Hug, pt, weight, rgb) } else { artist_link(mut v, "by", album.by, room - after, pt, weight, rgb, t) }
+        if !year.is_empty() {
+            words(mut v, "comma", ", ", .Hug, pt, weight, rgb)
+            link(mut v, "year", year, after, pt, weight, rgb, t, to_year(album.year))
+        }
+    }
+}

@@ -1,0 +1,262 @@
+/// Changing a song's details by hand, and which songs lack some. What the listener types is kept in the
+/// library beside what the file says; the file itself stays as it is.
+namespace ownplayer.app
+
+pub enum FormStep {
+    /// Opens a song's form, going to the Song info page for it.
+    Edit { id: str }
+    Type { field: ownplayer.edits.Field, text: str }
+    /// Takes the lyrics from the clipboard. The window's loop reads it and answers with `pasted`.
+    Paste
+    Save
+    /// Forgets every change, so the song shows what its file says.
+    Revert
+    /// Asks MusicBrainz which recording this is.
+    Match
+    Use { nth: u64 }
+    FindLyrics
+    /// Lists only the songs that lack one thing, or those that lack anything.
+    Only { lack: Option<Lack> }
+    Find { text: str }
+    Wheel { dy: f32 }
+}
+
+fn form_msg(move step: FormStep) -> Msg { .Online { step: .Form { step } } }
+
+/// A detail a song can lack.
+@derive(Copy, Eq, Show)
+pub enum Lack { Artist, Album, Genre, Year, Number, Lyrics }
+
+const LACKS: [Lack; 6] = [.Artist, .Album, .Genre, .Year, .Number, .Lyrics]
+
+fn Lack.label(l: Lack) -> str {
+    match l { .Artist => "Artist", .Album => "Album", .Genre => "Genre", .Year => "Year", .Number => "Track number", .Lyrics => "Lyrics" }
+}
+
+/// The song being changed.
+pub struct Form {
+    /// "" while no form is open.
+    pub id: str = ""
+    pub values: Vec<(ownplayer.edits.Field, str)> = []
+    /// The same without the listener's changes, to tell what was changed.
+    pub before: Vec<(ownplayer.edits.Field, str)> = []
+    pub changed: bool = false
+    /// What was wrong with a value, or that it was saved.
+    pub note: str = ""
+    pub wrong: Option<ownplayer.edits.Field> = .None
+    pub matches: Load<Vec<ownplayer.online.musicbrainz.Recording>> = .Idle
+    pub finding: bool = false
+    /// How much earlier its lyrics come.
+    pub shift_ms: i64 = 0
+}
+
+pub struct Forms {
+    pub open: Form = Form {}
+    pub only: Option<Lack> = .None
+    pub query: str = ""
+    /// How many songs lack each of `LACKS`.
+    pub missing: [u64; 6] = [0; 6]
+    /// Places in the library of the songs listed.
+    pub rows: Vec<u64> = []
+    pub list: ui.VList = rows_of(0, 0.0, ROW_H)
+}
+
+fn Forms.is_waiting(f: Forms) -> bool { f.open.matches is .Looking || f.open.finding }
+
+fn App.is_filling(a: App) -> bool { !a.online.form.open.id.is_empty() }
+
+/// What a song lacks, in the order of the cards.
+fn App.lacking(a: App, i: u64) -> Vec<Lack> {
+    let t: view ownplayer.track.Track = a.tracks[i]
+    let words = a.online.with_lyrics.contains(t.id) || ((try a.online.edits.get(t.id)) is .Ok(e) && e.get(.Lyrics) is .Some(_))
+    [l for l in LACKS if (match l {
+        .Artist => t.artist == ownplayer.track.UNKNOWN_ARTIST, .Album => t.album == ownplayer.track.UNKNOWN_ALBUM, .Genre => t.genre.is_empty()
+        .Year => t.year == 0, .Number => t.number == 0, .Lyrics => !words
+    })]
+}
+
+/// Counts what is missing and lists the songs, those that lack most first.
+fn App.check_info(mut a: App) {
+    let counts: [u64; 6] = [0; 6]
+    let found: Vec<(u64, u64)> = []
+    for i in 0..a.tracks.len() {
+        let gone = a.lacking(i)
+        for k in 0..LACKS.len() { if gone.contains(LACKS[k]) { counts[k] += 1 } }
+        let fits = if a.online.form.query.is_empty() { if a.online.form.only is .Some(l) { gone.contains(l) } else { !gone.is_empty() } } else { ownplayer.track.matches(a.tracks[i], a.online.form.query) }
+        if fits { found.push((i, gone.len())) }
+    }
+    found.sort_by(|x: (u64, u64), y: (u64, u64)| -> Ordering { if x.1 == y.1 { x.0.cmp(y.0) } else { y.1.cmp(x.1) } })
+    a.online.form.missing = counts
+    a.online.form.rows = [f.0 for f in found]
+    let keep = a.online.form.list.offset()
+    a.online.form.list = rows_of(found.len(), a.info_h(), ROW_H)
+    let _ = a.online.form.list.scroll_to(keep)
+}
+
+/// How high the list and the form are, under the title and the cards.
+fn App.info_h(a: App) -> f32 { std.num.max(a.page_h() - TOP - TITLE_H - LACK_H - 8.0 - 38.0 - 12.0 * 2.0, ROW_H * 2.0) }
+
+fn App.fill_form(mut a: App, move step: FormStep) needs { sql.Db } fails { sql.Error } {
+    match move step {
+        .Edit { id } => {
+            if !(a.at.page is .Info) { a.go(.Info, "") }
+            a.open_form(id)?
+            a.check_info()
+        }
+        .Type { field, text } => if a.is_filling() {
+            a.online.form.open.set(field, text)
+            a.online.form.open.note = ""
+            a.online.form.open.wrong = .None
+        }
+        .Paste => a.online.paste = true
+        .Save => a.save_form()?
+        .Revert => if a.is_filling() {
+            let id = a.online.form.open.id.clone()
+            let _ = a.online.edits.remove(id)
+            ownplayer.online.store.save_edits(id, ownplayer.edits.Edits {})?
+            a.after_edit(id)?
+        }
+        .Match => if a.is_filling() {
+            a.online.form.open.matches = .Looking
+            let length = if a.place_of(a.online.form.open.id) is .Some(i) { a.tracks[i].duration_ms } else { 0 }
+            a.online.ask.push(.Match { id: a.online.form.open.id.clone(), title: a.online.form.open.get(.Title), artist: a.online.form.open.get(.Artist), album: a.online.form.open.get(.Album), duration_ms: length })
+        }
+        .Use { nth } => if a.is_filling() {
+            let chosen: Option<ownplayer.online.musicbrainz.Recording> = if a.online.form.open.matches is .Found { it } && nth < it.len() { .Some(it[nth].clone()) } else { .None }
+            if chosen is .Some(r) { a.online.form.open.take(r); a.online.form.open.matches = .Idle; a.online.form.open.note = a.theme.tr("Filled in. Save to keep it.") }
+        }
+        .FindLyrics => if a.is_filling() {
+            if a.online.form.open.finding { return }
+            a.online.form.open.finding = true
+            a.online.form.open.note = a.theme.tr("Looking for the words")
+            let song = ownplayer.online.lyrics.Song { title: a.online.form.open.get(.Title), artist: a.online.form.open.get(.Artist), album: a.online.form.open.get(.Album) }
+            if a.place_of(a.online.form.open.id) is .Some(i) {
+                song.duration_ms = a.tracks[i].duration_ms
+                a.online.ask.push(.Lyrics { id: a.online.form.open.id.clone(), path: a.tracks[i].path.clone(), song, online: true })
+            }
+        }
+        .Only { lack } => { a.online.form.only = lack; a.online.form.query = ""; a.check_info(); let _ = a.online.form.list.scroll_to(0) }
+        .Find { text } => { a.online.form.query = move text; a.check_info(); let _ = a.online.form.list.scroll_to(0) }
+        .Wheel { dy } => { let _ = a.online.form.list.scroll_by(dy) }
+    }
+}
+
+/// The lyrics from the clipboard. An empty one changes nothing.
+pub fn App.pasted(mut a: App, text: str) {
+    a.online.paste = false
+    if !a.is_filling() { return }
+    if text.trim().is_empty() { a.online.form.open.note = a.theme.tr("There is no text on the clipboard."); return }
+    a.online.form.open.set(.Lyrics, text.replace("\r\n", "\n"))
+    a.online.form.open.note = a.theme.tr("Pasted. Save to keep it.")
+}
+
+fn Form.get(f: Form, which: ownplayer.edits.Field) -> str { value_of(f.values, which) }
+
+priv fn value_of(list: [(ownplayer.edits.Field, str)], which: ownplayer.edits.Field) -> str {
+    for v in list { if v.0 == which { return v.1.clone() } }
+    ""
+}
+
+priv fn Form.set(mut f: Form, which: ownplayer.edits.Field, text: str) {
+    for i in 0..f.values.len() { if f.values[i].0 == which { f.values[i].1 = text.clone() } }
+}
+
+/// Fills in what MusicBrainz says, leaving alone what it doesn't.
+priv fn Form.take(mut f: Form, r: ownplayer.online.musicbrainz.Recording) {
+    let year = if r.year == 0 { "" } else { "${r.year}" }
+    let number = if r.number == 0 { "" } else { "${r.number}" }
+    let disc = if r.disc == 0 { "" } else { "${r.disc}" }
+    for v in [
+        (ownplayer.edits.Field.Title, r.title.clone()), (.Artist, r.artist.clone()), (.Album, r.album.clone()), (.AlbumArtist, r.album_artist.clone())
+        (.Genre, r.genre.clone()), (.Year, year), (.Number, number), (.Disc, disc)
+    ] { if !v.1.is_empty() { f.set(v.0, v.1) } }
+}
+
+priv fn App.open_form(mut a: App, id: str) needs { sql.Db } fails { sql.Error } {
+    let .Some(i) = a.place_of(id) else { a.online.form.open = Form {}; return }
+    let words = ownplayer.online.store.lyrics(id)? ?? ownplayer.online.lyrics.Words {}
+    let edits = (try a.online.edits.get(id)).ok() ?? ownplayer.edits.Edits {}
+    let plain = a.unedited(i)
+    let known = ownplayer.extras.Extras {}
+    let text = in_full(words)
+    a.online.form.open = Form {
+        id: id.clone(), values: ownplayer.edits.values(plain, known, edits, text), before: ownplayer.edits.values(plain, known, ownplayer.edits.Edits {}, text), changed: !edits.values.is_empty(), shift_ms: shift_of(id)?
+    }
+    a.online.ask.push(.Extras { id: id.clone(), path: a.tracks[i].path.clone() })
+}
+
+/// Lyrics as one text: with times when there are any.
+priv fn in_full(w: ownplayer.online.lyrics.Words) -> str { if w.synced.is_empty() { w.plain.clone() } else { w.synced.clone() } }
+
+/// Puts a value that just became known in the form, unless something else was typed there.
+priv fn Form.learn(mut f: Form, which: ownplayer.edits.Field, value: str) {
+    let had = value_of(f.before, which)
+    if f.get(which) == had { f.set(which, value) }
+    for i in 0..f.before.len() { if f.before[i].0 == which { f.before[i].1 = value.clone() } }
+}
+
+/// The song's file was read for the details the library doesn't keep.
+fn App.hear_extras(mut a: App, id: str, x: ownplayer.extras.Extras, lyrics: str) {
+    if a.is_filling() {
+        if a.online.form.open.id != id { return }
+        let said = [
+            (ownplayer.edits.Field.AlbumArtist, x.album_artist.clone()), (.Disc, if x.disc == 0 { "" } else { "${x.disc}" }), (.Bpm, if x.bpm == 0 { "" } else { "${x.bpm}" })
+            (.Composer, x.composer.clone()), (.Comments, x.comments.clone()), (.Recording, x.recording.clone()), (.Release, x.release.clone()), (.MbArtist, x.mb_artist.clone())
+        ]
+        for v in said { a.online.form.open.learn(v.0, v.1) }
+        if !lyrics.is_empty() { a.online.form.open.learn(.Lyrics, lyrics) }
+    }
+}
+
+fn App.hear_matches(mut a: App, id: str, list: ownplayer.online.worker.Got<Vec<ownplayer.online.musicbrainz.Recording>>) {
+    if a.is_filling() {
+        if a.online.form.open.id != id { return }
+        a.online.form.open.matches = match list { .Found { it } => .Found { it: it.clone() }, .Nothing => .Nothing, .Unasked => .Failed }
+    }
+}
+
+fn App.hear_form_lyrics(mut a: App, id: str, words: ownplayer.online.worker.Got<ownplayer.online.lyrics.Words>) {
+    if a.is_filling() {
+        if a.online.form.open.id != id { return }
+        let asked = a.online.form.open.finding
+        a.online.form.open.finding = false
+        match words {
+            .Found { it } => {
+                a.online.form.open.learn(.Lyrics, in_full(it))
+                if asked { a.online.form.open.set(.Lyrics, in_full(it)); a.online.form.open.note = a.theme.tr("Found the words.") }
+            }
+            .Nothing => if asked { a.online.form.open.note = a.theme.tr("No words found for this song.") }
+            .Unasked => if asked { a.online.form.open.note = a.theme.tr("The lyrics sources can't be reached right now.") }
+        }
+    }
+}
+
+priv fn App.save_form(mut a: App) needs { sql.Db } fails { sql.Error } {
+    let e = ownplayer.edits.Edits {}
+    let id = ""
+    if a.is_filling() {
+        id = a.online.form.open.id.clone()
+        for v in a.online.form.open.values.clone() {
+            let was = value_of(a.online.form.open.before, v.0)
+            if v.1.trim() == was.trim() { continue }
+            match ownplayer.edits.check(v.0, v.1, a.theme.tongue) {
+                .Ok(clean) => e.set(v.0, clean)
+                .Err(why) => { a.online.form.open.note = why.clone(); a.online.form.open.wrong = .Some(v.0); return }
+            }
+        }
+    } else { return }
+    ownplayer.online.store.save_edits(id, e)?
+    if e.values.is_empty() { let _ = a.online.edits.remove(id) } else { let _ = a.online.edits.insert(id.clone(), e) }
+    a.after_edit(id)?
+    a.online.form.open.note = a.theme.tr("Saved.")
+}
+
+/// Shows a song's new details everywhere.
+priv fn App.after_edit(mut a: App, id: str) needs { sql.Db } fails { sql.Error } {
+    a.selected = .None
+    a.lay_over()
+    // The words of the playing song are looked at again.
+    if a.online.singing.song == id { a.online.singing.song = "" }
+    a.open_form(id)?
+    a.check_info()
+}

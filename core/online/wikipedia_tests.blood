@@ -1,0 +1,48 @@
+namespace ownplayer.online.wikipedia
+
+const EN: str = "https://en.wikipedia.org/w/api.php"
+
+priv fn artist(name: str) -> ownplayer.online.artists.Artist { ownplayer.online.artists.act(name, Set.new()) ?? ownplayer.online.artists.Artist { id: "", name: "", lookups: [] } }
+
+test "names, redirects and look-alikes sort themselves out" {
+    let page = """
+{"query":{"redirects":[{"from":"Caribou (musician)","to":"Dan Snaith"}],"pages":[
+ {"title":"Caribou","description":"Species of deer","extract":"The caribou is a deer."},
+ {"title":"Dan Snaith","description":"Canadian musician","extract":"Dan Snaith is a Canadian composer.","thumbnail":{"source":"https://upload.wikimedia.org/s.jpg"},"pageprops":{"wikibase_item":"Q1"}},
+ {"title":"Low","pageprops":{"disambiguation":""},"extract":"Low is a band or a word"},
+ {"title":"Notion","description":"Song by American rock band Kings","extract":"A song"},
+ {"title":"Low (band)","description":"American indie rock band","extract":"Low were an American band."}]}}
+"""
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([(EN, 200, page)]) } {
+        let got = pages([artist("Caribou"), artist("Low"), artist("Notion")], false)?
+        let .Some(snaith) = got[0].clone() else { assert false; return }
+        assert snaith.title == "Dan Snaith" && snaith.wikidata == "Q1"
+        assert snaith.url == "https://en.wikipedia.org/wiki/Dan_Snaith"
+        let .Some(low) = got[1].clone() else { assert false; return }
+        assert low.bio == "Low were an American band."
+        assert got[2] is .None
+    }
+}
+
+test "a deeper look reaches the artist's own language" {
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([
+        ("https://da.wikipedia.org/", 200, "{\"query\":{\"pages\":[{\"title\":\"Hans Philip\",\"extract\":\"Hans Philip er en dansk sanger og sangskriver.\"}]}}")
+        ("https://", 200, "{\"query\":{}}")
+    ]) } {
+        let .Some(p) = pages([artist("Hans Phillip")], true)?[0].clone() else { assert false; return }
+        assert p.url == "https://da.wikipedia.org/wiki/Hans_Philip"
+    }
+}
+
+test "names in capitals are also tried as words" {
+    assert spellings("APHACA") == ["APHACA", "Aphaca"]
+    assert spellings("NF") == ["NF"]
+    assert spellings("a|b") == []
+}
+
+test "an article becomes sections, without its lists" {
+    let got = sections("Low were a band.\n\n== History ==\nThey met.\nThey played.\n=== Later ===\nThey stopped.\n== Discography ==\nText\n=== Albums ===\nMore\n== Legacy ==\nLoved.")
+    let headings: Vec<str> = [s.heading.clone() for s in got]
+    assert headings == ["Overview", "History", "Later", "Legacy"]
+    assert got[1].paragraphs.len() == 2
+}

@@ -1,0 +1,29 @@
+namespace ownplayer.app
+
+test "a name leads to its songs from wherever it is written" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let tags = ownplayer.track.Tags { title: "Dune", artist: "Bo feat. Ann", album: "Sands", genre: "Dub Techno", year: 1999, duration_ms: 1000 }
+        r.app.tracks = [ownplayer.track.from_file("/m/Dune.flac", 10, tags), song("Elm", ""), song("Aspen", "Bo")]
+        r.app.arrange()
+        let .Some(dune) = r.app.place_of(ownplayer.track.stable_id("/m/Dune.flac")) else { assert false; return }
+        // A guest is no part of whose song it is.
+        r.send(to_artist("Bo feat. Ann"))
+        assert r.titles() == ["Aspen", "Dune"]
+        r.send(r.app.to_album(dune))
+        assert r.titles() == ["Dune"] && r.app.at.page is .Albums
+        r.send(.Map { msg: .Similar { id: ownplayer.track.stable_id("/m/Dune.flac") } })
+        r.send(to_genre("Dub Techno"))
+        assert r.app.map.similar_to is .None
+        assert r.titles() == ["Dune"] && title_of(r.app) == "Dub Techno"
+        r.send(.Show { page: .Player })
+        r.send(to_year(1999))
+        assert r.titles() == ["Dune"] && title_of(r.app) == "1999"
+        // Back leads to where the click was.
+        r.send(.Back)
+        assert r.app.at.page is .Player
+        r.send(to_artist(r.app.tracks[r.app.place_of(ownplayer.track.stable_id("/m/Elm.flac")) ?? 0].artist))
+        assert r.titles() == ["Elm"]
+    } }
+}

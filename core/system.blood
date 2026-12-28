@@ -1,0 +1,30 @@
+/// What the computer itself is set to: its language, and whether it looks light or dark.
+namespace ownplayer.system
+
+pub service System {
+    /// The first of the languages it is set to, such as "da-DK" or "da_DK.UTF-8", or "".
+    fn language() -> str
+    /// Whether it is in dark mode, or nothing where that can't be told.
+    fn dark() -> Option<bool>
+}
+
+/// How often to ask again whether it is dark. On Linux a program has to be started for it.
+pub fn ask_every_ns() -> u64 { if std.os.target() is .MacOs { 2_000_000_000 } else { 10_000_000_000 } }
+
+/// Which of `names`, the variables that say it on Linux, decides.
+pub fn first_named(names: [str]) -> str {
+    for n in names { if !n.is_empty() { return n.clone() } }
+    ""
+}
+
+/// What GNOME's `color-scheme` says, which other desktops answer too: 'prefer-dark', 'prefer-light' or 'default'.
+pub fn is_dark_scheme(said: str) -> Option<bool> {
+    let word = said.trim().replace("'", "")
+    if word == "prefer-dark" { .Some(true) } else if word == "prefer-light" || word == "default" { .Some(false) } else { .None }
+}
+
+/// A computer that is set as told, for tests.
+pub layer System.Set(lang: str, looks_dark: Option<bool>): System {
+    fn language() -> str { lang.clone() }
+    fn dark() -> Option<bool> { looks_dark }
+}

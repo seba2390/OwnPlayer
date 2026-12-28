@@ -1,0 +1,179 @@
+/// The lyrics beside the cover in the full-screen player. Colour runs through each word as it is sung, the line
+/// being sung is large, and the song glides upward.
+namespace ownplayer.app
+
+/// Lines of lyrics without times that are shown at once.
+const LYRIC_LINES: u64 = 5
+/// How large a line is that isn't being sung, beside the one that is.
+const AWAY: f32 = 0.62
+const LINE_GAP: f32 = 24.0
+/// Where the line being sung stands, as a part of the height.
+const STAND: f32 = 0.3
+/// The height at the foot that is for moving the lyrics, and over how much of the edges a line fades.
+const FOOT: f32 = 28.0
+const EDGE_SPACE: f32 = 40.0
+/// Lines drawn before and after the one being sung. More would not fit.
+const BEFORE: u64 = 4
+const AFTER: u64 = 8
+
+/// Whether the song has lyrics to show.
+fn App.has_words(a: App) -> bool {
+    match a.online.singing.words { .Found { it } => !a.online.singing.steps.is_empty() || !ownplayer.online.lyrics.untimed(it).is_empty(), _ => false }
+}
+
+/// Whether colour is running through words, which needs the window redrawn for every picture the screen shows.
+fn App.is_flowing(a: App) -> bool { a.at.page is .Player && a.player.playing && !a.next_open && !a.online.singing.steps.is_empty() }
+
+/// Draws the lyrics `w` wide and `h` high. Returns false when the song has none.
+fn lyric_lines(a: App, t: ownplayer.themes.Theme, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
+    if !a.has_words() { return false }
+    if a.online.singing.steps.is_empty() { still(a, t, w, mut v) } else { flow(a, t, w, h, mut v) }
+    true
+}
+
+/// Words without times. They move along with the song.
+priv fn still(a: App, t: ownplayer.themes.Theme, w: f32, mut v: ui.View<Msg>) {
+    let .Found { it } = a.online.singing.words else { return }
+    let text = ownplayer.online.lyrics.untimed(it)
+    let last = text.len().saturating_sub(LYRIC_LINES)
+    let from = std.num.min(a.shown_ms() * (last + 1) / std.num.max(a.player.duration_ms(), 1), last)
+    v.col("words", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 18.0 }) { mut v =>
+        for i in from..std.num.min(from + LYRIC_LINES, text.len()) { paragraph(mut v, "line${i}", text[i], w, 28.0 * a.prefs.lyrics.scale(), ui.FACE_BOLD, t.text) }
+    }
+}
+
+/// How the type of a line stands: its size, the height of one row, and the space between words.
+@derive(Copy)
+priv struct Type { pt: f32, row: f32, space: f32 }
+
+priv fn flow(a: App, t: ownplayer.themes.Theme, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let steps: [ownplayer.online.flow.Step] = a.online.singing.steps
+    let now = a.shown_ms()
+    let at = ownplayer.online.flow.current(steps, now)
+    let pt = std.f32.round((if a.w < 1100.0 { 38.0 } else { 48.0 }) * a.prefs.lyrics.scale())
+    let kind = Type { pt, row: std.f32.ceil(pt * 1.16), space: v.measure_text("n n", face(pt, ui.FACE_BOLD)) - v.measure_text("nn", face(pt, ui.FACE_BOLD)) }
+    // Which line stands in the middle of attention, with a part of a line while it moves on to the next.
+    let eye = if t.calm { at.to_f32() } else { v.spring("eye ${a.online.singing.song}", at.to_f32(), motion.SETTLE) }
+    let from = std.f32.floor(std.num.max(eye, 0.0)).to_u64().saturating_sub(BEFORE)
+    let to = std.num.min(std.f32.ceil(std.num.max(eye, 0.0)).to_u64() + AFTER, steps.len())
+    let rows = [wrap(steps[n], w, kind, mut v) for n in from..to]
+    // A line of many rows is drawn smaller if it would be higher than the place.
+    let sizes: Vec<f32> = []
+    for k in 0..rows.len() { sizes.push(std.num.min(AWAY + (1.0 - AWAY) * near(from + k, eye), (h - FOOT - EDGE_SPACE) / (rows[k].len().to_f32() * kind.row))) }
+    let tops: Vec<f32> = []
+    let y: f32 = 0.0
+    let shift: f32 = 0.0
+    let tall: f32 = 0.0
+    for k in 0..rows.len() {
+        tops.push(y)
+        shift += y * near(from + k, eye)
+        tall += rows[k].len().to_f32() * kind.row * sizes[k] * near(from + k, eye)
+        y += rows[k].len().to_f32() * kind.row * sizes[k] + LINE_GAP
+    }
+    let stand = stand_of(tall, h)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("flow", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: clip }) { mut v =>
+        for k in 0..rows.len() {
+            let n = from + k
+            let top = tops[k] - shift + stand
+            let high = rows[k].len().to_f32() * kind.row
+            // No line is cut off at an edge. It fades out before it gets there.
+            let below = h - FOOT - top - high * sizes[k]
+            let edge = std.num.max(ui.clamp01(std.num.min(top, below) / EDGE_SPACE), near(n, eye))
+            if edge == 0.0 { continue }
+            v.col("place${n}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let g = lit(mut v, "line")
+                let st = v.style(ui.Style { scale: sizes[k], anchor_x: 0.0, anchor_y: 0.0, opacity: (shade(n, eye) + (1.0 - shade(n, eye)) * 0.6 * g) * edge })
+                v.col("line", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: high }, style: st }) { mut v =>
+                    if a.player.duration_ms() > 0 { v.on_click(.Seek { ratio: steps[n].at_ms.to_f32() / a.player.duration_ms().to_f32(), done: true }) }
+                    if steps[n].words.is_empty() { dots(steps[n], now, kind, t, mut v) } else { line_of(steps[n], rows[k], if n == at { .Some(now) } else { .None }, if n < at { near(n, eye) } else { 0.0 }, a.prefs.by_word, kind, t, mut v) }
+                }
+            }
+        }
+        if h > 420.0 { timing(a, t, mut v) }
+    }
+}
+
+/// Where the line being sung starts, which is higher up when it is so tall that it wouldn't fit.
+fn stand_of(tall: f32, h: f32) -> f32 { std.num.max(std.num.min(h * STAND, h - FOOT - EDGE_SPACE - tall), 0.0) }
+
+/// For a song whose words come too soon or too late, at the foot of them.
+priv fn timing(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let song = a.online.singing.song.clone()
+    v.row("timing", ui.Box { w: .Fill, h: .Fill, gap: 16.0, align: .End }) { mut v =>
+        v.space()
+        words(mut v, "how", if a.online.singing.shift_ms == 0 { t.tr("Lyrics out of time?") } else { shift_said(a.online.singing.shift_ms, t) }, .Hug, 13.0, ui.FACE_REGULAR, t.soft)
+        link(mut v, "earlier", t.tr("Earlier"), 80.0, 13.0, ui.FACE_SEMIBOLD, t.text, t, .Online { step: .Shift { song: song.clone(), by_ms: SHIFT_STEP_MS } })
+        link(mut v, "later", t.tr("Later"), 80.0, 13.0, ui.FACE_SEMIBOLD, t.text, t, .Online { step: .Shift { song, by_ms: -SHIFT_STEP_MS } })
+    }
+}
+
+/// 1 for the line at `eye`, down to 0 for one that is a whole line away.
+priv fn near(n: u64, eye: f32) -> f32 { std.num.max(1.0 - std.f32.abs(n.to_f32() - eye), 0.0) }
+
+/// How strong a line is drawn, by how far before or after `eye` it is.
+priv fn shade(n: u64, eye: f32) -> f32 {
+    let far = n.to_f32() - eye
+    let marks: [f32] = if far < 0.0 { [1.0f32, 0.55, 0.25, 0.25] } else { [1.0f32, 0.95, 0.75, 0.5, 0.3, 0.2] }
+    let d = std.f32.abs(far)
+    let k = d.to_u64()
+    if k + 1 >= marks.len() { return marks[marks.len() - 1] }
+    marks[k] + (marks[k + 1] - marks[k]) * (d - k.to_f32())
+}
+
+/// Which words stand on each row, as the first and the one after the last. A line keeps its rows when it grows.
+priv fn wrap(s: ownplayer.online.flow.Step, w: f32, kind: Type, mut v: ui.View<Msg>) -> Vec<(u64, u64)> {
+    let rows: Vec<(u64, u64)> = []
+    let first: u64 = 0
+    let x: f32 = 0.0
+    for k in 0..s.words.len() {
+        let wide = word_w(s.words[k].text, kind, mut v)
+        if k > first && x + wide > w { rows.push((first, k)); first = k; x = 0.0 }
+        x += wide + kind.space
+    }
+    rows.push((first, s.words.len()))
+    rows
+}
+
+priv fn word_w(text: str, kind: Type, mut v: ui.View<Msg>) -> f32 { std.f32.ceil(v.measure_text(text, face(kind.pt, ui.FACE_BOLD))) }
+
+/// A line word by word, or lit all at once. `now` is there while it is sung, and `fresh` is how much of its colour is left after that.
+priv fn line_of(s: ownplayer.online.flow.Step, rows: [(u64, u64)], now: Option<u64>, fresh: f32, by_word: bool, kind: Type, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let pale = ui.Color.mix_srgb(ownplayer.themes.ink(t.side_bottom), ownplayer.themes.ink(t.soft), 0.66)
+    let full = ownplayer.themes.ink(t.accent_text)
+    let under = v.style(ui.Style { font: face(kind.pt, ui.FACE_BOLD), color: .Some(pale) })
+    let over = v.style(ui.Style { font: face(kind.pt, ui.FACE_BOLD), color: .Some(if now is .Some(_) { full } else { ui.Color.with_alpha(full, fresh) }) })
+    let clip = v.style(ui.Style { clip_children: true })
+    for r in 0..rows.len() {
+        v.row_ix(r, ui.Box { w: .Fill, h: .Fixed { pt: kind.row } }) { mut v =>
+            for k in rows[r].0..rows[r].1 {
+                let word: view ownplayer.online.lyrics.Word = s.words[k]
+                let wide = word_w(word.text, kind, mut v)
+                let sung: f32 = if now is .Some(_) && !by_word { 1.0 } else if now is .Some(ms) { ownplayer.online.flow.passed(word.at_ms, word.end_ms, ms) } else if fresh > 0.0 { 1.0 } else { 0.0 }
+                v.stack("w${k}", ui.Box { w: .Fixed { pt: wide + kind.space }, h: .Fill }) { mut v =>
+                    v.text_box("under", word.text, .Fixed { pt: wide + 1.0 }, .Fill, under)
+                    if sung > 0.0 {
+                        v.row("sung", ui.Box { w: .Fixed { pt: wide * sung + 1.0 }, h: .Fill, style: clip }) { mut v =>
+                            v.decorative()
+                            v.text_box("over", word.text, .Fixed { pt: wide + 1.0 }, .Fill, over)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Three dots that fill one after another until somebody sings again.
+priv fn dots(s: ownplayer.online.flow.Step, now: u64, kind: Type, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let at = ownplayer.online.flow.passed(s.at_ms, s.end_ms, now) * 3.0
+    v.canvas_static("dots", ui.Size { w: 96.0, h: kind.row }) { mut c =>
+        for k in 0..3u64 {
+            let on = ui.clamp01(at - k.to_f32())
+            let ink = ui.Color.mix_srgb(ui.Color.mix_srgb(ownplayer.themes.ink(t.side_bottom), ownplayer.themes.ink(t.soft), 0.4), ownplayer.themes.ink(t.accent_text), on)
+            let p = ui.canvas.Pt.new(12.0 + k.to_f32() * 30.0, kind.row / 2.0)
+            c.line(p, p, ui.canvas.StrokeStyle { width: 11.0 + 6.0 * on, ink, caps: ui.CAP_ROUND })
+        }
+    }
+    v.decorative()
+}

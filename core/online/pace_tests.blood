@@ -1,0 +1,21 @@
+namespace ownplayer.online.pace
+
+test "the time left follows the pace a step turns out to have" {
+    let fresh = [Leg { step: .Lyrics, total: 100 }, Leg { step: .Profiles, total: 10 }]
+    assert left_ms(fresh) == 100_000
+    // Fifty that took a second each: the other fifty are likely to as well.
+    let slow = left_ms([Leg { step: .Lyrics, total: 100, done: 50, spent_ms: 50_000 }])
+    assert slow > 40_000 && slow < 50_000
+    assert left_ms([Leg { step: .Lyrics, total: 100, done: 7, ended: true }]) == 0
+}
+
+test "the whole pass never goes back when a step ends or is skipped" {
+    let before = part([Leg { step: .Lyrics, total: 100, done: 40 }, Leg { step: .Profiles, total: 10 }])
+    let after = part([Leg { step: .Lyrics, total: 100, done: 40, ended: true }, Leg { step: .Profiles, total: 10 }])
+    assert before == 0.2 && after == 0.5 && part([]) == 1.0
+}
+
+test "the time left is said in round numbers" {
+    assert say(20_000, .English) == "less than a minute" && say(60_000, .English) == "about 1 minute" && say(250_000, .English) == "about 4 minutes"
+    assert say(23 * 60_000, .English) == "about 25 minutes" && say(60 * 60_000, .English) == "about 1 hour" && say(82 * 60_000, .English) == "about 1 hour 20 minutes"
+}

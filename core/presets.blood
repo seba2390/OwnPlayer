@@ -1,0 +1,185 @@
+/// The equalizer's presets: the six built-in ones, the listener's changes to them, and the listener's own.
+namespace ownplayer.presets
+
+/// The setting this is kept under.
+const KEY: str = "equalizer"
+pub const MAX_CUSTOM: u64 = 24
+pub const MAX_NAME: u64 = 32
+
+struct BuiltIn { id: str, name: str, gains_db: [f32; 10] }
+
+const BUILT_IN: [BuiltIn; 6] = [
+    BuiltIn { id: "flat", name: "Flat", gains_db: [0.0; 10] },
+    BuiltIn { id: "bassBoost", name: "Bass boost", gains_db: [6.0, 5.0, 4.0, 2.0, 0.0, -1.0, -2.0, -2.0, -1.0, 0.0] },
+    BuiltIn { id: "trebleBoost", name: "Treble boost", gains_db: [-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 5.0, 6.0, 6.0, 5.0] },
+    BuiltIn { id: "rock", name: "Rock", gains_db: [4.0, 3.0, 1.0, -1.0, -2.0, -1.0, 1.0, 2.0, 3.0, 4.0] },
+    BuiltIn { id: "pop", name: "Pop", gains_db: [-1.0, 1.0, 3.0, 4.0, 3.0, 0.0, -1.0, -1.0, 1.0, 2.0] },
+    BuiltIn { id: "vocal", name: "Vocal", gains_db: [-3.0, -2.0, -1.0, 2.0, 4.0, 5.0, 4.0, 2.0, -1.0, -2.0] },
+]
+
+/// A sound under a name. For a changed built-in preset only the id and the sound count.
+@derive(Eq, Show)
+pub struct Preset {
+    pub id: str
+    pub name: str = ""
+    pub preamp_db: f32 = 0.0
+    pub gains_db: [f32; 10] = [0.0; 10]
+}
+
+@derive(Eq, Show)
+pub struct Presets {
+    pub now: ownplayer.equalizer.Settings = ownplayer.equalizer.Settings {}
+    /// The preset `now` started from.
+    pub selected: str = "flat"
+    /// The newest first.
+    pub custom: Vec<Preset> = []
+    pub changed: Vec<Preset> = []
+}
+
+/// Every preset to choose from: the listener's own first.
+pub fn Presets.all(p: Presets) -> Vec<Preset> {
+    let out: Vec<Preset> = [c.clone() for c in p.custom]
+    for b in BUILT_IN {
+        let it = Preset { id: b.id.clone(), name: b.name.clone(), gains_db: b.gains_db }
+        if place(p.changed, b.id) is .Some(i) { it.preamp_db = p.changed[i].preamp_db; it.gains_db = p.changed[i].gains_db }
+        out.push(it)
+    }
+    out
+}
+
+pub fn Presets.find(p: Presets, id: str) -> Option<Preset> {
+    for it in move p.all() { if it.id == id { return .Some(it) } }
+    .None
+}
+
+priv fn place(list: [Preset], id: str) -> Option<u64> {
+    for i in 0..list.len() { if list[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Presets.is_custom(p: Presets, id: str) -> bool { place(p.custom, id) is .Some(_) }
+
+/// Whether a built-in preset has been saved over.
+pub fn Presets.is_changed(p: Presets, id: str) -> bool { place(p.changed, id) is .Some(_) }
+
+/// Whether the sound differs from the preset it started from.
+pub fn Presets.is_edited(p: Presets) -> bool {
+    match p.find(p.selected) {
+        .Some(it) => it.gains_db != p.now.gains_db || it.preamp_db != p.now.preamp_db
+        .None => true
+    }
+}
+
+pub fn Presets.choose(mut p: Presets, id: str) {
+    let .Some(it) = p.find(id) else { return }
+    p.selected = it.id.clone()
+    p.now.gains_db = it.gains_db
+    p.now.preamp_db = it.preamp_db
+}
+
+/// Goes back to the sound it all came with. The presets stay.
+pub fn Presets.reset(mut p: Presets) { p.now = ownplayer.equalizer.Settings {}; p.selected = "flat" }
+
+/// Saves the sound over the chosen preset.
+pub fn Presets.save(mut p: Presets) {
+    let id = p.selected.clone()
+    if place(p.custom, id) is .Some(i) {
+        p.custom[i].preamp_db = p.now.preamp_db
+        p.custom[i].gains_db = p.now.gains_db
+        return
+    }
+    p.changed.retain(|c: Preset| -> bool { c.id != id })
+    p.changed.push(Preset { id, preamp_db: p.now.preamp_db, gains_db: p.now.gains_db })
+}
+
+/// Why a preset wasn't saved under a new name.
+@derive(Copy, Eq, Show)
+pub enum Refused { NoName, Full }
+
+/// Saves the sound as a preset called `name`. One of the listener's own with that name is replaced.
+pub fn Presets.save_as(mut p: Presets, name: str) fails { Refused } {
+    let label = ownplayer.track.shorten(name.trim(), MAX_NAME)
+    if label.is_empty() { fail .NoName }
+    // Names differ by more than case, so the name can be the id.
+    let id = "user:${std.text.lower(label)}"
+    if !p.is_custom(id) && p.custom.len() >= MAX_CUSTOM { fail .Full }
+    p.custom.retain(|c: Preset| -> bool { c.id != id })
+    let all: Vec<Preset> = [Preset { id: id.clone(), name: label.clone(), preamp_db: p.now.preamp_db, gains_db: p.now.gains_db }]
+    for c in p.custom { all.push(c.clone()) }
+    p.custom = all
+    p.selected = id
+}
+
+/// Deletes one of the listener's own presets, or brings a built-in one back to how it came.
+pub fn Presets.drop(mut p: Presets, id: str) {
+    let was_custom = p.is_custom(id)
+    p.custom.retain(|c: Preset| -> bool { c.id != id })
+    p.changed.retain(|c: Preset| -> bool { c.id != id })
+    if p.selected == id { p.choose(if was_custom { "flat" } else { id }) }
+}
+
+/// A preset of the listener's from elsewhere, with what is out of range brought into it.
+pub fn preset(name: str, preamp_db: f32, from: [f32]) -> Preset {
+    let label = ownplayer.track.shorten(name.trim(), MAX_NAME)
+    Preset { id: "user:${std.text.lower(label)}", name: label, preamp_db: in_range(preamp_db), gains_db: gains(from) }
+}
+
+/// Adds presets whose names aren't taken, as many as fit.
+pub fn Presets.adopt(mut p: Presets, all: [Preset]) {
+    for it in all { if !it.name.is_empty() && !p.is_custom(it.id) && p.custom.len() < MAX_CUSTOM { p.custom.push(it.clone()) } }
+}
+
+/// How presets are written down: gains as lists, since a list of any length can be read.
+@derive(std.Json)
+priv struct SavedPreset {
+    id: str
+    name: str = ""
+    preamp_db: f32 = 0.0
+    gains_db: Vec<f32> = []
+}
+
+@derive(std.Json)
+priv struct Saved {
+    on: bool = true
+    preamp_db: f32 = 0.0
+    gains_db: Vec<f32> = []
+    selected: str = "flat"
+    custom: Vec<SavedPreset> = []
+    changed: Vec<SavedPreset> = []
+}
+
+priv fn in_range(db: f32) -> f32 { std.num.clamp(db, -ownplayer.equalizer.MAX_DB, ownplayer.equalizer.MAX_DB) }
+
+priv fn gains(from: [f32]) -> [f32; 10] {
+    let out: [f32; 10] = [0.0; 10]
+    for i in 0..std.num.min(from.len(), ownplayer.equalizer.BANDS) { out[i] = in_range(from[i]) }
+    out
+}
+
+priv fn listed(from: [f32; 10]) -> Vec<f32> { [g for g in from] }
+
+priv fn read(from: [SavedPreset]) -> Vec<Preset> {
+    [Preset { id: s.id.clone(), name: s.name.clone(), preamp_db: in_range(s.preamp_db), gains_db: gains(s.gains_db) } for s in from]
+}
+
+priv fn written(from: [Preset]) -> Vec<SavedPreset> {
+    [SavedPreset { id: p.id.clone(), name: p.name.clone(), preamp_db: p.preamp_db, gains_db: listed(p.gains_db) } for p in from]
+}
+
+/// The presets as they were left. Damaged ones count as none.
+pub fn load() -> Presets needs { sql.Db } fails { sql.Error } {
+    let .Some(text) = ownplayer.store.setting(KEY)? else { return Presets {} }
+    let .Ok(s) = try std.json.decode<Saved>(text) else { return Presets {} }
+    Presets {
+        now: ownplayer.equalizer.Settings { on: s.on, preamp_db: in_range(s.preamp_db), gains_db: gains(s.gains_db) }
+        selected: s.selected.clone(), custom: read(s.custom), changed: read(s.changed)
+    }
+}
+
+pub fn Presets.store(p: Presets) needs { sql.Db } fails { sql.Error } {
+    let s = Saved {
+        on: p.now.on, preamp_db: p.now.preamp_db, gains_db: listed(p.now.gains_db), selected: p.selected.clone()
+        custom: written(p.custom), changed: written(p.changed)
+    }
+    ownplayer.store.set_setting(KEY, std.json.encode(s))?
+}

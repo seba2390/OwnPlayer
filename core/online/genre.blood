@@ -1,0 +1,52 @@
+/// Genre labels in one spelling.
+namespace ownplayer.online.genre
+
+/// Spellings of the two genres everybody writes differently, as keys.
+const HIP_HOP: [str; 2] = ["hiphop", "hip hop"]
+const RNB: [str; 7] = ["r&b", "r n b", "rnb", "r & b", "r and b", "rhythm and blues", "rhythm & blues"]
+
+/// The first genre in a tag, tidied: "hip-hop; rap" is "Hip Hop". "" when there is none.
+pub fn tidy(tag: str) -> str {
+    let first = primary(tag)
+    let key = key_of(first)
+    if key.is_empty() { return "" }
+    for k in HIP_HOP { if k == key { return "Hip Hop" } }
+    for k in RNB { if k == key { return "R&B" } }
+    std.text.join([word(w) for w in first.split(" ")], " ")
+}
+
+/// The first part of a list of genres, with dashes and underscores read as spaces.
+priv fn primary(tag: str) -> str {
+    let part = ""
+    for c in ownplayer.online.letters.compose(tag).chars() {
+        if c == ';' || c == ',' || c == '/' || c == '|' {
+            if !part.trim_view().is_empty() { break }
+            part.clear()
+        } else if c == '_' || c == '-' || (c >= 0x2010 && c <= 0x2015) || c == 0x2212 { part.push(" ") } else { part.push_char(c) }
+    }
+    ownplayer.online.text.squeeze(part)
+}
+
+priv fn key_of(genre: str) -> str {
+    let out = ""
+    for c in std.text.lower(genre).chars() {
+        if c == '\'' || c == 0x2019 || c == 0x60 || c == 0xb4 { continue }
+        let keep = ownplayer.online.text.is_wordy(c) || c == '&' || c == '+'
+        if keep { out.push_char(c) } else { out.push(" ") }
+    }
+    ownplayer.online.text.squeeze(out)
+}
+
+/// One word of a genre. Short capitals such as "EDM" stay as they are.
+priv fn word(w: str) -> str {
+    if w.contains("&") || w.contains("+") { return std.text.upper(w) }
+    let capitals = w.len() >= 2 && w.len() <= 5
+    for i in 0..w.len() {
+        let b = w.byte(i)
+        if !((b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')) { capitals = false }
+    }
+    if capitals { return w.clone() }
+    let low = std.text.lower(w)
+    let head = low.decode_char(0).len
+    "${std.text.upper(low[0..head].clone())}${low[head..low.len()]}"
+}

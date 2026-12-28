@@ -1,0 +1,53 @@
+namespace ownplayer.artwork
+
+/// A PNG `w` by `h` whose pixels are red to the left of `red` and blue from there on.
+fn png(w: u32, h: u32, red: u32) -> Vec<u8> fails { image.Error } {
+    let pixels: Vec<u8> = []
+    for _ in 0..h { for x in 0..w { for b in (if x < red { [255u8, 0, 0, 255] } else { [0u8, 0, 255, 255] }) { pixels.push(b) } } }
+    image.png_encode(image.Image { w, h, pixels })?
+}
+
+test "a wide picture loses its sides and a large one is made smaller" {
+    let .Some(p) = square(png(30, 10, 10)?, 100) else { assert false; return }
+    assert (p.w, p.h) == (10, 10)
+    assert p.pixels[0] == 0 && p.pixels[2] == 255
+    let .Some(small) = square(png(64, 64, 32)?, 16) else { assert false; return }
+    assert (small.w, small.h) == (16, 16)
+    assert small.pixels[0] == 255
+}
+
+test "what isn't a picture is none" {
+    assert square([], 16) is .None
+    assert square(std.bytes.of_str("not a picture at all"), 16) is .None
+}
+
+test "a folder's cover stands in for songs without one" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/m")?
+        std.sys.write_text("/m/a.mp3", "no tags")?
+        assert find(["/m/a.mp3"]).is_empty()
+        let cover = png(40, 40, 7)?
+        std.sys.Fs.write("/m/Folder.PNG", cover)?
+        assert find(["/m/a.mp3"]) == cover
+    }
+}
+
+test "the painter answers every job, the newest first" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let picture = png(4, 4, 4)?
+        let jobs = std.sync.Channel.new<Job>(0)
+        let made = std.sync.Channel.new<Made>(0)
+        let _ = jobs.send(Job { key: "old", edge: 8 })
+        let _ = jobs.send(Job { key: "new", bytes: picture, edge: 8 })
+        let got: Vec<(str, bool)> = []
+        scope {
+            let work = fork { painter(jobs, made) }
+            for _ in 0..2u64 { if move (try made.recv()) is .Ok(m) { got.push((m.key.clone(), m.picture is .Some(_))) } }
+            jobs.close()
+            std.tasks.Task.join_ok(move work)
+        }
+        assert got == [("new", true), ("old", false)]
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move made)
+    }
+}

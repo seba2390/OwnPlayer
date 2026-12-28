@@ -1,0 +1,375 @@
+/// What a music file carries besides the tags the song list needs: its cover, its lyrics and the rarer
+/// fields. Read when they are first wanted, from ID3 (MP3, and inside WAV and AIFF), FLAC, Ogg and MP4.
+namespace ownplayer.extras
+
+@derive(Eq, Show)
+pub struct Extras {
+    pub album_artist: str = ""
+    pub composer: str = ""
+    pub comments: str = ""
+    pub disc: u64 = 0
+    pub bpm: u64 = 0
+    /// MusicBrainz ids of the recording, the release and the artist.
+    pub recording: str = ""
+    pub release: str = ""
+    pub mb_artist: str = ""
+    /// Lyrics as written, with times in front of the lines or not.
+    pub lyrics: str = ""
+    pub picture: Vec<u8> = []
+}
+
+/// The most of a tag that is read. It has to hold the cover.
+const MAX_TAG: u64 = 33_554_432
+
+/// A file that can't be read has no extras.
+pub fn read(path: str) -> Extras needs { std.sys.Fs } { (try read_open(path)).ok() ?? Extras {} }
+
+/// Whether a song has a cover, in its file or beside it.
+pub fn has_picture(path: str) -> bool needs { std.sys.Fs } { !read(path).picture.is_empty() || folder_picture(path) is .Some(_) }
+
+priv fn read_open(path: str) -> Extras needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.close_quiet(move fd)
+    let x = Extras {}
+    let head = ownplayer.chunks.read_span(fd, 0, 12)?
+    let magic = ownplayer.chunks.fourcc(head, 0)
+    if magic == "fLaC" { flac(fd, 4, mut x)? }
+    else if magic == "OggS" { ogg(ownplayer.chunks.read_span(fd, 0, MAX_TAG)?, mut x) }
+    else if ownplayer.chunks.fourcc(head, 4) == "ftyp" { mp4(fd, mut x)? }
+    else if magic == "RIFF" || magic == "FORM" {
+        for c in ownplayer.chunks.list(fd, if magic == "RIFF" { .Little } else { .Big })? {
+            if std.text.lower(c.id) == "id3 " { id3(ownplayer.chunks.read_span(fd, c.at, std.num.min(c.len, MAX_TAG))?, mut x) }
+        }
+    } else if head.len() > 9 && head[0] == 'I' && head[1] == 'D' && head[2] == '3' {
+        let size = 10 + syncsafe(head, 6)
+        id3(ownplayer.chunks.read_span(fd, 0, std.num.min(size, MAX_TAG))?, mut x)
+    }
+    x
+}
+
+/// Files a value under the field that a tag's name stands for, keeping the first.
+priv fn set(mut x: Extras, name: str, value: str) {
+    let v = value.trim()
+    if v.is_empty() { return }
+    match std.text.lower(name).replace("_", "").replace(" ", "") {
+        "albumartist" | "tpe2" | "tp2" | "aart" => if x.album_artist.is_empty() { x.album_artist = v }
+        "composer" | "tcom" | "tcm" => if x.composer.is_empty() { x.composer = v }
+        "comment" | "description" => if x.comments.is_empty() { x.comments = v }
+        "disc" | "discnumber" | "tpos" | "tpa" => if x.disc == 0 { x.disc = ownplayer.track.parse_position(v) }
+        "bpm" | "tbpm" | "tbp" | "tempo" => if x.bpm == 0 { x.bpm = ownplayer.track.parse_position(v) }
+        "musicbrainztrackid" => if x.recording.is_empty() { x.recording = v }
+        "musicbrainzalbumid" => if x.release.is_empty() { x.release = v }
+        "musicbrainzartistid" => if x.mb_artist.is_empty() { x.mb_artist = v }
+        "lyrics" | "unsyncedlyrics" | "syncedlyrics" => if x.lyrics.is_empty() || (is_timed(v) && !is_timed(x.lyrics)) { x.lyrics = v }
+        _ => {}
+    }
+}
+
+priv fn is_timed(s: str) -> bool { s.contains("[0") }
+
+/// Keeps `data` as the cover when there is none yet, or when it is marked as the front.
+priv fn picture(mut x: Extras, move data: Vec<u8>, front: bool) {
+    if data.len() >= 100 && (x.picture.is_empty() || front) { x.picture = move data }
+}
+
+// ID3
+
+/// Four bytes that hold seven bits each.
+priv fn syncsafe(b: [u8], at: u64) -> u64 {
+    if at + 4 > b.len() { return 0 }
+    let n: u64 = 0
+    for i in 0..4u64 { n = (n << 7) | (b[at + i] & 0x7F).to_u64() }
+    n
+}
+
+pub fn id3(b: [u8], mut x: Extras) {
+    if b.len() < 10 || b[0] != 'I' || b[1] != 'D' || b[2] != '3' { return }
+    let version = b[3]
+    let end = std.num.min(10 + syncsafe(b, 6), b.len())
+    let at: u64 = 10
+    // Before 2.4 the whole tag is unsynchronised at once, from 2.4 on each frame by itself.
+    let whole = b[5] & 0x80 != 0 && version < 4
+    let body = if whole { resync(b[10..end]) } else { b[10..end].to_vec() }
+    let more = b[5] & 0x40 != 0
+    at = if more && version >= 3 { if version == 4 { syncsafe(body, 0) } else { 4 + ownplayer.chunks.u32_at(body, 0, .Big) } } else { 0 }
+    let (name_len, head_len): (u64, u64) = if version == 2 { (3, 6) } else { (4, 10) }
+    while at + head_len <= body.len() && body[at] != 0 {
+        let name = std.text.from_utf8_slice(body[at..at + name_len]) ?? ""
+        let size = if version == 2 { (body[3 + at].to_u64() << 16) | ownplayer.chunks.u16_at(body, at + 4, .Big) }
+            else if version == 4 { syncsafe(body, at + 4) } else { ownplayer.chunks.u32_at(body, at + 4, .Big) }
+        let flags = if version == 2 { 0u8 } else { body[at + 9] }
+        at += head_len
+        if size == 0 || size > body.len() - at { break }
+        // Compressed and encrypted frames are left alone.
+        let shut = if version == 4 { flags & 0x0C != 0 } else { flags & 0xC0 != 0 }
+        if !shut {
+            let from = at + (if version == 4 && flags & 0x01 != 0 { 4u64 } else { 0 })
+            if from <= at + size {
+                let data = if version == 4 && flags & 0x02 != 0 { resync(body[from..at + size]) } else { body[from..at + size].to_vec() }
+                frame(name, data, mut x)
+            }
+        }
+        at += size
+    }
+}
+
+/// Drops the zero that was put after each 0xFF.
+priv fn resync(b: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(b.len())
+    let i: u64 = 0
+    while i < b.len() {
+        out.push(b[i])
+        i += if b[i] == 0xFF && i + 1 < b.len() && b[i + 1] == 0 { 2 } else { 1 }
+    }
+    out
+}
+
+priv fn frame(name: str, b: [u8], mut x: Extras) {
+    if b.len() < 2 { return }
+    let coding = b[0]
+    match name {
+        "APIC" | "PIC" => {
+            // The kind of file, then what the picture shows, a description, and the picture.
+            let kind = if name == "PIC" { 4u64 } else { after_text(b, 1, 0) }
+            if kind + 1 < b.len() {
+                let data = after_text(b, kind + 1, coding)
+                if data < b.len() { picture(mut x, b[data..b.len()].to_vec(), b[kind] == 3 && x.picture.is_empty()) }
+            }
+        }
+        "USLT" | "ULT" => if b.len() > 4 { set(mut x, "lyrics", decode(b[after_text(b, 4, coding)..b.len()], coding)) }
+        "COMM" | "COM" => if b.len() > 4 {
+            let text = after_text(b, 4, coding)
+            // A described comment is mostly some program's own data.
+            if decode(b[4..text], coding).trim().is_empty() { set(mut x, "comment", decode(b[text..b.len()], coding)) }
+        }
+        "TXXX" | "TXX" => {
+            let text = after_text(b, 1, coding)
+            set(mut x, decode(b[1..text], coding).trim(), decode(b[text..b.len()], coding))
+        }
+        "UFID" => {
+            let id = after_text(b, 0, 0)
+            if (std.text.from_utf8_slice(b[0..id]) ?? "").contains("musicbrainz.org") { set(mut x, "musicbrainztrackid", decode(b[id..b.len()], 3)) }
+        }
+        _ => if name.starts_with("T") { set(mut x, name, decode(b[1..b.len()], coding)) }
+    }
+}
+
+/// Where the text that starts at `at` ends, past its closing zero.
+priv fn after_text(b: [u8], at: u64, coding: u8) -> u64 {
+    let i = at
+    if coding == 1 || coding == 2 {
+        while i + 1 < b.len() { if b[i] == 0 && b[i + 1] == 0 { return i + 2 }; i += 2 }
+    } else { while i < b.len() { if b[i] == 0 { return i + 1 }; i += 1 } }
+    b.len()
+}
+
+/// Text in one of ID3's four codings, up to its first zero.
+priv fn decode(b: [u8], coding: u8) -> str {
+    let out = ""
+    if coding == 1 || coding == 2 {
+        let little = coding == 1 && b.len() >= 2 && b[0] == 0xFF && b[1] == 0xFE
+        let marked = b.len() >= 2 && (little || (b[0] == 0xFE && b[1] == 0xFF))
+        let i: u64 = if marked { 2 } else { 0 }
+        let order: ownplayer.chunks.Order = if little || (coding == 1 && !marked) { .Little } else { .Big }
+        while i + 1 < b.len() {
+            let c = ownplayer.chunks.u16_at(b, i, order)
+            i += 2
+            if c == 0 { break }
+            if c >= 0xD800 && c < 0xDC00 && i + 1 < b.len() {
+                let low = ownplayer.chunks.u16_at(b, i, order)
+                if low >= 0xDC00 && low < 0xE000 { out.push_scalar((0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00)).to_u32()); i += 2 }
+            } else if c < 0xD800 || c >= 0xE000 { out.push_scalar(c.to_u32()) }
+        }
+        return out
+    }
+    let end: u64 = 0
+    while end < b.len() && b[end] != 0 { end += 1 }
+    if coding == 3 && (try std.text.from_utf8_slice(b[0..end])) is .Ok(s) { return s }
+    for i in 0..end { out.push_scalar(b[i].to_u32()) }
+    out
+}
+
+// FLAC and Ogg
+
+priv fn flac(fd: std.os.Fd, from: u64, mut x: Extras) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at = from
+    for _ in 0..256u64 {
+        let head = ownplayer.chunks.read_span(fd, at, 4)?
+        if head.len() < 4 { return }
+        let len = ownplayer.chunks.u32_at(head, 0, .Big) & 0xFF_FFFF
+        let kind = head[0] & 0x7F
+        if kind == 4 { comments(ownplayer.chunks.read_span(fd, at + 4, len)?, mut x) }
+        if kind == 6 { flac_picture(ownplayer.chunks.read_span(fd, at + 4, len)?, mut x) }
+        if head[0] >= 0x80 { return }
+        at += 4 + len
+    }
+}
+
+/// `NAME=value` pairs, each with a little-endian length in front.
+pub fn comments(b: [u8], mut x: Extras) {
+    let at = 4 + ownplayer.chunks.u32_at(b, 0, .Little)
+    let count = ownplayer.chunks.u32_at(b, at, .Little)
+    at += 4
+    let seen: u64 = 0
+    while seen < count && at + 4 <= b.len() {
+        let len = ownplayer.chunks.u32_at(b, at, .Little)
+        at += 4
+        if len > b.len() - at { return }
+        let entry = std.text.from_utf8_slice(b[at..at + len]) ?? ""
+        let eq = entry.find("=") ?? 0
+        if eq > 0 {
+            let (name, value) = (entry[0..eq].clone(), entry[eq + 1..entry.len()].clone())
+            if name.eq_ignore_ascii_case("metadata_block_picture") {
+                if (try std.enc.base64_decode_vec(std.bytes.of_str(value), .Standard)) is .Ok(block) { flac_picture(block, mut x) }
+            } else { set(mut x, name, value) }
+        }
+        at += len
+        seen += 1
+    }
+}
+
+/// What it shows, two texts, four numbers, then the picture.
+priv fn flac_picture(b: [u8], mut x: Extras) {
+    let front = ownplayer.chunks.u32_at(b, 0, .Big) == 3
+    let at = 8 + ownplayer.chunks.u32_at(b, 4, .Big)
+    at += 4 + ownplayer.chunks.u32_at(b, at, .Big) + 16
+    let len = ownplayer.chunks.u32_at(b, at, .Big)
+    at += 4
+    if at < b.len() && len <= b.len() - at { picture(mut x, b[at..at + len].to_vec(), front) }
+}
+
+/// The comments are the second packet of an Ogg stream, spread over as many pages as they need.
+priv fn ogg(b: [u8], mut x: Extras) {
+    let packet: Vec<u8> = []
+    let done: u64 = 0
+    let at: u64 = 0
+    while at + 27 <= b.len() && ownplayer.chunks.fourcc(b, at) == "OggS" && done < 2 {
+        let segments = b[at + 26].to_u64()
+        let body = at + 27 + segments
+        if body > b.len() { break }
+        for s in 0..segments {
+            let len = b[at + 27 + s].to_u64()
+            if done == 1 && body + len <= b.len() { for i in 0..len { packet.push(b[body + i]) } }
+            body += len
+            if len < 255 { done += 1 }
+        }
+        at = body
+    }
+    // Vorbis puts a byte and its name in front, Opus only "OpusTags".
+    let skip: u64 = if packet.len() > 8 && packet[0] == 'O' { 8 } else { 7 }
+    if packet.len() > skip { comments(packet.view_of()[skip..packet.len()], mut x) }
+}
+
+// MP4
+
+priv struct Box { name: str, at: u64, len: u64 }
+
+/// The box at `at` of `b`, which ends before `end`.
+priv fn box_at(b: [u8], at: u64, end: u64) -> Option<Box> {
+    if at + 8 > end { return .None }
+    let len = ownplayer.chunks.u32_at(b, at, .Big)
+    if len < 8 || len > end - at { return .None }
+    // Names such as "©lyr" aren't ASCII.
+    let name = ""
+    for i in 4..8u64 { name.push_scalar(b[at + i].to_u32()) }
+    .Some(Box { name, at: at + 8, len: len - 8 })
+}
+
+priv fn mp4(fd: std.os.Fd, mut x: Extras) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let size = std.sys.Fs.size(fd)?
+    let at: u64 = 0
+    for _ in 0..1_024u64 {
+        let head = ownplayer.chunks.read_span(fd, at, 16)?
+        if head.len() < 8 { return }
+        let len = ownplayer.chunks.u32_at(head, 0, .Big)
+        // A length of 1 means the real one follows in eight bytes, 0 means the rest of the file.
+        if len == 1 { len = (ownplayer.chunks.u32_at(head, 8, .Big) << 32) | ownplayer.chunks.u32_at(head, 12, .Big) }
+        if len == 0 { len = size - at }
+        if len < 8 || len > size - at { return }
+        if ownplayer.chunks.fourcc(head, 4) == "moov" {
+            let b = ownplayer.chunks.read_span(fd, at + 8, std.num.min(len - 8, MAX_TAG))?
+            mp4_tags(b, mut x)
+            return
+        }
+        at += len
+    }
+}
+
+/// `b` is the body of a `moov` box: the tags are in udta, meta, ilst.
+pub fn mp4_tags(b: [u8], mut x: Extras) {
+    let (from, end) = (0u64, b.len())
+    for step in ["udta", "meta", "ilst"] {
+        let at = from
+        let hit = false
+        while box_at(b, at, end) is .Some(c) {
+            at = c.at + c.len
+            if c.name == step { hit = true; from = c.at + (if step == "meta" { 4u64 } else { 0 }); end = c.at + c.len; break }
+        }
+        if !hit || from > end { return }
+    }
+    let at = from
+    while box_at(b, at, end) is .Some(item) {
+        at = item.at + item.len
+        mp4_item(b, item, mut x)
+    }
+}
+
+priv fn mp4_item(b: [u8], item: Box, mut x: Extras) {
+    let own = ""
+    let at = item.at
+    while box_at(b, at, item.at + item.len) is .Some(c) {
+        at = c.at + c.len
+        if c.name == "name" && c.len > 4 { own = decode(b[c.at + 4..c.at + c.len], 3) }
+        if c.name != "data" || c.len <= 8 { continue }
+        let data = b[c.at + 8..c.at + c.len].to_vec()
+        match item.name {
+            "covr" => picture(mut x, data, false)
+            "©lyr" => set(mut x, "lyrics", decode(data, 3))
+            "©wrt" => set(mut x, "composer", decode(data, 3))
+            "©cmt" => set(mut x, "comment", decode(data, 3))
+            "aART" => set(mut x, "albumartist", decode(data, 3))
+            "disk" => if x.disc == 0 { x.disc = ownplayer.chunks.u16_at(data, 2, .Big) }
+            "tmpo" => if x.bpm == 0 { x.bpm = ownplayer.chunks.u16_at(data, 0, .Big) }
+            "----" => set(mut x, own.replace("MusicBrainz ", "musicbrainz").replace(" Id", "id"), decode(data, 3))
+            _ => {}
+        }
+    }
+}
+
+// Files beside the music
+
+const COVER_NAMES: [str; 6] = ["cover", "folder", "front", "album", "artwork", "poster"]
+
+/// The picture kept in the song's folder, as "cover.jpg" and the like.
+pub fn folder_picture(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let dir = (std.path.parent(path) ?? "")
+    let .Ok(entries) = try std.sys.Fs.list(dir) else { return .None }
+    for name in COVER_NAMES { for ext in ["jpg", "jpeg", "png", "webp"] {
+        for e in entries {
+            if e.name.eq_ignore_ascii_case("$name.$ext") {
+                let data = std.sys.Fs.read(std.path.join(dir, e.name)) ?? []
+                if data.len() >= 100 { return .Some(data) }
+            }
+        }
+    } }
+    .None
+}
+
+/// Lyrics in a file named like the song. One called just "lyrics" counts when the song is alone in its folder.
+pub fn beside(path: str) -> str needs { std.sys.Fs } {
+    let ext = ownplayer.track.extension(path)
+    let stem = path[0..path.len() - ext.len()].clone()
+    let names: Vec<str> = ["${stem}lrc", "${stem}txt"]
+    let dir = (std.path.parent(path) ?? "")
+    let songs: u64 = 0
+    for e in std.sys.Fs.list(dir) ?? [] { if ownplayer.track.is_supported(e.name) { songs += 1 } }
+    if songs == 1 { names.push(std.path.join(dir, "lyrics.lrc")); names.push(std.path.join(dir, "lyrics.txt")) }
+    for name in names {
+        let .Ok(data) = try std.sys.Fs.read(name) else { continue }
+        if data.len() > 1_000_000 { continue }
+        let text = if data.len() > 2 && data[0] == 0xEF && data[1] == 0xBB { data.view_of()[3..data.len()].to_vec() } else { data }
+        let s = (std.text.from_utf8_slice(text) ?? "").trim()
+        if !s.is_empty() { return s }
+    }
+    ""
+}

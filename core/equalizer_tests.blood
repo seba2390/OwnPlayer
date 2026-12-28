@@ -1,0 +1,66 @@
+namespace ownplayer.equalizer
+
+fn sine(hz: f64, frames: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..frames {
+        let v = (std.f64.sin(2.0 * std.f64.PI * hz * i.to_f64() / 48_000.0) * 0.1).to_f32()
+        out.push(v)
+        out.push(-v)
+    }
+    out
+}
+
+/// How much louder `hz` comes out than it went in, once the filters have settled.
+fn gain(s: Settings, hz: f64) -> f32 {
+    let f = Filter.new()
+    f.set(s, 48_000)
+    let out = f.run(sine(hz, 48_000))
+    let peak: f32 = 0.0
+    for i in 48_000..out.len() { peak = std.num.max(peak, std.f32.abs(out[i])) }
+    peak / 0.1
+}
+
+fn boost(band: u64, db: f32) -> Settings {
+    let s = Settings { on: true }
+    s.gains_db[band] = db
+    s
+}
+
+test "a band changes its own frequency by its gain and leaves distant ones alone" {
+    assert std.f32.abs(gain(boost(5, 12.0), 1000.0) - 3.981) < 0.02
+    assert std.f32.abs(gain(boost(5, -12.0), 1000.0) - 0.2512) < 0.005
+    assert std.f32.abs(gain(boost(5, 12.0), 64.0) - 1.0) < 0.02
+}
+
+test "the preamp scales everything, and switched off nothing changes" {
+    let s = Settings { on: true, preamp_db: -6.0 }
+    assert std.f32.abs(gain(s, 440.0) - 0.501) < 0.005
+    s.on = false
+    let x = sine(440.0, 100)
+    let f = Filter.new()
+    f.set(s, 48_000)
+    assert f.run(x) == x && s.is_flat() && !boost(0, 1.0).is_flat()
+}
+
+test "filtering in pieces gives the same sound as filtering at once" {
+    let x = sine(300.0, 1000)
+    let whole = Filter.new()
+    whole.set(boost(3, 6.0), 48_000)
+    let pieces = Filter.new()
+    pieces.set(boost(3, 6.0), 48_000)
+    let joined = pieces.run(x.view_of()[0..700])
+    let m = pieces.mark()
+    let _ = pieces.run(x.view_of()[700..900])
+    pieces.back_to(m)
+    for v in pieces.run(x.view_of()[700..2000]) { joined.push(v) }
+    assert joined == whole.run(x)
+}
+
+test "the drawn curve is what the filters do" {
+    let s = Settings { preamp_db: -3.0 }
+    s.gains_db = [6.0, 5.0, 4.0, 2.0, 0.0, -1.0, -2.0, -2.0, -1.0, 0.0]
+    for hz in [50.0f64, 200.0, 1000.0, 5000.0] {
+        let heard = 20.0 * std.f64.log10(gain(s, hz).to_f64())
+        assert std.f64.abs(heard - response_db(s, hz.to_f32()).to_f64()) < 0.1
+    }
+}

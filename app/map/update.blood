@@ -1,0 +1,274 @@
+/// How the sound map reacts to the listener, the library and the workers.
+namespace ownplayer.app
+
+/// The map is arranged again once this many more songs have been heard, or a third more where that is more:
+/// every new arrangement moves the songs, so there shouldn't be many.
+const BATCH: u64 = 24
+/// Songs heard before the time left is guessed.
+const PACE: u64 = 12
+/// How far the pointer moves before a click becomes a drag.
+const SLIP: f32 = 5.0
+/// How close stepping from song to song brings the map.
+const STEP_SCALE: f32 = 1.35
+
+fn App.on_map(mut a: App, move msg: MapMsg, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) needs { std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
+    match move msg {
+        .Hover { node } => a.map.hovered = node
+        .Press { x, y, clicks } => a.map.grip = .Some(Grip { x, y, from_x: x, from_y: y, clicks })
+        .Drag { x, y } => if a.map.grip is .Some(g) {
+            let moved = g.moved || std.f32.abs(x - g.from_x) + std.f32.abs(y - g.from_y) >= SLIP
+            if moved { a.map.camera = a.map.camera.pan(x - g.x, y - g.y); a.keep_in_sight(); a.map.hovered = .None }
+            a.map.grip = .Some(Grip { x: if moved { x } else { g.x }, y: if moved { y } else { g.y }, moved, ..g })
+        }
+        .Release => if a.map.grip is .Some(g) {
+            a.map.grip = .None
+            if g.moved { return }
+            let .Some(node) = a.map.camera.pick(a.map.graph.nodes, g.x, g.y, a.map.grasp()) else { a.map.chosen = .None; return }
+            let id = a.map.graph.nodes[node].id.clone()
+            a.map.chosen = .Some(id.clone())
+            if g.clicks == 2 { a.play_from_map(id, decode)? }
+        }
+        .Zoom { x, y, by } => a.zoom(x, y, by)
+        .ZoomBy { by } => { let (w, h) = a.map_size(); a.zoom(w / 2.0, h / 2.0, by) }
+        .Choose { id } => a.go_to(id)
+        .PlaySong { id } => a.play_from_map(id, decode)?
+        .PlayChosen => if a.map.chosen is .Some(id) { a.play_from_map(id.clone(), decode)? }
+        .Step { farthest } => a.step(farthest)
+        .Clear => a.map.chosen = .None
+        .Fit => a.fit_map()
+        .GoToPlaying => if a.playing_id() is .Some(id) { a.go_to(id) }
+        .Visit { id } => { a.go(.Map, ""); a.go_to(id) }
+        .Similar { id } => { a.map.similar_to = .Some(move id); a.map.wanted = true }
+        .CloseSimilar => a.map.similar_to = .None
+        .PlaySimilar { id } => {
+            let songs = [n.track for n in a.neighbors(id)]
+            if !songs.is_empty() { a.play_songs(songs, 0, false, decode)? }
+        }
+    }
+}
+
+/// Zooms the map by `by`, holding still what is at (`x`, `y`) on it.
+priv fn App.zoom(mut a: App, x: f32, y: f32, by: f32) {
+    a.map.camera = a.map.camera.zoom(x, y, by)
+    a.map.hovered = a.map.camera.pick(a.map.graph.nodes, x, y, a.map.grasp())
+    a.keep_in_sight()
+}
+
+/// After the listener moved the map: it can't be lost past an edge.
+priv fn App.keep_in_sight(mut a: App) {
+    let (w, h) = a.map_size()
+    a.map.camera = a.map.camera.within(a.map.graph.nodes, w, h)
+    a.map.moved = true
+}
+
+/// Zooms the map when it is what was pinched. Returns whether it was.
+pub fn App.pinch(mut a: App, p: ownplayer.pinch.Pinched) -> bool {
+    if !(a.at.page is .Map) || a.map.similar_to is .Some(_) || !(a.lists.popup is .None) { return false }
+    let ((left, top), (w, h)) = (a.map_corner(), a.map_size())
+    let (x, y) = (p.x - left, p.y - top)
+    if x < 0.0 || y < 0.0 || x > w || y > h { return false }
+    a.awake = AWAKE
+    a.zoom(x, y, p.by)
+    true
+}
+
+/// Plays a song, with the rest of the library to follow.
+fn App.play_from_map(mut a: App, id: str, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) needs { std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
+    if a.place_of(id) is .Some(at) { a.play_songs([i for i in 0..a.tracks.len()], at, false, decode)? }
+}
+
+/// Called when the map's page opens. From then on new songs are listened to, whatever page is showing.
+fn App.open_map(mut a: App) {
+    a.map.wanted = true
+    a.map.listening = true
+    a.map.hovered = .None
+    if !a.map.moved { a.fit_map() }
+}
+
+fn App.fit_map(mut a: App) {
+    let (w, h) = a.map_size()
+    a.map.camera = ownplayer.camera.fit(a.map.graph.nodes, w, h)
+    a.map.moved = false
+}
+
+/// Chooses a song and brings it to the middle.
+fn App.go_to(mut a: App, id: str) {
+    a.map.chosen = .Some(id.clone())
+    let .Some(node) = a.map.graph.find(id) else { a.map.awaited = true; return }
+    let (w, h) = a.map_size()
+    a.map.camera = a.map.camera.center(a.map.graph.nodes[node].x, a.map.graph.nodes[node].y, w, h, STEP_SCALE)
+    a.map.moved = true
+}
+
+/// With nothing chosen, stepping starts at the song with the most links.
+fn App.step(mut a: App, farthest: bool) {
+    let nodes: view Vec<ownplayer.graph.Node> = a.map.graph.nodes
+    if nodes.is_empty() { return }
+    let to: u64 = 0
+    if a.chosen_node() is .Some(node) {
+        let linked = a.map.graph.neighbors(node)
+        if linked.is_empty() { return }
+        to = if farthest { linked[linked.len() - 1].0 } else { linked[0].0 }
+    } else {
+        for i in 0..nodes.len() { if nodes[i].degree > nodes[to].degree { to = i } }
+    }
+    let id = nodes[to].id.clone()
+    a.go_to(id)
+}
+
+/// Keeps the map up to date. Runs with every tick, and does nothing until something asks for the map.
+fn App.tend_map(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if !a.map.wanted || a.scanning is .Some(_) { return }
+    if a.map.changed {
+        a.map.changed = false
+        let stamp = fingerprint(a.tracks)
+        if stamp != a.map.stamp {
+            a.map.stamp = stamp
+            ownplayer.features.tidy()?
+            a.map.heard = ownplayer.features.load(a.map.model)?
+            a.map.unheard = Set.new()
+            a.map.finished = false
+            a.map.queued = false
+            a.map.stale = true
+        }
+    }
+    if a.map.listening && !a.map.finished && a.map.deaf is .None { a.hear_next() }
+    if a.map.stale && !a.map.arranging {
+        a.map.stale = false
+        a.map.arranging = true
+        a.map.fresh = 0
+        let songs = a.map_songs()
+        a.map.jobs.push(.Arrange { stamp: a.map.stamp, songs: move songs })
+    }
+}
+
+/// Keeps every listener busy, with as much again waiting so that none has to idle until the next tick.
+/// Favorites come first, then what is played most.
+fn App.hear_next(mut a: App) needs { std.sys.Clock } {
+    if !a.map.queued {
+        a.map.queued = true
+        a.map.since_ns = std.sys.Clock.now()
+        a.map.since_heard = a.map.heard.len()
+        a.map.left_s = .None
+        let order: Vec<u64> = [i for i in 0..a.tracks.len()]
+        order.sort_by(|x: u64, y: u64| -> Ordering {
+            let (p, q) = ((a.tracks[x].favorite, a.tracks[x].play_count, y), (a.tracks[y].favorite, a.tracks[y].play_count, x))
+            if p < q { .Less } else if p > q { .Greater } else { .Equal }
+        })
+        a.map.waiting = [a.tracks[i].id.clone() for i in order]
+    }
+    let room = if a.map.ears > 1 { a.map.ears * 2 } else { 1 }
+    while a.map.hearing.len() < room {
+        let .Ok(id) = try a.map.waiting.pop() else { break }
+        if a.map.heard.contains(id) || a.map.unheard.contains(id) || a.map.hearing.contains(id) { continue }
+        let .Some(i) = a.place_of(id) else { continue }
+        a.map.jobs.push(.Hear { id: id.clone(), path: a.tracks[i].path.clone(), duration_ms: a.tracks[i].duration_ms })
+        a.map.hearing.push(id)
+    }
+    if a.map.hearing.is_empty() {
+        a.map.finished = true
+        if a.map.fresh > 0 { a.map.stale = true }
+        return
+    }
+    let done = a.map.heard.len().saturating_sub(a.map.since_heard)
+    if done >= PACE {
+        let took = std.sys.Clock.now().saturating_sub(a.map.since_ns) / 1_000_000
+        a.map.left_s = .Some(took * (a.map.waiting.len() + a.map.hearing.len()) / done / 1000)
+    }
+}
+
+/// This song is no longer being listened to.
+priv fn SoundMap.let_go(mut m: SoundMap, id: str) { m.hearing = [other.clone() for other in m.hearing if other != id] }
+
+fn App.hear_map(mut a: App, move news: ownplayer.listen.News) needs { sql.Db } fails { sql.Error } {
+    match move news {
+        .Heard { id, size, modified_ms, sound } => {
+            // Nobody waits any more for a song that was being heard when it was all cleared.
+            if !a.map.hearing.contains(id) { return }
+            a.map.let_go(id)
+            if a.place_of(id) is .None { return }
+            ownplayer.features.save(id, a.map.model, size, modified_ms, sound)?
+            a.kept.sounds += sound.vector.len() * 4
+            let _ = a.map.heard.insert(id, move sound)
+            a.map.fresh += 1
+            if a.map.fresh >= std.num.max(BATCH, a.map.heard.len() / 4) { a.map.stale = true }
+        }
+        .Unheard { id } => { a.map.let_go(id); let _ = a.map.unheard.insert(id) }
+        .Deaf { why } => { a.map.hearing.clear(); a.map.deaf = .Some(why) }
+        .Arranged { stamp: _, graph } => {
+            let held = a.chosen_on_screen()
+            a.map.arranging = false
+            a.map.arranged = true
+            a.map.hovered = .None
+            a.map.graph = move graph
+            a.map.graph.edges.sort_by(|x: ownplayer.graph.Edge, y: ownplayer.graph.Edge| -> Ordering { y.similarity.cmp(x.similarity) })
+            a.map.signs = signs(a.map.graph)
+            if !a.map.moved { a.fit_map() } else {
+                // Songs have moved, so the view follows the chosen one.
+                if held is .Some(was) { if a.chosen_on_screen() is .Some(now) { a.map.camera = a.map.camera.pan(was.0 - now.0, was.1 - now.1) } }
+                a.keep_in_sight()
+            }
+            if a.map.awaited && a.map.chosen is .Some(id) { a.map.awaited = false; a.go_to(id.clone()) }
+        }
+    }
+}
+
+/// Where the chosen song shows on the map.
+priv fn App.chosen_on_screen(a: App) -> Option<(f32, f32)> {
+    let .Some(n) = a.chosen_node() else { return .None }
+    .Some(a.map.camera.show(a.map.graph.nodes[n].x, a.map.graph.nodes[n].y))
+}
+
+/// The library as the comparison wants it, in id order.
+fn App.map_songs(a: App) -> Vec<ownplayer.graph.Song> {
+    let order: Vec<u64> = [i for i in 0..a.tracks.len()]
+    order.sort_by(|x: u64, y: u64| -> Ordering { a.tracks[x].id.cmp(a.tracks[y].id) })
+    let out: Vec<ownplayer.graph.Song> = []
+    for i in order {
+        let t: view ownplayer.track.Track = a.tracks[i]
+        let s = ownplayer.graph.Song {
+            id: t.id.clone(), artist: t.artist.clone(), album: t.album.clone(), genre: t.genre.clone()
+            year: t.year, duration_ms: t.duration_ms
+        }
+        if (try a.map.heard.get(t.id)) is .Ok(e) { s.vector = e.vector.clone(); s.tags = e.tags.clone() }
+        out.push(move s)
+    }
+    out
+}
+
+/// Changes when anything the map is made from does. Songs may come in any order.
+priv fn fingerprint(tracks: [ownplayer.track.Track]) -> u64 {
+    let out: u64 = 1
+    for t in tracks {
+        out = out.wrapping_add(std.hash.xxh64(std.bytes.of_str("${t.id}|${t.size}|${t.artist}|${t.album}|${t.genre}|${t.year}|${t.duration_ms}"), 0))
+    }
+    out
+}
+
+/// Puts each larger group's name over its topmost song.
+priv fn signs(g: ownplayer.graph.Graph) -> Vec<Sign> {
+    let x: Vec<f32> = Vec.filled(g.groups.len(), 0.0)
+    let top: Vec<f32> = Vec.filled(g.groups.len(), std.f32.INFINITY)
+    for n in g.nodes {
+        x[n.group] += n.x / g.groups[n.group].size.to_f32()
+        top[n.group] = std.num.min(top[n.group], n.y)
+    }
+    let out: Vec<Sign> = []
+    for i in 0..g.groups.len() {
+        if g.groups[i].size >= 3 && !g.groups[i].label.is_empty() { out.push(Sign { x: x[i], y: top[i], group: i }) }
+    }
+    out.sort_by(|p: Sign, q: Sign| -> Ordering { g.groups[q.group].size.cmp(g.groups[p.group].size) })
+    out
+}
+
+/// Forgets what was heard. Listening starts over only if it goes on by itself, or when the map is opened.
+fn App.unhear(mut a: App) {
+    a.map.heard = Map.new()
+    a.map.unheard = Set.new()
+    a.map.hearing.clear()
+    a.map.waiting = []
+    a.map.listening = a.prefs.listen
+    a.map.finished = false
+    a.map.queued = false
+    a.map.stale = true
+}

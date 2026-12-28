@@ -1,0 +1,18 @@
+namespace ownplayer.online.gaps
+
+priv fn song(n: u64, genre: str, year: u64) -> ownplayer.track.Track {
+    ownplayer.track.from_file("/m/$n.mp3", 1, ownplayer.track.Tags { genre: genre.clone(), year })
+}
+
+test "an album's songs fill in for each other when they agree" {
+    let all = [song(0, "Rock", 1990), song(1, "Rock", 1990), song(2, "", 0), song(3, "Jazz", 1991)]
+    assert guess(all, [[0, 1, 2, 3]], []) == [(all[2].id.clone(), "Rock", 1990u64)]
+    assert guess([song(0, "Rock", 0), song(1, "", 0)], [[0, 1]], []) == []
+}
+
+test "an artist's genre counts only with enough songs behind it" {
+    let few: Vec<ownplayer.track.Track> = [song(n, if n == 5 { "" } else { "Rock" }, 1) for n in 0..6u64]
+    assert guess(few, [], [[0, 1, 2, 3, 4, 5]]) == []
+    let many: Vec<ownplayer.track.Track> = [song(n, if n == 6 { "" } else { "Rock" }, 1) for n in 0..7u64]
+    assert guess(many, [], [[0, 1, 2, 3, 4, 5, 6]]) == [(many[6].id.clone(), "Rock", 0u64)]
+}

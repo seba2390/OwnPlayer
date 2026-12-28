@@ -1,0 +1,33 @@
+/// Finds the samples in a WAV file.
+namespace ownplayer.wav
+
+/// `.None` for anything but whole numbers of 8 to 32 bits and 32-bit fractions.
+pub fn layout(path: str) -> Option<ownplayer.tape.Layout> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.close_quiet(move fd)
+    let head = ownplayer.chunks.read_span(fd, 0, 12)?
+    // Past 4 GB a file calls itself RF64 and gives its length elsewhere. Its samples go on to the end then.
+    let magic = ownplayer.chunks.fourcc(head, 0)
+    if (magic != "RIFF" && magic != "RF64") || ownplayer.chunks.fourcc(head, 8) != "WAVE" { return .None }
+    let format: Vec<u8> = []
+    for c in ownplayer.chunks.list(fd, .Little)? {
+        if c.id == "fmt " { format = ownplayer.chunks.read_span(fd, c.at, std.num.min(c.len, 40))? }
+        if c.id != "data" { continue }
+        let .Some(kind) = coding(format) else { return .None }
+        return .Some(ownplayer.tape.Layout {
+            rate: ownplayer.chunks.u32_at(format, 4, .Little).to_u32(), channels: ownplayer.chunks.u16_at(format, 2, .Little)
+            coding: kind, at: c.at, bytes: c.len
+        })
+    }
+    .None
+}
+
+priv fn coding(format: [u8]) -> Option<ownplayer.tape.Coding> {
+    let kind = ownplayer.chunks.u16_at(format, 0, .Little)
+    let bits = ownplayer.chunks.u16_at(format, 14, .Little)
+    // The extensible form names the real one further on.
+    if kind == 0xFFFE { kind = ownplayer.chunks.u16_at(format, 24, .Little) }
+    if kind == 3 && bits == 32 { return .Some(.Float32) }
+    if kind != 1 { return .None }
+    match bits { 8 => .Some(.Unsigned8), 16 | 24 | 32 => .Some(.Whole { width: bits / 8, order: .Little }), _ => .None }
+}

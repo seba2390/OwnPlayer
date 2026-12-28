@@ -1,0 +1,56 @@
+namespace ownplayer.presets
+
+test "the listener's own presets come first, replace by name, and give way to flat when deleted" {
+    let p = Presets {}
+    p.choose("rock")
+    assert p.now.gains_db[0] == 4.0 && !p.is_edited()
+    p.now.gains_db[0] = 7.5
+    assert p.is_edited()
+    p.save_as("  Car ")?
+    p.now.preamp_db = -2.0
+    p.save_as("CAR")?
+    assert p.custom.len() == 1 && p.all()[0].name == "CAR" && p.selected == "user:car" && !p.is_edited()
+    assert (try p.save_as("  ")) == .Err(.NoName)
+    p.drop("user:car")
+    assert p.selected == "flat" && p.now.gains_db == [0.0; 10] && p.now.preamp_db == 0.0
+}
+
+test "saving over a built-in preset can be taken back" {
+    let p = Presets {}
+    p.choose("pop")
+    p.now.gains_db[9] = -12.0
+    p.save()
+    p.save()
+    p.choose("flat")
+    p.choose("pop")
+    assert p.now.gains_db[9] == -12.0 && p.is_changed("pop") && p.changed.len() == 1
+    p.drop("pop")
+    assert p.now.gains_db[9] == 2.0 && p.selected == "pop"
+}
+
+test "a full shelf refuses a new name but still takes an old one" {
+    let p = Presets {}
+    for i in 0..MAX_CUSTOM { p.save_as("P$i")? }
+    assert (try p.save_as("One more")) == .Err(.Full)
+    p.save_as("p3")?
+    assert p.custom.len() == MAX_CUSTOM
+}
+
+test "presets come back as they were left, and damaged ones start afresh" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        assert load()? == Presets {}
+        let p = Presets {}
+        p.choose("vocal")
+        p.now.on = false
+        p.now.gains_db[2] = 3.5
+        p.save_as("Late \"night\"")?
+        p.store()?
+        assert load()? == p
+        ownplayer.store.set_setting(KEY, "{\"preamp_db\":99,\"gains_db\":[-50]}")?
+        let odd = load()?.now
+        assert odd.preamp_db == 12.0 && odd.gains_db[0] == -12.0 && odd.gains_db[9] == 0.0
+        ownplayer.store.set_setting(KEY, "{oops")?
+        assert load()? == Presets {}
+    }
+}

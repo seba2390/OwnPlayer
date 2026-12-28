@@ -1,0 +1,272 @@
+/// Looking for lyrics in LRCLIB, NetEase, QQ Music and lyrics.ovh.
+namespace ownplayer.online.lyrics
+
+/// The song to find words for.
+@derive(Eq, Show)
+pub struct Song {
+    pub title: str
+    pub artist: str
+    pub album: str = ""
+    pub duration_ms: u64 = 0
+}
+
+/// The best words there are: with a time for every word, else for every line, else without. Everything short of
+/// an answer from every source counts as not knowing.
+pub fn find(s: Song) -> Option<Words> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    if s.title.trim().is_empty() || s.artist.trim().is_empty() { return .None }
+    let best = Words {}
+    // Times made for another edition drift, so they are the last resort.
+    let drifting = ""
+    let silent = false
+    let trouble: Option<ownplayer.online.web.Unreachable> = .None
+    for source in [Source.Exact, .Search, .Netease, .Qq, .Ovh] {
+        if source is .Qq && !best.synced.is_empty() { break }
+        if source is .Ovh && !(best.is_empty() && drifting.is_empty()) { break }
+        match try ask(source, s) {
+            .Ok(w) => {
+                if w.instrumental { silent = true }
+                if best.plain.is_empty() { best.plain = w.plain.clone() }
+                if w.synced.is_empty() { continue }
+                if w.loose { if drifting.is_empty() { drifting = w.synced.clone() }; continue }
+                // What LRCLIB's many uploads agree on beats the single one that fits the album.
+                if best.synced.is_empty() || source is .Search || is_worded(w.synced) { best.synced = w.synced.clone() }
+                if is_worded(best.synced) { break }
+            }
+            .Err(e) => trouble = .Some(e)
+        }
+    }
+    if best.synced.is_empty() { best.synced = drifting }
+    // Words without times are often filed under the wrong song, so an instrumental gets none.
+    if silent && best.synced.is_empty() { return .None }
+    if !best.is_empty() {
+        if best.plain.is_empty() { best.plain = strip_times(best.synced) }
+        return .Some(best)
+    }
+    if trouble is .Some(e) { fail e }
+    .None
+}
+
+@derive(Copy, Eq, Show)
+priv enum Source { Exact, Search, Netease, Qq, Ovh }
+
+priv fn ask(source: Source, s: Song) -> Words needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let w = match source { .Exact => lrclib_exact(s)?, .Search => lrclib_search(s)?, .Netease => netease(s)?, .Qq => qq(s)?, .Ovh => ovh(s)? }
+    // The catalogues abroad sometimes hold a translation instead of the words.
+    if is_foreign(w.synced, s) { w.synced = "" }
+    if is_foreign(w.plain, s) { w.plain = "" }
+    w
+}
+
+/// How far apart two lengths can be for the times to fit, in seconds, and to fit well. Sources round theirs.
+const TOLERANCE: f64 = 5.0
+const CLOSE: f64 = 2.0
+
+/// One candidate from a search.
+priv struct Hit { title: str, artist: str, album: str = "", seconds: f64 = 0.0, at: u64 = 0, synced: bool = false }
+
+/// The best candidate, or none when nothing has both the title and the artist.
+priv fn best_of(hits: [Hit], s: Song) -> Option<u64> {
+    let best: Option<u64> = .None
+    let top = 0.0
+    for h in hits {
+        let title = likeness(simple_title(s.title), simple_title(h.title))
+        let artist = likeness(ownplayer.online.artists.without_guests(s.artist), h.artist)
+        if title == 0.0 || artist == 0.0 { continue }
+        let score = title * 4.0 + artist * 4.0 + likeness(s.album, h.album) * 2.0
+        if s.duration_ms > 0 && h.seconds > 0.0 { score += std.num.max(0.0, 3.0 - apart(s, h.seconds) * 0.6) }
+        if h.synced { score += 1.5 }
+        if score > top { top = score; best = .Some(h.at) }
+    }
+    best
+}
+
+priv fn apart(s: Song, seconds: f64) -> f64 { std.f64.abs(s.duration_ms.to_f64() / 1000.0 - seconds) }
+
+/// Whether times made for a recording of `seconds` fit this one.
+priv fn times_fit(s: Song, seconds: f64) -> bool { s.duration_ms == 0 || seconds <= 0.0 || apart(s, seconds) <= TOLERANCE }
+
+priv fn is_same(h: Hit, s: Song) -> bool {
+    likeness(simple_title(s.title), simple_title(h.title)) == 1.0 && likeness(ownplayer.online.artists.without_guests(s.artist), h.artist) > 0.0
+}
+
+priv fn is_loose(s: Song, seconds: f64) -> bool { s.duration_ms > 0 && seconds > 0.0 && apart(s, seconds) > CLOSE }
+
+priv fn likeness(a: str, b: str) -> f64 {
+    let (x, y) = (ownplayer.online.text.key(a), ownplayer.online.text.key(b))
+    if x.is_empty() || y.is_empty() { 0.0 } else if x == y { 1.0 } else if x.contains(y) || y.contains(x) { 0.7 } else { 0.0 }
+}
+
+// LRCLIB
+
+priv fn lrclib_exact(s: Song) -> Words needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let params: Vec<(str, str)> = [("track_name", s.title.trim()), ("artist_name", s.artist.trim())]
+    if !s.album.is_empty() { params.push(("album_name", s.album.clone())) }
+    if s.duration_ms > 0 { params.push(("duration", "${(s.duration_ms + 500) / 1000}")) }
+    let doc = ownplayer.online.web.json(ownplayer.online.text.url("https://lrclib.net/api/get", params))?
+    Words { instrumental: ownplayer.online.json.yes(doc.root(), "instrumental"), ..lrclib_words(doc.root(), "", s) }
+}
+
+/// The times of the words if there are any, and else of the lines. The two can differ, so they aren't mixed.
+priv fn lrclib_times(n: std.json.DocNode, at: str) -> str {
+    let words = from_lyricsfile(ownplayer.online.json.text(n, "${at}lyricsfile"))
+    if is_worded(words) { words } else { ownplayer.online.json.text(n, "${at}syncedLyrics") }
+}
+
+priv fn lrclib_words(n: std.json.DocNode, at: str, s: Song) -> Words {
+    if ownplayer.online.json.yes(n, "${at}instrumental") { return Words {} }
+    let synced = lrclib_times(n, at)
+    let plain = ownplayer.online.json.text(n, "${at}plainLyrics")
+    if plain.is_empty() { plain = strip_times(synced) }
+    let seconds = ownplayer.online.json.number(n, "${at}duration")
+    let fits = is_synced(synced) && times_fit(s, seconds)
+    Words { plain, synced: if fits { synced } else { "" }, loose: fits && is_loose(s, seconds) }
+}
+
+/// Album names differ between reissues, so this search leaves the album to the scoring.
+priv fn lrclib_search(s: Song) -> Words needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let tries: Vec<(str, str)> = [(simple_title(s.title), ownplayer.online.artists.without_guests(s.artist))]
+    let danish = (danish_ascii(tries[0].0), danish_ascii(tries[0].1))
+    if danish.0 != tries[0].0 || danish.1 != tries[0].1 { tries.push(danish) }
+    for t in tries {
+        let doc = ownplayer.online.web.json(ownplayer.online.text.url("https://lrclib.net/api/search", [("track_name", t.0.clone()), ("artist_name", t.1.clone())]))?
+        let root = doc.root()
+        let hits: Vec<Hit> = []
+        for i in 0..root.len() {
+            if ownplayer.online.json.yes(root, "$i.instrumental") { continue }
+            let seconds = ownplayer.online.json.number(root, "$i.duration")
+            let title = ownplayer.online.json.text(root, "$i.trackName")
+            hits.push(Hit {
+                title, artist: ownplayer.online.json.text(root, "$i.artistName"), album: ownplayer.online.json.text(root, "$i.albumName")
+                seconds, at: i, synced: times_fit(s, seconds) && (ownplayer.online.json.has(root, "$i.syncedLyrics") || ownplayer.online.json.yes(root, "$i.hasWordSync"))
+            })
+        }
+        let song = Song { title: t.0.clone(), artist: t.1.clone(), ..s.clone() }
+        if best_of(hits, song) is .Some(i) {
+            let like: Vec<u64> = [h.at for h in hits if h.at == i || (h.synced && !is_loose(s, h.seconds) && is_same(h, song))]
+            let times: Vec<str> = [lrclib_times(root, "$k.") for k in like]
+            return lrclib_words(root, "${like[most_agreed(times)]}.", s)
+        }
+    }
+    Words {}
+}
+
+// NetEase and QQ Music
+
+priv fn netease(s: Song) -> Words needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let search = ownplayer.online.text.url("https://music.163.com/api/search/get", [
+        ("s", "${s.title} ${s.artist}"), ("type", "1"), ("limit", "5"), ("offset", "0"), ("total", "true")
+    ])
+    let doc = ownplayer.online.web.json_of(from_page(search, "https://music.163.com/"))?
+    let root = doc.root()
+    let hits: Vec<Hit> = []
+    for i in 0..ownplayer.online.json.count(root, "result.songs") {
+        let at = "result.songs.$i"
+        hits.push(Hit {
+            title: ownplayer.online.json.text(root, "$at.name"), artist: std.text.join(ownplayer.online.json.texts(root, "$at.artists", "name"), " ")
+            seconds: ownplayer.online.json.number(root, "$at.duration") / 1000.0, at: i
+        })
+    }
+    let .Some(i) = best_of(hits, s) else { return Words {} }
+    let id = ownplayer.online.json.text(root, "result.songs.$i.id")
+    let page = ownplayer.online.text.url("https://music.163.com/api/song/lyric", [("id", id), ("lv", "-1"), ("kv", "-1"), ("tv", "-1"), ("yv", "-1")])
+    let lyric = ownplayer.online.web.json_of(from_page(page, "https://music.163.com/"))?
+    let text = ownplayer.online.json.text(lyric.root(), "lrc.lyric")
+    let words = heard(text, hits[i], s)
+    let worded = from_yrc(ownplayer.online.json.text(lyric.root(), "yrc.lyric"))
+    if !words.instrumental && !worded.is_empty() && times_fit(s, hits[i].seconds) { words.synced = worded }
+    words
+}
+
+priv fn qq(s: Song) -> Words needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let search = ownplayer.online.text.url("https://c.y.qq.com/soso/fcgi-bin/client_search_cp", [("w", "${s.title} ${s.artist}"), ("n", "5"), ("format", "json")])
+    let doc = ownplayer.online.web.json_of(from_page(search, "https://y.qq.com/"))?
+    let root = doc.root()
+    let hits: Vec<Hit> = []
+    for i in 0..ownplayer.online.json.count(root, "data.song.list") {
+        let at = "data.song.list.$i"
+        hits.push(Hit {
+            title: ownplayer.online.json.text(root, "$at.songname"), artist: std.text.join(ownplayer.online.json.texts(root, "$at.singer", "name"), " ")
+            seconds: ownplayer.online.json.number(root, "$at.interval"), at: i
+        })
+    }
+    let .Some(i) = best_of(hits, s) else { return Words {} }
+    let id = ownplayer.online.json.text(root, "data.song.list.$i.songmid")
+    let page = ownplayer.online.text.url("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg", [("songmid", id), ("format", "json"), ("nobase64", "1")])
+    let lyric = ownplayer.online.web.json_of(from_page(page, "https://y.qq.com/"))?
+    heard(decoded(ownplayer.online.json.text(lyric.root(), "lyric")), hits[i], s)
+}
+
+/// These two answer only requests that name one of their own pages.
+priv fn from_page(url: str, page: str) -> ownplayer.online.web.Ask {
+    ownplayer.online.web.Ask { url: url.clone(), headers: [("referer", page.clone()), ("cookie", "os=pc")], timeout_ms: 5_000 }
+}
+
+/// What the two catalogues write in place of words: "pure music", and "no words were written for it".
+const NOBODY_SINGS: [str; 2] = ["纯音乐", "没有填词"]
+
+priv fn heard(text: str, h: Hit, s: Song) -> Words {
+    for w in NOBODY_SINGS {
+        // It may be said of a karaoke version, so the title has to be this song's to the letter.
+        if text.contains(w) { return Words { instrumental: likeness(s.title, h.title) == 1.0 && times_fit(s, h.seconds) } }
+    }
+    if !is_synced(text) { return Words {} }
+    let fits = times_fit(s, h.seconds)
+    Words { plain: strip_times(text), synced: if fits { text.clone() } else { "" }, loose: fits && is_loose(s, h.seconds) }
+}
+
+/// QQ Music sends base64, HTML entities, or neither.
+priv fn decoded(raw: str) -> str {
+    let text = raw.clone()
+    if !raw.contains("[") {
+        if (try std.enc.base64_decode_vec(std.bytes.of_str(raw), .Standard)) is .Ok(b) { text = std.text.from_utf8_lossy(b) }
+    }
+    ownplayer.online.text.unescape(text)
+}
+
+// lyrics.ovh
+
+priv fn ovh(s: Song) -> Words needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let tries: Vec<(str, str)> = [(s.artist.trim(), s.title.trim())]
+    let simple = (ownplayer.online.artists.without_guests(s.artist), simple_title(s.title))
+    if simple != tries[0] { tries.push(simple) }
+    for t in tries {
+        let doc = ownplayer.online.web.json("https://api.lyrics.ovh/v1/${ownplayer.online.text.segment(t.0)}/${ownplayer.online.text.segment(t.1)}")?
+        let plain = ownplayer.online.json.text(doc.root(), "lyrics")
+        if !plain.is_empty() { return Words { plain } }
+    }
+    Words {}
+}
+
+// Names
+
+const EDITIONS: str = "remaster|remastered|live|radio edit|single version|album version|acoustic|instrumental|mono|stereo|mix|remix"
+
+/// The title without "(2011 Remaster)", "- Live" and the like.
+pub fn simple_title(title: str) -> str {
+    let t = ownplayer.online.artists.clean(title)
+    if t.ends_with(")") || t.ends_with("]") {
+        let open = if t.ends_with(")") { "(" } else { "[" }
+        if (try t.rfind(open)) is .Ok(i) && i > 0 && ownplayer.online.text.has_word(t[i..t.len()], EDITIONS) { t = t[0..i].trim() }
+    }
+    if (try t.rfind(" - ")) is .Ok(i) && i > 0 && ownplayer.online.text.has_word(t[i..t.len()], EDITIONS) { t = t[0..i].trim() }
+    t
+}
+
+priv fn danish_ascii(s: str) -> str {
+    s.replace("æ", "ae").replace("ø", "oe").replace("å", "aa").replace("Æ", "Ae").replace("Ø", "Oe").replace("Å", "Aa")
+}
+
+/// Whether the words are mostly Chinese, Japanese or Korean while the song's names have none of it.
+priv fn is_foreign(words: str, s: Song) -> bool {
+    let (letters, asian): (u64, u64) = (0, 0)
+    for c in "${s.title}${s.artist}".chars() { if is_asian(c) { return false } }
+    for c in words.chars() {
+        if std.text.is_alphabetic(c) { letters += 1 }
+        if is_asian(c) { asian += 1 }
+    }
+    asian > 0 && asian * 10 >= letters * 3
+}
+
+priv fn is_asian(c: std.text.Char) -> bool {
+    (c >= 0x3040 && c <= 0x30ff) || (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xac00 && c <= 0xd7af) || (c >= 0xf900 && c <= 0xfaff)
+}

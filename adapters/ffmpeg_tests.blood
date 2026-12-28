@@ -1,0 +1,19 @@
+namespace ownplayer.media
+
+test "ffprobe's JSON gives tags from the container first, then from the streams" {
+    let t = parse_probe("{\"format\":{\"duration\":\"3.5\",\"tags\":{\"title\":\"One\",\"track\":\"3/12\"}},\"streams\":[{\"tags\":{\"TITLE\":\"Two\",\"ARTIST\":\"Someone\"}}]}")
+    assert t.title == "One" && t.artist == "Someone" && t.number == 3 && t.duration_ms == 3500
+    assert parse_probe("not json") == ownplayer.track.Tags {}
+}
+
+test "the decoded copies are trimmed to their limit, and the newest stays" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/c")?
+        for name in ["a.wav", "b.wav", "c.wav.part", "notes.txt"] { std.sys.Fs.write("/c/$name", Vec.filled(10, 1u8))? }
+        prune("/c", "/c/a.wav", 10)
+        assert std.sys.Fs.exists("/c/a.wav")? && std.sys.Fs.exists("/c/notes.txt")?
+        assert !std.sys.Fs.exists("/c/b.wav")? && !std.sys.Fs.exists("/c/c.wav.part")?
+        prune("/c", "/c/a.wav", 0)
+        assert std.sys.Fs.exists("/c/a.wav")?
+    }
+}

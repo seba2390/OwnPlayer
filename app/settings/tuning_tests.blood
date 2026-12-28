@@ -1,0 +1,29 @@
+namespace ownplayer.app
+
+test "sliders move in half decibels and read as signed gains" {
+    assert gain_at(0.0) == -12.0 && gain_at(1.0) == 12.0 && gain_at(0.5) == 0.0
+    assert gain_at(place_of(3.5)) == 3.5 && gain_at(0.51) == 0.0
+    assert [signed(g) for g in [4.5f32, 0.0, -0.5, -12.0]] == ["+4.5", "0.0", "-0.5", "-12.0"]
+}
+
+test "a tuned sound reaches the player at once and is back after a restart" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.ShowTab { tab: .Sound })
+        assert r.app.player.tuning
+        r.send(.Equalize { step: .Choose { id: "rock" } })
+        r.send(.Equalize { step: .Band { index: 9, ratio: 1.0, done: false } })
+        assert r.app.player.equalizer.gains_db[9] == 12.0 && App.open()?.presets.now.gains_db[9] == 4.0
+        r.send(.Equalize { step: .Band { index: 9, ratio: 1.0, done: true } })
+        r.send(.Equalize { step: .Name { text: "" } })
+        r.send(.Equalize { step: .SaveAs })
+        assert r.app.error is .Some(_) && r.app.naming is .Some(_)
+        r.send(.Equalize { step: .Name { text: "Kitchen" } })
+        r.send(.Equalize { step: .SaveAs })
+        r.send(.Show { page: .Songs })
+        assert !r.app.player.tuning && r.app.naming is .None
+        let again = App.open()?
+        assert again.presets.selected == "user:kitchen" && again.player.equalizer == r.app.presets.now
+    } }
+}

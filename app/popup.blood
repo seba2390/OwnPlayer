@@ -1,0 +1,144 @@
+/// The card in front of the window that asks about a playlist.
+namespace ownplayer.app
+
+const CARD_W: f32 = 400.0
+const RULES_W: f32 = 680.0
+
+fn popup(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if a.lists.popup is .None { return }
+    in_front(mut v, "popup", if a.lists.popup is .Rules { RULES_W } else { CARD_W }, t, .List { step: .Cancel }, .List { step: .Cancel }) { mut v =>
+        match a.lists.popup {
+            .None => {}
+            .Choose { song } => choose(a, song, t, mut v)
+            .Name { text, song, rename } => name(text, rename, !song.is_empty(), t, mut v)
+            .Rules => rules(a, t, mut v)
+            .Delete => sure(a, t, mut v)
+        }
+    }
+}
+
+/// A card `w` wide over the darkened window. A click beside it sends `away`, and Escape sends `escape`.
+fn in_front(mut v: ui.View<Msg>, key: str, w: f32, t: ownplayer.themes.Theme, move away: Msg, move escape: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let shade = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.45)) })
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: unseen() })
+        v.button_box("away", t.tr("Close"), .Fill, .Fill, clear, move away)
+        v.key(.Escape, ui.Mods {}, move escape)
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let st = v.style(ui.Style {
+                radius: 20.0, bg: .Some(ownplayer.themes.ink(t.page)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), pad: ui.Insets.all(22.0)
+                shadow_blur: 30.0, shadow_dy: 12.0, shadow_alpha: 0.3
+            })
+            v.col("card", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 14.0, style: st }) { mut v => body(mut v) }
+        }
+    }
+}
+
+/// Where a playlist's name is typed.
+pub fn list_name_id() -> ui.Id { ui.key("root").child("popup").child("middle").child("card").child("name") }
+
+priv fn choose(a: App, song: str, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let title = if a.track(song) is .Some(s) { s.title.clone() } else { t.tr("this song") }
+    section(mut v, "title", t.tr("Add to a playlist"), t)
+    words(mut v, "song", title, .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+    v.scroll("lists", ui.Box { w: .Fill, h: .Fixed { pt: std.num.min(a.lists.all.len().to_f32() * 46.0, 230.0) }, gap: 2.0 }) { mut v =>
+        for p in a.lists.all {
+            // Rules choose the songs of the others.
+            if p.smart is .Some(_) { continue }
+            let inside = p.songs.contains(song)
+            let st = feel(mut v, "${p.id}", t, ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(10.0, 0.0) })
+            v.row("${p.id}", ui.Box { h: .Fixed { pt: 44.0 }, gap: 10.0, align: .Center, style: st }) { mut v =>
+                v.on_click(.List { step: .Put { list: p.id } })
+                v.describe(if inside { ui.SELECTED } else { 0 }, "")
+                words(mut v, "name", p.name, .Fill, 14.0, ui.FACE_SEMIBOLD, if inside { t.accent_text } else { t.text })
+                if inside { icon(mut v, "in", .Check, 17.0, ownplayer.themes.ink(t.accent_text)) } else { words(mut v, "count", "${a.present(p).len()}", .Hug, 13.0, ui.FACE_REGULAR, t.soft) }
+            }
+        }
+    }
+    v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, gap: 10.0, justify: .End }) { mut v =>
+        pill(mut v, "new", t.tr("New playlist"), .Some(.Plus), false, 42.0, t, .List { step: .AskNew { song: song.clone() } })
+        pill(mut v, "done", t.tr("Done"), .None, true, 42.0, t, .List { step: .Cancel })
+    }
+}
+
+priv fn name(text: str, rename: bool, for_song: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    section(mut v, "title", if rename { t.tr("Rename playlist") } else { t.tr("New playlist") }, t)
+    field(mut v, "name", t.tr("Name of the playlist"), text, .Fill, t, |move typed: str| -> Msg { .List { step: .Name { text: typed } } })
+    v.on_key(.Enter, ui.Mods {}, .List { step: .Keep })
+    v.on_key(.Escape, ui.Mods {}, .List { step: .Cancel })
+    v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, gap: 10.0, justify: .End }) { mut v =>
+        if !rename && !for_song { pill(mut v, "smart", t.tr("Fill it with rules"), .None, false, 42.0, t, .List { step: .AskSmart }) }
+        pill(mut v, "cancel", t.tr("Cancel"), .None, false, 42.0, t, .List { step: .Cancel })
+        pill(mut v, "keep", if rename { t.tr("Rename") } else { t.tr("Create") }, .None, true, 42.0, t, .List { step: .Keep })
+    }
+}
+
+priv fn sure(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let title = if a.playlist() is .Some(p) { p.name.clone() } else { "" }
+    section(mut v, "title", t.put("Delete {1}?", [title]), t)
+    words(mut v, "note", t.tr("The songs stay in your library."), .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+    v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, gap: 10.0, justify: .End }) { mut v =>
+        pill(mut v, "cancel", t.tr("Cancel"), .None, false, 42.0, t, .List { step: .Cancel })
+        pill(mut v, "delete", t.tr("Delete"), .None, true, 42.0, t, .List { step: .Delete })
+    }
+}
+
+/// The rules of a playlist that fills itself. Every change shows at once in the page behind.
+priv fn rules(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let .Some(p) = a.playlist() else { return }
+    let .Some(s) = p.smart else { return }
+    v.row("head", ui.Box { h: .Fixed { pt: 28.0 }, align: .Center }) { mut v =>
+        section(mut v, "title", t.put("Rules for {1}", [p.name.clone()]), t)
+        words(mut v, "count", t.count(a.present(p).len(), "song"), .Hug, 14.0, ui.FACE_REGULAR, t.soft)
+    }
+    v.scroll("rules", ui.Box { w: .Fill, h: .Fixed { pt: std.num.min(s.rules.len().to_f32() * 48.0 + (if a.lists.picking is .Some(_) { 96.0 } else { 0.0 }), 288.0) }, gap: 8.0 }) { mut v =>
+        for i in 0..s.rules.len() {
+            let r: view ownplayer.smart.Rule = s.rules[i]
+            v.row_ix(i, ui.Box { h: .Fixed { pt: 40.0 }, gap: 8.0, align: .Center }) { mut v =>
+                stepper(mut v, "field", t.tr(r.field.name()), 170.0, t, .List { step: .Rule { step: .PickField { at: i } } })
+                stepper(mut v, "test", t.tr(r.how.name()), 190.0, t, .List { step: .Rule { step: .Test { at: i } } })
+                if r.hint().is_empty() { v.spacer("none", .Fill, .Fixed { pt: 1.0 }) } else {
+                    field(mut v, "value", if r.hint() == "Text" { t.tr("Text") } else { t.put("For example {1}", [r.hint()]) }, r.value, .Fill, t, |move text: str| -> Msg { .List { step: .Rule { step: .Value { at: i, text } } } })
+                }
+                icon_button(mut v, "drop", t.tr("Remove rule"), .Close, 14.0, t.soft, t, .List { step: .Rule { step: .Drop { at: i } } })
+            }
+            if a.lists.picking == .Some(i) { fields(i, r.field, t, mut v) }
+        }
+    }
+    v.row("more", ui.Box { h: .Fixed { pt: 40.0 }, gap: 8.0, align: .Center }) { mut v =>
+        pill(mut v, "add", t.tr("Add a rule"), .Some(.Plus), false, 38.0, t, .List { step: .Rule { step: .Add } })
+        v.spacer("space", .Fill, .Fixed { pt: 1.0 })
+        stepper(mut v, "all", if s.all { t.tr("Meet every rule") } else { t.tr("Meet any rule") }, 160.0, t, .List { step: .Rule { step: .All } })
+    }
+    v.row("last", ui.Box { h: .Fixed { pt: 42.0 }, gap: 8.0, align: .Center }) { mut v =>
+        stepper(mut v, "order", t.tr(s.order.name()), 170.0, t, .List { step: .Rule { step: .Order } })
+        stepper(mut v, "most", if s.most == 0 { t.tr("Any number of songs") } else { t.put("At most {1} songs", ["${s.most}"]) }, 190.0, t, .List { step: .Rule { step: .Most } })
+        v.spacer("space", .Fill, .Fixed { pt: 1.0 })
+        pill(mut v, "done", t.tr("Done"), .None, true, 42.0, t, .List { step: .Cancel })
+    }
+}
+
+/// What a rule can be about, in two rows.
+priv fn fields(at: u64, now: ownplayer.smart.Field, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    for half in 0..2u64 {
+        v.row("fields $at $half", ui.Box { h: .Fixed { pt: 40.0 }, gap: 6.0, align: .Center }) { mut v =>
+            for n in (half * 5)..(half * 5 + 5) {
+                let f = ownplayer.smart.FIELDS[n]
+                choice(mut v, f.name(), t.tr(f.name()), f == now, t, .List { step: .Rule { step: .Field { at, to: f } } })
+            }
+        }
+    }
+}
+
+/// A choice that a click moves on to the next one.
+priv fn stepper(mut v: ui.View<Msg>, key: str, label: str, w: f32, t: ownplayer.themes.Theme, move msg: Msg) {
+    let st = feel(mut v, key, t, ui.Style {
+        corners: .Capsule, pad: ui.Insets.xy(14.0, 0.0), bg: .Some(ownplayer.themes.ink(t.bar))
+        border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line))
+    })
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 38.0 }, gap: 6.0, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        words(mut v, "label", label, .Fill, 13.0, ui.FACE_SEMIBOLD, t.text)
+        icon(mut v, "mark", .Down, 12.0, ownplayer.themes.ink(t.soft))
+    }
+}

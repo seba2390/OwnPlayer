@@ -1,0 +1,54 @@
+/// Turns music files into tags and tapes to play. WAV, FLAC and AIFF are read in Blood; everything else is
+/// asked of `Foreign`. When Blood gains a decoder, add it in core/tape.blood and `probe` here, and drop
+/// adapters/ffmpeg.blood once nothing reaches it.
+namespace ownplayer.media
+
+@derive(Eq, Show)
+pub enum Error {
+    /// The file can't be opened or read.
+    Unreadable { detail: str }
+    /// No decoder here understands it.
+    Unsupported { detail: str }
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e { .Unreadable { detail } => detail.clone(), .Unsupported { detail } => detail.clone() }
+}
+
+/// Formats with no Blood decoder yet.
+pub shareable service Foreign {
+    fn probe(path: str) -> ownplayer.track.Tags fails { Error }
+    /// Writes the sound out as a WAV file and returns where. The caller doesn't delete it.
+    fn unpack(path: str) -> str fails { Error }
+}
+
+/// For machines without ffmpeg, and for tests that must not start programs.
+pub layer Foreign.Missing: Foreign {
+    fn probe(path: str) -> ownplayer.track.Tags fails { Error } {
+        fail .Unsupported { detail: "no decoder for ${ownplayer.track.extension(path)}" }
+    }
+    fn unpack(path: str) -> str fails { Error } {
+        fail .Unsupported { detail: "no decoder for ${ownplayer.track.extension(path)}" }
+    }
+}
+
+pub fn probe(path: str) -> ownplayer.track.Tags needs { std.sys.Fs, Foreign } fails { Error } {
+    let found = try { ownplayer.tags.read(path, ownplayer.track.extension(path))? } catch {
+        e => fail .Unreadable { detail: "$e" }
+    }
+    match found {
+        // AIFF and WAV files often carry their tags in an ID3 block, which isn't read here.
+        .Some(tags) => if tags.artist.is_empty() { Foreign.probe(path) ?? tags.clone() } else { tags.clone() }
+        .None => Foreign.probe(path)?
+    }
+}
+
+/// Gets a song ready to play from its start.
+pub fn open(path: str) -> ownplayer.tape.Tape needs { std.sys.Fs, Foreign } fails { Error } {
+    let native = try { ownplayer.tape.open(path)? } catch { e => fail .Unreadable { detail: "$e" } }
+    if move native is .Some(t) { return t }
+    let copy = Foreign.unpack(path)?
+    let unpacked = try { ownplayer.tape.open(copy)? } catch { e => fail .Unreadable { detail: "the decoded copy of $path is gone" } }
+    if move unpacked is .Some(t) { return t }
+    fail .Unsupported { detail: "its decoded copy can't be read" }
+}

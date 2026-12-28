@@ -1,0 +1,50 @@
+namespace ownplayer.online.store
+
+test "what was found and changed comes back, and a scan leaves it alone" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        let song = ownplayer.track.from_file("/m/a.mp3", 1, ownplayer.track.Tags { title: "A" })
+        let e = ownplayer.edits.Edits {}
+        e.set(.Title, "Mine")
+        e.set(.Genre, "")
+        save_edits(song.id, e)?
+        save_gaps([(song.id.clone(), "Rock", 1990)])?
+        save_lyrics(song.id, ownplayer.online.lyrics.Words { plain: "La", synced: "" })?
+        ownplayer.store.save([song.clone()])?
+        ownplayer.store.remove([song.id.clone()])?
+        assert edits()?.get(song.id)? == e
+        assert gaps()?.get(song.id)? == ("Rock", 1990u64)
+        assert lyrics(song.id)? == .Some(ownplayer.online.lyrics.Words { plain: "La", synced: "" })
+        assert with_lyrics()?.contains(song.id)
+        save_edits(song.id, ownplayer.edits.Edits {})?
+        assert edits()?.is_empty()
+    }
+}
+
+test "pictures, biographies and profiles are kept" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        save_picture("artist:low", "https://a", [1, 2, 0, 3], 5)?
+        assert picture("artist:low")? == .Some([1u8, 2, 0, 3]) && picture("artist:x")? is .None
+        assert pictures()?.contains("artist:low")
+        let b = ownplayer.online.gather.Bio { text: "Low were a band.", page: "https://p" }
+        save_bio("low", b)?
+        assert bio("low")? == .Some(b)
+        let p = ownplayer.online.profile.assemble("low", "Low", [])
+        save_profile(p, false, 1_000)?
+        assert profile("low", 1_000)? == .Some((p.clone(), false))
+        assert profile("low", 1_000 + 7 * DAY)? == .Some((p, true))
+        assert with_profile(1_000)?.contains("low")
+    }
+}
+
+test "a miss is left alone for a month" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        miss("lyrics", "a", 100)?
+        assert missed("lyrics", 100)?.contains("a") && !missed("photo", 100)?.contains("a")
+        assert !missed("lyrics", 100 + MISSED)?.contains("a")
+        forget_misses()?
+        assert missed("lyrics", 100)?.is_empty()
+    }
+}

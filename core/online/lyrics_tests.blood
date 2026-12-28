@@ -1,0 +1,61 @@
+namespace ownplayer.online.lyrics
+
+test "time tags are read in all their forms" {
+    assert parse("[00:26.74]Karma police\n[1:02]b\n[01:00:03,5]c\n[00:05]\n") == [
+        Line { at_ms: 26_740, text: "Karma police" }, Line { at_ms: 62_000, text: "b" }, Line { at_ms: 3_603_500, text: "c" }
+    ]
+    assert parse("[00:10.00][00:20.00] twice") == [Line { at_ms: 10_000, text: "twice" }, Line { at_ms: 20_000, text: "twice" }]
+    assert parse("[00:01.00]<00:01.00>word <00:01.50>by word") == [Line { at_ms: 1_000, text: "word by word", words: [
+        Word { at_ms: 1_000, end_ms: 1_500, text: "word" }, Word { at_ms: 1_500, end_ms: 1_850, text: "by" }, Word { at_ms: 1_850, end_ms: 2_200, text: "word" }
+    ] }]
+    assert parse("[00:75.00]no\n[Chorus]\nplain") == []
+    assert parse("[00：01.00]wide") == [Line { at_ms: 1_000, text: "wide" }]
+}
+
+test "credits above the words are dropped, and only there" {
+    let w = Words { synced: "[ti:x]\n[00:00.00]作词 : 某人\n[00:01.00]Lyrics by: Someone\n[00:02.00]First\n[00:03.00]Composer: not here" }
+    assert [l.text.clone() for l in timed(w)] == ["First", "Composer: not here"]
+    assert untimed(Words { plain: "\nWritten by A\n\nOne\n\nTwo\n\n" }) == ["One", "", "Two"]
+    assert untimed(Words { plain: "Music is my life\nTwo" }) == ["Music is my life", "Two"]
+}
+
+test "timed words hidden in the plain field are found" {
+    assert timed(Words { plain: "[00:01]a\n[00:02]b" }).len() == 2
+    assert timed(Words { plain: "[00:01]a" }).is_empty()
+    assert is_synced("x [00:01.2] y") && !is_synced("[verse 1:]")
+    assert strip_times("[00:01]a\n[00:02]\n[00:03]b") == "a\nb"
+}
+
+test "an offset moves every line, and nonsense doesn't" {
+    assert [l.at_ms for l in parse("[offset:+500]\n[00:01.00]a\n[00:00.20]b")] == [0u64, 500]
+    assert parse("[offset: -250]\n[00:01.00]a")[0].at_ms == 1_250
+    assert parse("[offset:soon]\n[00:01.00]a")[0].at_ms == 1_000
+}
+
+test "words come with the source's own times, held back by the next line" {
+    let lines = parse("[00:10.00]<00:10.00>one <00:11.00>t<00:11.50>wo <00:12.00>\n[00:11.80]x")
+    assert lines[0].text == "one two" && lines[0].words == [Word { at_ms: 10_000, end_ms: 11_000, text: "one" }, Word { at_ms: 11_000, end_ms: 12_000, text: "two" }]
+    assert sung(lines, 0, 0)[1].end_ms == 11_800
+}
+
+test "words without times are spread over the line, without filling the pause after it" {
+    let lines = parse("[00:10.00]a much longer word\n[00:12.00]quick one here\n[00:12.50]slow end")
+    let first = sung(lines, 0, 0)
+    assert [w.text.clone() for w in first] == ["a", "much", "longer", "word"]
+    assert first[0].at_ms == 10_000 && first[3].end_ms == 11_800 && first[1].at_ms == first[0].end_ms && first[2].end_ms - first[2].at_ms > first[0].end_ms - first[0].at_ms
+    assert sung(lines, 1, 0)[2].end_ms == 12_450
+    assert sung(lines, 2, 200_000)[1].end_ms == 13_400
+    assert sung(parse("[00:01.00]a\n[00:02.00]\n[00:03.00]b"), 1, 0).is_empty()
+}
+
+test "moving lines moves their words" {
+    let moved_lines = earlier(parse("[00:01.00]<00:01.00>a"), 400)
+    assert moved_lines[0].at_ms == 600 && moved_lines[0].words[0].at_ms == 600 && earlier(parse("[00:01.00]a"), -400)[0].at_ms == 1_400
+}
+
+test "credits timed by word are dropped too" {
+    let text = "[00:00.000]<00:00.000> 作词 : Bill Withers<00:01.000>\n[00:01.000]<00:01.000> 作曲 : Bill Withers<00:02.000>\n[00:12.000]<00:12.000> Harbour<00:12.500> lights<00:13.000>"
+    let lines = parse(text)
+    assert lines.len() == 1
+    assert lines[0].text.contains("Harbour")
+}

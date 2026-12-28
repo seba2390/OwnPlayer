@@ -1,0 +1,173 @@
+/// The listener's library in the first OwnPlayer, for bringing its songs, favourites, play counts, playlists
+/// and equalizer presets along. Its files are only read.
+namespace ownplayer.earlier
+
+@derive(Eq, Show)
+pub struct Error { pub detail: str }
+
+/// Reads its databases. They use parts of SQLite that Blood's own doesn't know, hence a service of its own.
+pub service Earlier {
+    /// The songs of the database at `path`, with what the listener did with them.
+    fn songs(path: str) -> Vec<ownplayer.track.Track> fails { Error }
+    /// The lyrics it has, by the id of their song.
+    fn lyrics(path: str) -> Vec<(str, ownplayer.online.lyrics.Words)> fails { Error }
+    /// The short biographies it has, by the artist's name.
+    fn bios(path: str) -> Vec<(str, ownplayer.online.gather.Bio)> fails { Error }
+    /// The artists it has a photo of.
+    fn photographed(path: str) -> Vec<str> fails { Error }
+    fn photo(path: str, artist: str) -> Vec<u8> fails { Error }
+}
+
+const DATABASE: str = "ownplayer-library.sqlite"
+
+/// The databases in `config`, the system's folder for settings. A build made from source keeps its own
+/// folder beside the usual one.
+pub fn databases(config: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(config) ?? [] {
+        if e.name != "OwnPlayer" && !e.name.starts_with("OwnPlayer-local-build-") { continue }
+        let file = std.path.join(std.path.join(config, e.name), DATABASE)
+        if std.sys.Fs.exists(file) ?? false { out.push(file) }
+    }
+    out.sort()
+    out
+}
+
+/// Everything that was found, songs by their id once each.
+pub struct Haul {
+    pub songs: Vec<ownplayer.track.Track> = []
+    /// Names with the ids of their songs.
+    pub playlists: Vec<(str, Vec<str>)> = []
+    pub presets: Vec<ownplayer.presets.Preset> = []
+    /// By the id of their song.
+    pub lyrics: Vec<(str, ownplayer.online.lyrics.Words)> = []
+    /// By the artist's id, like the photos.
+    pub bios: Vec<(str, ownplayer.online.gather.Bio)> = []
+    pub photos: Vec<(str, Vec<u8>)> = []
+    /// Why some of the lyrics, biographies or photos could not come, or "".
+    pub trouble: str = ""
+}
+
+pub fn read(databases: [str]) -> Haul needs { std.sys.Fs, Earlier } fails { Error } {
+    let haul = Haul {}
+    let at: Map<str, u64> = Map.new()
+    let found = Found {}
+    for file in databases {
+        for t in move Earlier.songs(file)? {
+            if (try at.get(t.id)) is .Ok(i) { merge(mut haul.songs[i], t); continue }
+            if !(std.sys.Fs.exists(t.path) ?? false) { continue }
+            let _ = at.insert(t.id.clone(), haul.songs.len())
+            haul.songs.push(move t)
+        }
+        // Without these the songs still come. They can be looked up again.
+        if (try add_finds(file, at, mut found, mut haul)) is .Err(e) { haul.trouble = e.detail.clone() }
+        let logs = std.path.join(std.path.join(std.path.parent(file) ?? "", "Local Storage"), "leveldb")
+        for e in std.sys.Fs.list(logs) ?? [] {
+            if !e.name.ends_with(".log") { continue }
+            let log = std.sys.Fs.read(std.path.join(logs, e.name)) ?? []
+            if ownplayer.browser_store.last(log, "ownplayer_playlists_v1") is .Some(text) { for p in move playlists(text) { haul.playlists.push(p) } }
+            if ownplayer.browser_store.last(log, "ownplayer_equalizer_v1") is .Some(text) { for p in move presets(text) { haul.presets.push(p) } }
+        }
+    }
+    haul
+}
+
+/// What an earlier database already gave.
+priv struct Found { lyrics: Map<str, u64> = Map.new(), bios: Set<str> = Set.new(), photos: Set<str> = Set.new() }
+
+/// Adds what the database at `file` had found online, for the songs that came along.
+priv fn add_finds(file: str, songs: Map<str, u64>, mut found: Found, mut haul: Haul) needs { Earlier } fails { Error } {
+    for (id, words) in move Earlier.lyrics(file)? {
+        if !songs.contains(id) || words.is_empty() { continue }
+        if (try found.lyrics.get(id)) is .Ok(i) {
+            // Words with times are worth more.
+            if haul.lyrics[i].1.synced.is_empty() && !words.synced.is_empty() { haul.lyrics[i].1 = words }
+            continue
+        }
+        let _ = found.lyrics.insert(id.clone(), haul.lyrics.len())
+        haul.lyrics.push((id, words))
+    }
+    for (name, bio) in move Earlier.bios(file)? {
+        let id = ownplayer.online.artists.id_of(name)
+        if !bio.text.trim().is_empty() && found.bios.insert(id.clone()) { haul.bios.push((id, bio)) }
+    }
+    for name in Earlier.photographed(file)? {
+        let id = ownplayer.online.artists.id_of(name)
+        if !found.photos.insert(id.clone()) { continue }
+        let data = Earlier.photo(file, name)?
+        if !data.is_empty() { haul.photos.push((id, data)) }
+    }
+}
+
+/// Adds what `from` knows of the listening to the same song. Bringing it in twice changes nothing more.
+pub fn merge(mut into: ownplayer.track.Track, from: ownplayer.track.Track) {
+    into.favorite = into.favorite || from.favorite
+    into.play_count = std.num.max(into.play_count, from.play_count)
+    into.played = std.num.max(into.played, from.played)
+    if from.added > 0 && (into.added == 0 || from.added < into.added) { into.added = from.added }
+}
+
+@derive(std.Json)
+priv struct SavedList { id: str = "", name: str = "", trackIds: Vec<str> = [] }
+
+priv fn playlists(text: str) -> Vec<(str, Vec<str>)> {
+    let .Ok(all) = try std.json.decode<Vec<SavedList>>(text) else { return [] }
+    [(p.name.clone(), p.trackIds.clone()) for p in all]
+}
+
+@derive(std.Json)
+priv struct SavedPreset { id: str = "", label: str = "", gains: Vec<f32> = [], preamp: f32 = 0.0 }
+
+@derive(std.Json)
+priv struct SavedSound { customPresets: Vec<SavedPreset> = [] }
+
+priv fn presets(text: str) -> Vec<ownplayer.presets.Preset> {
+    let .Ok(s) = try std.json.decode<SavedSound>(text) else { return [] }
+    [ownplayer.presets.preset(p.label, p.preamp, p.gains) for p in s.customPresets]
+}
+
+/// Folders that hold other people's things or none in particular, by how many names deep they are.
+priv fn is_too_wide(dir: str) -> bool {
+    let deep: u64 = 0
+    let first = ""
+    for part in dir.replace("\\", "/").split("/") { if !part.is_empty() { if deep == 0 { first = std.text.lower(part) }; deep += 1 } }
+    let homes = first == "users" || first == "home" || first == "media" || first == "run" || first.ends_with(":")
+    let mounts = first == "volumes" || first == "mnt"
+    deep == 0 || (homes && deep < 3) || (mounts && deep < 2)
+}
+
+/// The folders to look for music in from now on: the ones that hold every song, as few as make sense.
+pub fn roots(paths: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let left: Vec<Vec<str>> = [[p.clone() for p in paths]]
+    while move (try left.pop()) is .Ok(some) {
+        if some.is_empty() { continue }
+        let dir = common(some)
+        if !is_too_wide(dir) { out.push(dir); continue }
+        // Too wide, so each folder in it is looked at by itself.
+        let groups: Map<str, u64> = Map.new()
+        let parts: Vec<Vec<str>> = []
+        for p in some {
+            let inner = p[std.num.min(dir.len() + 1, p.len())..p.len()]
+            let cut = inner.find("/") ?? inner.find("\\") ?? inner.len()
+            if cut == inner.len() { continue }
+            let name = inner[0..cut].clone()
+            if (try groups.get(name)) is .Ok(i) { parts[i].push(p.clone()) } else { let _ = groups.insert(name, parts.len()); parts.push([p.clone()]) }
+        }
+        for g in move parts { left.push(g) }
+    }
+    out.sort()
+    out
+}
+
+/// The innermost folder that holds every path. "" is the top of the disk.
+priv fn common(paths: [str]) -> str {
+    let dir = (std.path.parent(paths[0]) ?? "").clone()
+    for p in paths {
+        while !dir.is_empty() && !ownplayer.scan.holds(p, [dir.clone()]) {
+            let up = (std.path.parent(dir) ?? "").clone()
+            dir = if up == dir || up == "/" { "" } else { up }
+        }
+    }
+    dir
+}

@@ -1,0 +1,113 @@
+/// A field of dots that swell around the pointer and pass on rings. Lengths are in points, times in milliseconds.
+namespace ownplayer.ripples
+
+pub const SPACING: f32 = 32.0
+/// A dot's radius at rest.
+const REST: f32 = 1.7
+const SWELL: f32 = 9.0
+/// How far around the pointer dots swell.
+const REACH: f32 = 95.0
+const RING_MS: f32 = 2_400.0
+/// How fast a ring grows, in points a second, and how wide its front is.
+const RING_SPEED: f32 = 300.0
+const RING_W: f32 = 34.0
+const MOST_RINGS: u64 = 14
+/// The pointer sends a faint ring each time it has gone this far.
+const STRIDE: f32 = 90.0
+/// Without a pointer for this long, one that wanders by itself takes over.
+const ALONE_MS: u64 = 2_500
+const WANDER_RING_MS: u64 = 3_200
+
+@derive(Copy, Eq, Show)
+pub struct Ring { pub x: f32, pub y: f32, pub born: u64, pub strength: f32 }
+
+/// A dot to draw. `heat` runs from 0 for the colour of rest to 1 for the accent.
+@derive(Copy, Eq, Show)
+pub struct Dot { pub x: f32, pub y: f32, pub radius: f32, pub heat: f32 }
+
+/// The part of the field that text stands on, where there are no dots: an ellipse by its centre and half its size.
+@derive(Copy, Eq, Show)
+pub struct Hole { pub x: f32, pub y: f32, pub half_w: f32, pub half_h: f32 }
+
+pub struct Field {
+    /// Where the dots swell, once there has been a pointer or a wander.
+    pub at: Option<(f32, f32)> = .None
+    pub now: u64 = 0
+    pub rings: Vec<Ring> = []
+    /// When the pointer last moved.
+    moved: u64 = 0
+    gone: f32 = 0.0
+    wandered: u64 = 0
+}
+
+/// Whether nobody moves the pointer.
+pub fn Field.is_alone(f: Field) -> bool { f.now >= f.moved + ALONE_MS || f.at is .None }
+
+pub fn Field.point(mut f: Field, x: f32, y: f32) {
+    if f.at is .Some((px, py)) && !f.is_alone() { f.gone += std.f32.sqrt((x - px) * (x - px) + (y - py) * (y - py)) }
+    f.at = .Some((x, y))
+    f.moved = f.now
+    if f.gone > STRIDE { f.gone = 0.0; f.ring(x, y, 0.35) }
+}
+
+pub fn Field.press(mut f: Field, x: f32, y: f32) {
+    f.point(x, y)
+    f.ring(x, y, 1.0)
+}
+
+priv fn Field.ring(mut f: Field, x: f32, y: f32, strength: f32) {
+    f.rings.push(Ring { x, y, born: f.now, strength })
+    if f.rings.len() > MOST_RINGS { f.rings = f.rings[1..].to_vec() }
+}
+
+/// Moves the field, `w` wide and `h` high, on to `now`.
+pub fn Field.tick(mut f: Field, now: u64, w: f32, h: f32) {
+    // A window that slept goes on from where it was.
+    if f.now == 0 { f.moved = now.saturating_sub(ALONE_MS) }
+    f.now = now
+    f.rings = [r for r in f.rings if (now - r.born).to_f32() < RING_MS]
+    if !f.is_alone() { return }
+    let s = (now % 3_600_000).to_f32() / 1000.0
+    let (x, y) = (w * (0.5 + 0.38 * std.f32.sin(s * 0.42)), h * (0.5 + 0.36 * std.f32.sin(s * 0.61 + 1.0)))
+    let (px, py) = f.at ?? (x, y)
+    // It sets out from where the pointer was left.
+    f.at = .Some((px + (x - px) * 0.04, py + (y - py) * 0.04))
+    if now >= f.wandered + WANDER_RING_MS { f.wandered = now; let (ax, ay) = f.at ?? (x, y); f.ring(ax, ay, 0.6) }
+}
+
+pub fn Field.dots(f: Field, w: f32, h: f32, hole: Hole) -> Vec<Dot> {
+    let out: Vec<Dot> = []
+    let rows = std.f32.ceil(h / SPACING).to_u64()
+    let across = std.f32.floor(w / SPACING).to_u64() + 1
+    let left = (w - (across - 1).to_f32() * SPACING) / 2.0
+    for r in 0..rows {
+        for c in 0..across {
+            let (x, y) = (left + c.to_f32() * SPACING, (r.to_f32() + 0.5) * SPACING)
+            let (ex, ey) = ((x - hole.x) / hole.half_w, (y - hole.y) / hole.half_h)
+            let size = std.num.clamp((std.f32.sqrt(ex * ex + ey * ey) - 0.82) / 0.3, 0.0, 1.0)
+            if size <= 0.0 { continue }
+            let (heat, dx, dy) = f.stir(x, y)
+            out.push(Dot { x: x + dx, y: y + dy, radius: (REST + SWELL * heat) * size, heat: std.num.min(heat * 1.5, 1.0) })
+        }
+    }
+    out
+}
+
+/// How much the pointer and the rings move a dot at rest at `x`, `y`: how far it swells, and how far it is pushed.
+priv fn Field.stir(f: Field, x: f32, y: f32) -> (f32, f32, f32) {
+    let heat: f32 = 0.0
+    let dx: f32 = 0.0
+    let dy: f32 = 0.0
+    if f.at is .Some((px, py)) { heat = std.f32.exp(-((x - px) * (x - px) + (y - py) * (y - py)) / (REACH * REACH)) }
+    for r in f.rings {
+        let age = (f.now - r.born).to_f32()
+        let (ax, ay) = (x - r.x, y - r.y)
+        let far = std.f32.sqrt(ax * ax + ay * ay)
+        let off = (far - age / 1000.0 * RING_SPEED) / RING_W
+        if std.f32.abs(off) > 3.0 { continue }
+        let hit = std.f32.exp(-off * off) * std.num.max(1.0 - age / RING_MS, 0.0) * r.strength
+        heat += hit * 0.9
+        if far > 1.0 { dx += ax / far * hit * 9.0; dy += ay / far * hit * 9.0 }
+    }
+    (std.num.min(heat, 1.0), dx, dy)
+}

@@ -1,0 +1,76 @@
+# Contributing to OwnPlayer
+
+Thanks for helping! Bug reports, ideas and pull requests are all welcome. Open an issue first for
+anything large, so we can agree on the approach.
+
+## Setup
+
+Install the version of [Blood](https://github.com/anomalyco/blood) that `package.blood` pins
+(0.0.25):
+
+```bash
+curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.25
+```
+
+- **macOS 15 or later, Apple silicon:** Xcode command line tools 16.3 or later.
+- **Linux (x86-64):** Clang 19 or later, a Vulkan driver,
+  [wgpu-native v29](https://github.com/gfx-rs/wgpu-native/releases) in `/usr/local`, and the
+  development packages for Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig.
+  [The CI setup](.github/actions/setup/action.yml) has the exact commands for Ubuntu 24.04.
+
+Then:
+
+```bash
+blood pkg fetch                       # once
+blood build --release -o ownplayer
+./ownplayer
+```
+
+## Before you open a pull request
+
+CI runs `./check.sh` on macOS and Linux: the type check, the linter and the tests. Please run it
+first. Add or update tests for logic changes, and add user-visible changes to
+[CHANGELOG.md](CHANGELOG.md).
+
+Everything that isn't native Blood stays behind a small service with one adapter, so that it can be
+replaced; see [docs/COMPONENTS.md](docs/COMPONENTS.md).
+
+## Where things are
+
+| Folder | Holds | May use |
+|---|---|---|
+| `core/` | Library, decoding, queue, transport, storage, workers, and the services adapters implement. No window. | The standard library, and the services it declares |
+| `core/formats/` | Reading tags, finding the samples in WAV and AIFF, and playing FLAC from any place (`flac_stream`) | `core/track.blood`, `core/tape.blood` and Blood's `flac` package |
+| `core/sound/` | What a song sounds like: cutting stretches out of it (`clips`), the neural network (`onnx`, `clmr`), the stored results (`features`) and the workers (`listen`) | `core/`, its services |
+| `core/online/` | One file for each source, the order they are asked in (`gather`, `lyrics_sources`, `albums`), what is kept (`store`), and the two workers (`worker`). `web` spaces out the requests and is the only door to the network | `core/`, Blood's `http` package |
+| `core/map/` | Which songs are alike (`graph`), their groups (`communities`), where they go (`layout`) and the view onto them (`camera`) | The standard library |
+| `app/map/` | The sound map's page and Similar songs | `core/`, `ui`, the rest of `app/` |
+| `app/settings/` | The settings: what can be chosen and how it is kept (`prefs`), and one file for each tab | `core/`, `ui`, the rest of `app/` |
+| `app/` | The window: state (`state`), what actions do (`update`), and one file for each part that is drawn | `core/`, `ui` |
+| `adapters/` | Everything that isn't native Blood, one file each | The service it implements |
+| `native/`, `vendor/` | The C behind `adapters/miniaudio.blood` | |
+| `package/` | Icons and the scripts that make the Mac app and the Linux packages | |
+| `measure.blood` | `--measure` | All of it |
+| `options.blood` | The command line | The standard library |
+| `main.blood` | The choice of adapters, the workers and the window's loop | All of it |
+
+Tests sit beside the code they test, in `*_tests.blood`.
+
+A song is opened in a worker, and then read and decoded from disk as it plays; `core/tape.blood` is what the player reads from. Unpacking MP3s and drawing the waveform happen in that worker too, and scanning has a worker of its own, so neither holds up the window or the other. The window's thread owns the database and keeps the sound card fed.
+
+The sound map starts when its page is first opened, and has more workers of its own: up to eight listen to a song each, leaving two processors free, and one arranges the map. To change its look, see the constants and colours in `app/map/canvas.blood`; everything else comes from the theme.
+
+[docs/COMPONENTS.md](docs/COMPONENTS.md) lists the parts that are not native Blood yet, and the limits.
+
+## Languages
+
+English and Danish. It speaks the computer's language when it knows it, and Settings can choose another; the change shows at once. In the code every text is written in English and asked for with `tr`, or with `put` and `count` when values or numbers go in it (`core/words.blood`). To add a language, copy `core/words/danish.blood`, translate its right side, and name it in the four functions at the top of `core/words.blood`. A test fails for every text that a language lacks, and for every text in the window that isn't asked for this way.
+
+## Packages and releases
+
+`package/mac.sh` makes `OwnPlayer.app` and a zip on an Apple silicon Mac, and `package/linux.sh`
+makes a `.deb` and a `.tar.gz` on x86-64 Linux, all in `dist/`.
+
+For maintainers: set the version in `package.blood`, give it a dated section in `CHANGELOG.md`,
+merge, and push the tag `v<version>`. `release.yml` builds and checks the packages, publishes the
+release and updates the Homebrew cask, which is edited in `package/homebrew/ownplayer.rb`.

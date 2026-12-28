@@ -1,0 +1,70 @@
+/// The measurements every page shares, after the "Sleeves" design, in points for a 1280 by 800 window.
+namespace ownplayer.app
+
+pub const SIDE_W: f32 = 252.0
+pub const BAR_H: f32 = 96.0
+/// Between a page's edge and what is on it.
+pub const PAD: f32 = 32.0
+const TOP: f32 = 26.0
+
+/// How far the window's own buttons reach into its upper left corner. Only on a Mac are they inside the window.
+fn corner_w() -> f32 { if std.os.target() is .MacOs { 82.0 } else { 0.0 } }
+
+/// A song's row, and an album's or artist's when they are listed.
+pub const ROW_H: f32 = 52.0
+/// The line that asks for a folder or reports an error, when it shows.
+pub const NOTICE_H: f32 = 52.0
+/// A page's title with the line under it, and the space after them.
+pub const TITLE_H: f32 = 92.0
+/// The names of the table's columns.
+const COLUMNS_H: f32 = 34.0
+/// Between covers side by side, and under each for its two lines of text.
+const TILE_GAP: f32 = 22.0
+const TILE_TEXT: f32 = 78.0
+
+fn rows_of(n: u64, view: f32, row: f32) -> ui.VList {
+    ui.VList.from(n, 0, Vec.filled(n, ui.engine.units(row)), Vec.filled(n, false), view, row * 4.0)
+}
+
+/// How wide a page's contents are.
+pub fn App.page_w(a: App) -> f32 { std.num.max(a.w - SIDE_W - PAD * 2.0, 320.0) }
+
+/// How high the page is, between the line that reports and the playback bar.
+pub fn App.page_h(a: App) -> f32 {
+    let notice = if a.typing is .Some(_) || a.error is .Some(_) { NOTICE_H } else { 0.0 }
+    std.num.max(a.h - BAR_H - notice - a.strip_h(), 200.0)
+}
+
+/// The cover at the top of an open album, artist or playlist.
+fn App.hero(a: App) -> f32 { if a.h < 720.0 { 128.0 } else { 190.0 } }
+
+/// Whether the page starts with a large cover instead of a title.
+fn App.has_hero(a: App) -> bool { !a.at.open.is_empty() && (a.at.page is .Artists || a.at.page is .Albums || a.at.page is .Playlist) }
+
+fn App.list_h(a: App) -> f32 {
+    let head = if a.has_hero() { a.hero() + 22.0 } else { TITLE_H }
+    let names = if a.at.is_table() { COLUMNS_H } else { 0.0 }
+    std.num.max(a.page_h() - TOP - head - names, ROW_H)
+}
+
+/// An open artist's albums stand beside the songs when there is room.
+const BESIDE_W: f32 = 300.0
+fn App.has_beside(a: App) -> bool { a.at.page is .Artists && !a.at.open.is_empty() && a.page_w() >= 760.0 }
+fn App.table_w(a: App) -> f32 { if a.has_beside() { a.page_w() - BESIDE_W - PAD } else { a.page_w() } }
+
+/// How many covers stand side by side.
+fn App.across(a: App) -> u64 {
+    if !a.at.is_shelf() || !a.tiles { return 1 }
+    let least = if a.at.page is .Artists { 150.0 } else { 180.0 }
+    std.num.max((std.f32.floor((a.page_w() + TILE_GAP) / (least + TILE_GAP))).to_u64(), 2)
+}
+
+fn App.tile_w(a: App) -> f32 {
+    let n = a.across().to_f32()
+    (a.page_w() - TILE_GAP * (n - 1.0)) / n
+}
+
+fn App.row_h(a: App) -> f32 { if a.at.is_shelf() && a.tiles { a.tile_w() + TILE_TEXT } else { ROW_H } }
+
+/// How many rows the list has. A row of covers counts once.
+fn App.rows(a: App) -> u64 { (a.count() + a.across() - 1) / a.across() }

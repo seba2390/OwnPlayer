@@ -1,0 +1,213 @@
+/// The transport against a pretend sound card whose clock the test moves.
+namespace ownplayer.player
+
+service Card {
+    /// Plays up to `frames` queued frames, if running.
+    fn advance(frames: u64)
+    fn opened() -> Vec<u32>
+    fn unplug()
+}
+
+struct CardState {
+    queued: u64 = 0
+    played: u64 = 0
+    running: bool = false
+    opened: Vec<u32> = []
+    lost: bool = false
+}
+
+/// The pretend device buffer, in frames.
+const BUFFER: u64 = 1000
+
+layer FakeCard: Card, ownplayer.output.AudioOut {
+    let state: std.sync.Mutex<CardState> = std.sync.Mutex.new(CardState {})
+    fn advance(frames: u64) {
+        state.with { mut s =>
+            if s.running {
+                let n = std.num.min(frames, s.queued)
+                s.queued -= n
+                s.played += n
+            }
+        }
+    }
+    fn opened() -> Vec<u32> { state.with { mut s => s.opened.clone() } }
+    fn unplug() { state.with { mut s => s.lost = true } }
+    fn open(rate: u32) fails { ownplayer.output.Error } { state.with { mut s => s.opened.push(rate); s.queued = 0; s.played = 0; s.running = false; s.lost = false } }
+    fn write(samples: [f32]) -> u64 {
+        state.with { mut s =>
+            let n = std.num.min(samples.len() / 2, BUFFER - s.queued)
+            s.queued += n
+            n
+        }
+    }
+    fn played() -> u64 { state.with { mut s => s.played } }
+    fn delay_ms() -> u64 { 200 }
+    fn set_mix(_mix: ownplayer.output.Mix) {}
+    fn set_running(running: bool) fails { ownplayer.output.Error } { state.with { mut s => s.running = running } }
+    fn flush() fails { ownplayer.output.Error } { state.with { mut s => s.queued = 0; s.played = 0 } }
+    fn outputs() -> Vec<str> { [] }
+    fn choose(_name: str) {}
+    fn lost() -> bool { state.with { mut s => s.lost } }
+    fn close() {}
+}
+
+fn tone(rate: u32, frames: u64) -> ownplayer.tape.Tape needs { std.sys.Fs } fails { std.sys.IoError } {
+    ownplayer.wav.tape("/tone.wav", rate.to_u64(), Vec.filled(frames * 2, 0.1f32))?
+}
+
+fn ids(names: [str]) -> Vec<str> { [n.clone() for n in names] }
+
+test "a track plays through to its end, and the next one follows" {
+    provide { FakeCard, std.sys.MemFs } {
+        let p = Player {}
+        let step = p.queue.play_from(ids(["a", "b"]), 0)
+        assert p.follow(step)? == .Some("a")
+        assert p.loaded("a", tone(1000, 2500)?)?
+        assert p.playing && p.duration_ms() == 2500 && p.position_ms() == 0
+        Card.advance(600)
+        assert !p.pump() && p.position_ms() == 600 && p.heard_ms() == 400
+        for _ in 0..2 { Card.advance(1000); let _ = p.pump() }
+        assert p.pump() && p.position_ms() == 2500
+        let after = p.queue.finished(0)
+        assert p.follow(after)? == .Some("b")
+        assert p.duration_ms() == 0 && !p.playing
+    }
+}
+
+test "pause holds the position, and a seek moves it" {
+    provide { FakeCard, std.sys.MemFs } {
+        let p = Player {}
+        let step = p.queue.play_from(ids(["a"]), 0)
+        let _ = p.follow(step)?
+        let _ = p.loaded("a", tone(1000, 5000)?)?
+        Card.advance(300)
+        assert p.toggle()? is .None
+        Card.advance(300)
+        assert !p.playing && p.position_ms() == 300 && p.heard_ms() == 100
+        p.seek(4000)?
+        assert p.position_ms() == 4000 && p.heard_ms() == 4000
+        let _ = p.toggle()?
+        Card.advance(500)
+        assert p.position_ms() == 4500
+        p.seek(99_000)?
+        assert p.position_ms() == 5000 && p.pump()
+    }
+}
+
+test "a decode that arrives after the listener moved on is dropped" {
+    provide { FakeCard, std.sys.MemFs } {
+        let p = Player {}
+        let first = p.queue.play_from(ids(["a", "b"]), 0)
+        let _ = p.follow(first)?
+        let second = p.queue.next(0)
+        assert p.follow(second)? == .Some("b")
+        assert !p.loaded("a", tone(1000, 10)?)?
+        assert p.loaded("b", tone(1000, 10)?)?
+    }
+}
+
+test "the device reopens only when the sample rate changes" {
+    provide { FakeCard, std.sys.MemFs } {
+        let p = Player {}
+        for rate in [44_100u32, 44_100, 48_000] {
+            let step = p.queue.play_from(ids(["a"]), 0)
+            let _ = p.follow(step)?
+            assert p.loaded("a", tone(rate, 10)?)?
+        }
+        assert Card.opened() == [44_100, 48_000]
+    }
+}
+
+test "after the output fails, playing again decodes the song and opens the device afresh" {
+    provide { FakeCard, std.sys.MemFs } {
+        let p = Player {}
+        let step = p.queue.play_from(ids(["a"]), 0)
+        let _ = p.follow(step)?
+        let _ = p.loaded("a", tone(1000, 10)?)?
+        p.lose_output()
+        assert !p.playing && p.position_ms() == 0
+        assert p.toggle()? == .Some("a")
+        assert p.loaded("a", tone(1000, 10)?)?
+        assert Card.opened() == [1000, 1000]
+    }
+}
+
+test "volume and balance stay in range, and turning the volume up unmutes" {
+    provide { FakeCard, std.sys.MemFs } {
+        let p = Player {}
+        p.toggle_mute()
+        p.set_volume(3.0)
+        p.set_balance(-9.0)
+        assert !p.muted && p.volume == 1.0 && p.balance == -1.0
+    }
+}
+
+test "while the equalizer is open little is queued ahead, and a change drops a long queue" {
+    provide { FakeCard, std.sys.MemFs } {
+        let p = Player.new()
+        let step = p.queue.play_from(ids(["a"]), 0)
+        let _ = p.follow(step)?
+        let _ = p.loaded("a", tone(1000, 5000)?)?
+        Card.advance(100)
+        assert p.next == 1000
+        p.tuning = true
+        p.equalize(ownplayer.equalizer.Settings { on: true, preamp_db: -3.0 })?
+        assert p.position_ms() == 100 && p.next == 400
+        Card.advance(200)
+        let _ = p.pump()
+        assert p.position_ms() == 300 && p.next == 600
+        p.tuning = false
+        for _ in 0..6 { Card.advance(1000); let _ = p.pump() }
+        assert p.position_ms() == 5000
+    }
+}
+
+test "another device goes on at the same place" {
+    provide { FakeCard, std.sys.MemFs } {
+        let p = Player.new()
+        let step = p.queue.play_from(ids(["a"]), 0)
+        let _ = p.follow(step)?
+        let _ = p.loaded("a", tone(1000, 5000)?)?
+        Card.advance(700)
+        Card.unplug()
+        assert ownplayer.output.AudioOut.lost()
+        p.reopen()?
+        assert Card.opened() == [1000, 1000] && !ownplayer.output.AudioOut.lost()
+        assert p.playing && p.position_ms() == 700
+        Card.advance(100)
+        assert p.position_ms() == 800
+    }
+}
+
+test "a long song is never in memory as a whole" {
+    provide { FakeCard, std.sys.MemFs } {
+        let p = Player.new()
+        let step = p.queue.play_from(ids(["a"]), 0)
+        let _ = p.follow(step)?
+        let _ = p.loaded("a", tone(1000, 200_000))?
+        let most: u64 = 0
+        while !p.pump() {
+            Card.advance(500)
+            most = std.num.max(most, p.held.len() / 2)
+            if p.position_ms() >= 5000 && p.position_ms() < 199_000 { assert p.heard(2048).len() == 2048 }
+        }
+        assert p.position_ms() == 200_000 && p.trouble is .None
+        assert most < 30_000
+    }
+}
+
+test "a file that goes away breaks the song off and says so" {
+    provide { FakeCard, std.sys.MemFs } {
+        let p = Player.new()
+        let step = p.queue.play_from(ids(["a", "b"]), 0)
+        let _ = p.follow(step)?
+        let _ = p.loaded("a", tone(1000, 50_000))?
+        std.sys.Fs.remove("/tone.wav")?
+        let left: u64 = 100
+        while !p.pump() && left > 0 { Card.advance(500); left -= 1 }
+        assert left > 0 && p.trouble is .Some(_)
+        let after = p.queue.finished(0)
+        assert p.follow(after)? == .Some("b")
+        assert p.loaded("b", tone(1000, 100))? && p.trouble is .None
+    }
+}

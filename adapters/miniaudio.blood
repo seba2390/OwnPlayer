@@ -1,0 +1,52 @@
+/// NOT NATIVE: sound output through the vendored miniaudio C library (CoreAudio, ALSA/PulseAudio, WASAPI).
+/// Replace with a layer over a Blood audio-device API when one exists. Only `main` names this layer.
+namespace ownplayer.output
+
+extern service Native {
+    fn open(rate: u32, silent: u32) -> i32 = "op_audio_open"
+    fn write(samples: [f32]) -> u64 = "op_audio_write"
+    fn played() -> u64 = "op_audio_played"
+    fn delay() -> u32 = "op_audio_delay"
+    fn set_mix(ll: f32, rl: f32, lr: f32, rr: f32) = "op_audio_set_mix"
+    fn set_running(running: u32) -> i32 = "op_audio_set_running"
+    fn flush() -> i32 = "op_audio_flush"
+    fn find(silent: u32) -> u32 = "op_audio_find"
+    fn name(at: u32, mut out: [u8]) -> u64 = "op_audio_name"
+    fn choose(name: [u8]) = "op_audio_choose"
+    fn lost() -> u32 = "op_audio_lost"
+    fn close() = "op_audio_close"
+}
+
+priv fn check(code: i32) fails { Error } {
+    if code == -2 || code == -4 { fail .NoDevice }
+    if code != 0 { fail .Failed { code } }
+}
+
+/// `silent` keeps time without a sound card, for tests and machines with no audio.
+pub layer AudioOut.Miniaudio(move silent: bool): AudioOut needs { Native } {
+    fn open(rate: u32) fails { Error } { check(Native.open(rate, if silent { 1 } else { 0 }))? }
+    fn write(samples: [f32]) -> u64 { Native.write(samples) }
+    fn played() -> u64 { Native.played() }
+    fn delay_ms() -> u64 { Native.delay().to_u64() }
+    fn set_mix(mix: Mix) { Native.set_mix(mix.ll, mix.rl, mix.lr, mix.rr) }
+    fn set_running(running: bool) fails { Error } {
+        let code = Native.set_running(if running { 1 } else { 0 })
+        if code != 0 { fail .Failed { code } }
+    }
+    fn flush() fails { Error } {
+        let code = Native.flush()
+        if code != 0 { fail .Failed { code } }
+    }
+    fn outputs() -> Vec<str> {
+        let names: Vec<str> = []
+        for i in 0..Native.find(if silent { 1 } else { 0 }) {
+            let text: Vec<u8> = Vec.filled(256, 0)
+            let len = Native.name(i, mut text)
+            if (try std.text.from_utf8_slice(text.view_of()[0..len])) is .Ok(name) { if !names.contains(name) { names.push(name.clone()) } }
+        }
+        names
+    }
+    fn choose(name: str) { Native.choose(std.bytes.of_str(name)) }
+    fn lost() -> bool { Native.lost() != 0 }
+    fn close() { Native.close() }
+}

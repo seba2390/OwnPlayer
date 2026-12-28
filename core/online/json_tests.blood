@@ -1,0 +1,13 @@
+namespace ownplayer.online.json
+
+test "fields are found by path, and missing ones are empty" {
+    let doc = std.json.Doc.parse("{\"a\":[{\"n\":\" x \",\"k\":7,\"s\":\"2.5\"},{\"n\":null}],\"y\":true,\"e\":\"\"}")?
+    let r = doc.root()
+    assert text(r, "a.0.n") == "x" && text(r, "a.0.k") == "7"
+    assert number(r, "a.0.k") == 7.0 && number(r, "a.0.s") == 2.5
+    assert text(r, "a.1.n").is_empty() && text(r, "a.9.n").is_empty() && text(r, "b.c.d").is_empty()
+    assert count(r, "a") == 2 && count(r, "y") == 0
+    assert yes(r, "y") && !yes(r, "a") && has(r, "e") && !has(r, "a.1.n")
+    assert texts(r, "a", "n") == ["x"]
+    assert first(r, ["b", "a.0.k"]) == "7"
+}

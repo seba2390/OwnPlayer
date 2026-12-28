@@ -1,0 +1,89 @@
+/// What the settings are made of: cards with rows, each a name, a note and a control.
+namespace ownplayer.app
+
+/// Everything on the page is at most this wide.
+const SETTINGS_MOST: f32 = 880.0
+const CARD_PAD: f32 = 18.0
+/// A row is at least this high, with the space above and below its words.
+const SETTING_H: f32 = 64.0
+const SETTING_PAD: f32 = 10.0
+
+fn App.settings_w(a: App) -> f32 { std.num.min(a.page_w(), SETTINGS_MOST) }
+
+/// The ground settings stand on. Where the theme gives it no colour of its own, a line goes around it.
+fn plate(mut v: ui.View<Msg>, key: str, t: ownplayer.themes.Theme, rows: |mut ui.View<Msg>| -> ()) {
+    let lined = t.bar == t.page
+    let st = v.style(ui.Style {
+        radius: 18.0, bg: .Some(ownplayer.themes.ink(t.bar)), pad: ui.Insets.xy(CARD_PAD, 4.0)
+        border_w: if lined { 1.0 } else { 0.0 }, border: if lined { .Some(ownplayer.themes.ink(t.line)) } else { .None }
+    })
+    v.col(key, ui.Box { w: .Fill, h: .Hug, style: st }) { mut v => rows(mut v) }
+}
+
+/// The name over a card.
+fn card_title(mut v: ui.View<Msg>, key: str, title: str, t: ownplayer.themes.Theme) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: 26.0, right: 0.0, bottom: 10.0 } }) { mut v => words(mut v, "text", title, .Fill, 16.0, ui.FACE_BOLD, t.text) }
+}
+
+/// The same where nothing stands above it but the tabs.
+fn first_title(mut v: ui.View<Msg>, key: str, title: str, t: ownplayer.themes.Theme) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 10.0 } }) { mut v => words(mut v, "text", title, .Fill, 16.0, ui.FACE_BOLD, t.text) }
+}
+
+/// A setting: its name, a note that may be "", and its control at the right. `rule` parts it from the next one.
+fn setting(mut v: ui.View<Msg>, key: str, label: str, note: str, rule: bool, t: ownplayer.themes.Theme, control: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 14.0, align: .Center, pad: ui.Insets.xy(0.0, SETTING_PAD) }) { mut v =>
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            wrapped(mut v, "label", label, 14.0, ui.FACE_SEMIBOLD, t.text)
+            if !note.is_empty() { wrapped(mut v, "note", note, 13.0, ui.FACE_REGULAR, t.soft) }
+        }
+        v.row("control", ui.Box { w: .Hug, h: .Fixed { pt: SETTING_H - SETTING_PAD * 2.0 }, gap: 12.0, align: .Center }) { mut v => control(mut v) }
+    }
+    if rule { rule_line(mut v, "${key} rule", t) }
+}
+
+fn rule_line(mut v: ui.View<Msg>, key: str, t: ownplayer.themes.Theme) {
+    let line = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.line)) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+}
+
+/// Text that takes the width there is and as many lines as it needs.
+priv fn wrapped(mut v: ui.View<Msg>, key: str, text: str, pt: f32, weight: u8, rgb: u32) {
+    let st = v.style(ui.Style { font: face(pt, weight), color: .Some(ownplayer.themes.ink(rgb)) })
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+/// A setting that is on or off.
+fn switch_row(mut v: ui.View<Msg>, key: str, label: str, note: str, on: bool, rule: bool, t: ownplayer.themes.Theme, step: SettingStep) {
+    setting(mut v, key, label, note, rule, t) { mut v => toggle(mut v, "switch", label, on, t, setting_msg(step)) }
+}
+
+/// A choice of a few, side by side. The arrow keys move it.
+fn segments(mut v: ui.View<Msg>, key: str, label: str, options: [str], at: u64, t: ownplayer.themes.Theme, send: |u64| -> Msg) {
+    let ground = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.page)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), pad: ui.Insets.all(3.0) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 38.0 }, gap: 2.0, style: ground }) { mut v =>
+        for i in 0..options.len() {
+            let on = i == at
+            let name = "part${i}"
+            let weight = if on { ui.FACE_BOLD } else { ui.FACE_MEDIUM }
+            // The width is that of the bold name, so nothing moves when the choice does.
+            let w = std.f32.ceil(v.measure_text(options[i], face(13.0, ui.FACE_BOLD))) + 28.0
+            let st = feel(mut v, name, t, ui.Style {
+                corners: .Capsule, bg: .Some(if on { ownplayer.themes.ink(t.selected) } else { ui.Color.clear() })
+                font: ui.Font.aligned(13.0, weight, .Center), color: .Some(ownplayer.themes.ink(if on { t.accent_text } else { t.text })), text_trim: .Cap
+            })
+            v.button_box(name, options[i], .Fixed { pt: w }, .Fill, st, send(i))
+            v.describe(if on { ui.SELECTED } else { 0 }, label)
+            if at > 0 { v.on_key(.Left, ui.Mods {}, send(at - 1)) }
+            if at + 1 < options.len() { v.on_key(.Right, ui.Mods {}, send(at + 1)) }
+        }
+    }
+}
+
+/// The question in the place of a setting, before something is done away with.
+fn confirm_row(mut v: ui.View<Msg>, key: str, question: str, yes: str, rule: bool, t: ownplayer.themes.Theme) {
+    setting(mut v, key, question, "", rule, t) { mut v =>
+        filled_button(mut v, "yes", yes, t, setting_msg(.Clear))
+        plain_button(mut v, "no", t.tr("Keep"), t, setting_msg(.Keep))
+    }
+}

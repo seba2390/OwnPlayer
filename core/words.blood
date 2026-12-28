@@ -1,0 +1,140 @@
+/// Everything OwnPlayer says goes through here. The code writes its text in English and asks a language for it,
+/// so `tr("Add music")` is "Tilføj musik" in Danish. What a language lacks comes out in English.
+///
+/// To add a language: write a file like `words/danish.blood`, name it in `Tongue`, and add a line for it to each
+/// function under "The languages". The tests then list what it still lacks.
+namespace ownplayer.words
+
+@derive(Copy, Eq, Show)
+pub enum Tongue { English, Danish }
+
+pub const TONGUES: [Tongue; 2] = [.English, .Danish]
+
+// The languages
+
+/// What the settings store, which is also how computers name it.
+pub fn Tongue.code(t: Tongue) -> str { match t { .English => "en", .Danish => "da" } }
+
+/// What it calls itself.
+pub fn Tongue.name(t: Tongue) -> str { match t { .English => "English", .Danish => "Dansk" } }
+
+/// Its text for an English one.
+fn Tongue.find(t: Tongue, english: str) -> Option<str> {
+    match t { .English => .None, .Danish => look_up(ownplayer.words.danish.TEXTS, english) }
+}
+
+/// One of a thing and several of it, by the English word for one.
+fn Tongue.thing(t: Tongue, one: str) -> Option<(str, str)> {
+    match t { .English => named(PLURALS, one), .Danish => named(ownplayer.words.danish.THINGS, one) }
+}
+
+/// What parts the thousands of a number.
+priv fn Tongue.parts(t: Tongue) -> str { match t { .English => ",", .Danish => "." } }
+
+/// What stands before the decimals of a number.
+priv fn Tongue.comma(t: Tongue) -> str { match t { .English => ".", .Danish => "," } }
+
+/// The things whose plural isn't just an s.
+const PLURALS: [(str, str, str); 1] = [("biography", "biography", "biographies")]
+
+// What the code asks for
+
+/// `english` in this language. What follows a `#` tells two meanings of one word apart and is never shown.
+pub fn Tongue.tr(t: Tongue, english: str) -> str {
+    if t.find(english) is .Some(text) { return text }
+    let shown = english.split("#")[0].clone()
+    if shown.len() == english.len() { shown } else { t.find(shown) ?? shown }
+}
+
+/// A text with values in it: `{1}` is where the first of `values` goes, so each language can order them its own way.
+pub fn Tongue.put(t: Tongue, english: str, values: [str]) -> str {
+    let text = t.tr(english)
+    let out = ""
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == '{' && i + 2 < text.len() && text.byte(i + 2) == '}' {
+            let n = text.byte(i + 1).to_u64()
+            if n > 48 && n - 49 < values.len() { out.push(values[n - 49]); i += 3; continue }
+        }
+        let n = text.decode_char(i).len
+        out.push(text[i..i + n])
+        i += n
+    }
+    out
+}
+
+/// "1 song", "12 songs". `one` is the English word for one of them.
+pub fn Tongue.count(t: Tongue, n: u64, one: str) -> str {
+    let much = t.number(n)
+    if t.thing(one) is .Some(x) { return "$much ${if n == 1 { x.0 } else { x.1 }}" }
+    if n == 1 { "1 $one" } else { "$much ${one}s" }
+}
+
+/// "808" or "12,345".
+pub fn Tongue.number(t: Tongue, n: u64) -> str {
+    if n < 1000 { return "$n" }
+    let rest = n % 1000
+    "${t.number(n / 1000)}${t.parts()}${if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }}$rest"
+}
+
+/// "48 minutes", "3 hours 5 minutes", "2 days 4 hours".
+pub fn Tongue.span(t: Tongue, ms: u64) -> str {
+    let minutes = ms / 60_000
+    if minutes < 60 { return t.count(minutes, "minute") }
+    if minutes < 24 * 60 { return "${t.count(minutes / 60, "hour")} ${t.count(minutes % 60, "minute")}" }
+    "${t.count(minutes / 1440, "day")} ${t.count(minutes % 1440 / 60, "hour")}"
+}
+
+/// "840 KB", "96 MB" or "1.4 GB", counted in thousands as macOS does.
+pub fn Tongue.size(t: Tongue, bytes: u64) -> str {
+    if bytes < 1_000_000 { return "${(bytes + 999) / 1000} KB" }
+    if bytes < 1_000_000_000 { return "${(bytes + 500_000) / 1_000_000} MB" }
+    let tenths = (bytes + 50_000_000) / 100_000_000
+    "${t.decimal("${tenths / 10}.${tenths % 10}")} GB"
+}
+
+/// A number written with a point, as this language writes it.
+pub fn Tongue.decimal(t: Tongue, number: str) -> str { number.replace(".", t.comma()) }
+
+/// Halves a sorted table until the English text is found.
+priv fn look_up(table: [(str, str)], english: str) -> Option<str> {
+    let (low, high): (u64, u64) = (0, table.len())
+    while low < high {
+        let middle = (low + high) / 2
+        match std.text.cmp(table[middle].0, english) { .Equal => return .Some(table[middle].1.clone()), .Less => low = middle + 1, .Greater => high = middle }
+    }
+    .None
+}
+
+priv fn named(things: [(str, str, str)], one: str) -> Option<(str, str)> {
+    for x in things { if x.0 == one { return .Some((x.1.clone(), x.2.clone())) } }
+    .None
+}
+
+/// The language with this code, such as "da" or "da-DK", if OwnPlayer speaks it.
+pub fn speaks(code: str) -> Option<Tongue> {
+    let low = std.text.lower(code)
+    for t in TONGUES { if low == t.code() || low.starts_with("${t.code()}-") || low.starts_with("${t.code()}_") { return .Some(t) } }
+    .None
+}
+
+/// What the listening model says about songs, such as "slow" or "Piano · Slow", and a decade like "1990s". Genres stay.
+pub fn Tongue.heard(t: Tongue, said: str) -> str {
+    if t is .English { return said.clone() }
+    std.text.join([t.one_heard(part) for part in said.split(" · ")], " · ")
+}
+
+priv fn Tongue.one_heard(t: Tongue, part: str) -> str {
+    if part.len() == 5 && part.ends_with("0s") { return t.put("{1}s", [part[0..4].clone()]) }
+    let low = std.text.lower(part)
+    let .Some(text) = t.find(low) else { return part.clone() }
+    if low == part { return text }
+    let n = text.decode_char(0).len
+    "${std.text.upper(text[0..n])}${text[n..text.len()]}"
+}
+
+/// Why two songs are close, as `ownplayer.graph` says it.
+pub fn Tongue.reason(t: Tongue, why: str) -> str {
+    if why.starts_with("shared ") && why.ends_with(" character") { return t.put("shared {1} character", [t.heard(why[7..why.len() - 10].clone())]) }
+    t.tr(why)
+}

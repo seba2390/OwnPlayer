@@ -1,0 +1,11 @@
+/// Pinching on a trackpad, which Blood's window does not report yet.
+namespace ownplayer.pinch
+
+/// `by` is above 1 when the fingers moved apart. `x` and `y` are where the pointer was in the window.
+@derive(Copy, Eq, Show)
+pub struct Pinched { pub by: f32, pub x: f32, pub y: f32 }
+
+pub service Pinch {
+    /// What was pinched since the last call.
+    fn take() -> Option<Pinched>
+}

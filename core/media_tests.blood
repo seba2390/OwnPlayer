@@ -1,0 +1,35 @@
+/// Real files through the real decoders. The tone is made by this test, so nothing is downloaded or stored.
+namespace ownplayer.media
+
+const RATE: u32 = 8000
+
+/// Half a second of a rising ramp: left goes up, right goes down.
+fn ramp_wav() -> Vec<u8> {
+    let pcm: Vec<u8> = []
+    for i: i64 in 0..4000 {
+        for v in [i * 4, -i * 4] {
+            let bits = (v & 0xffff).to_u64()
+            pcm.push((bits & 0xff).to_u8())
+            pcm.push((bits >> 8).to_u8())
+        }
+    }
+    ownplayer.wav.file(RATE.to_u64(), (1, 2, 16), pcm)
+}
+
+test "a WAV file plays the samples it was made from" {
+    provide { std.sys.MemFs, Foreign.Missing } {
+        std.sys.Fs.write("/t.wav", ramp_wav())?
+        let t = open("/t.wav")?
+        assert t.rate == RATE && t.frames == 4000
+        t.seek(1000)?
+        assert t.read(1)? == [4000.0f32 / 32768.0, -4000.0 / 32768.0]
+        assert probe("/t.wav")?.duration_ms == 500
+    }
+}
+
+test "without a decoder, an MP3 says so instead of playing silence" {
+    provide { std.sys.MemFs, Foreign.Missing } {
+        std.sys.Fs.write("/t.mp3", [1, 2, 3])?
+        assert (try open("/t.mp3")) is .Err(.Unsupported { .. })
+    }
+}

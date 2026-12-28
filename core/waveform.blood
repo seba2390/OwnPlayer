@@ -1,0 +1,91 @@
+/// How loud a song is from start to end, for drawing it.
+namespace ownplayer.waveform
+
+pub const PARTS: u64 = 240
+
+/// A part longer than this is judged by its beginning, so a mix of an hour takes no longer than a song of
+/// about five minutes.
+const LISTEN_MS: u64 = 1_250
+
+/// The deepest tones hold most of the energy and little of what is heard as loud, so those below this count less.
+const DEEP_HZ: f32 = 200.0
+
+/// How loud part `k` of the song is on average. The highest sample would say nothing: in most music of today it
+/// is as high in a quiet verse as in the chorus.
+pub fn loudness(mut t: ownplayer.tape.Tape, k: u64) -> f32 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (from, to) = (t.frames * k / PARTS, t.frames * (k + 1) / PARTS)
+    t.seek(from)?
+    let left = std.num.min(to - from, LISTEN_MS * t.rate.to_u64() / 1000)
+    let follow = std.num.min(6.2832 * DEEP_HZ / t.rate.to_f32(), 1.0)
+    let deep = [0.0f32, 0.0]
+    let sum: f64 = 0.0
+    let n: u64 = 0
+    while left > 0 {
+        let some = t.read(std.num.min(left, 8192))?
+        if some.is_empty() { break }
+        for i in 0..some.len() {
+            let side = i % 2
+            deep[side] += (some[i] - deep[side]) * follow
+            let heard = some[i] - deep[side] * 0.7
+            sum += (heard * heard).to_f64()
+        }
+        n += some.len()
+        left -= some.len() / 2
+    }
+    if n == 0 { 0.0 } else { std.f64.sqrt(sum / n.to_f64()).to_f32() }
+}
+
+/// Songs that change less than this from their quiet to their loud places are drawn as even as they sound.
+const LEAST_DB: f32 = 3.0
+/// The height of a place as quiet as the quietest tenth of the song.
+const QUIET: f32 = 0.18
+
+/// Among parts that differ by this much or more, a part's height also goes by how many are quieter than it.
+const TELL_DB: f32 = 1.5
+
+/// Turns the loudness of each part into the height of its bar, from 0 to 1. The song's own quiet and loud places
+/// set the scale, so one that is loud all through still shows where it rises.
+pub fn heights(mut parts: Vec<f32>) {
+    let heard: Vec<f32> = [v for v in parts if v > 0.0005]
+    if heard.is_empty() { for k in 0..parts.len() { parts[k] = 0.0 }; return }
+    heard.sort_by(|a: f32, b: f32| -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    let low = db(heard[heard.len() / 10])
+    let high = db(heard[heard.len() * 98 / 100])
+    let span = std.num.max(high - low, LEAST_DB)
+    let foot = high - span
+    // A quiet start and end would leave everything between them near the top, so half of the height is a matter of
+    // rank. In a song that hardly changes, rank would only make a show of nothing.
+    let ranked = 0.5 * std.num.min((db(heard[heard.len() * 9 / 10]) - db(heard[heard.len() / 4])) / TELL_DB, 1.0)
+    for k in 0..parts.len() {
+        if parts[k] <= 0.0 { continue }
+        let at = (db(parts[k]) - foot) / span
+        // Below the quiet places a bar shrinks to nothing over 24 dB, so a pause or a fade still shows.
+        let fall = std.f32.pow(std.num.clamp(at, 0.0, 1.0), 1.3)
+        let rank = quieter(heard, parts[k]).to_f32() / heard.len().to_f32()
+        parts[k] = if at >= 0.0 { QUIET + (1.0 - QUIET) * (fall * (1.0 - ranked) + rank * ranked) } else { QUIET * std.num.max(1.0 + at * span / 24.0, 0.0) }
+    }
+}
+
+/// How many of the sorted values are below `v`.
+priv fn quieter(sorted: [f32], v: f32) -> u64 {
+    let (low, high): (u64, u64) = (0, sorted.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if sorted[mid] < v { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+priv fn db(v: f32) -> f32 { 20.0 * std.f32.log10(std.num.max(v, 0.00001)) }
+
+/// The heights as `n` bars. Fewer bars take the average of the parts they cover.
+pub fn bars(parts: [f32], n: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    if parts.is_empty() { return out }
+    for i in 0..n {
+        let from = i * parts.len() / n
+        let to = std.num.max((i + 1) * parts.len() / n, from + 1)
+        for k in from..to { out[i] += parts[k] / (to - from).to_f32() }
+    }
+    out
+}

@@ -1,0 +1,258 @@
+/// Paints small drawings made of simple shapes, written as in an SVG file: `rect`, `circle`, `ellipse` and `path`,
+/// filled or drawn with a round pen. It knows no more of SVG than the pictures of this app use.
+namespace ownplayer.drawing
+
+/// The grid that shapes are laid out on.
+pub const WIDE: f32 = 220.0
+pub const HIGH: f32 = 140.0
+/// Rows looked at for each row of pixels, for smooth edges.
+const FINE: u64 = 4
+
+/// A point. An outline is a list of them that closes itself.
+@derive(Copy)
+priv struct P { x: f32, y: f32 }
+
+
+/// The drawing on a ground of `color`, `w` pixels wide.
+pub fn paint(shapes: str, color: u32, w: u32) -> image.Image {
+    let k = w.to_f32() / WIDE
+    let h = std.f32.round(HIGH * k).to_u32()
+    let pixels: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+    for _i in 0..(w.to_u64() * h.to_u64()) { for by in [16u32, 8, 0] { pixels.push(((color >> by) & 0xff).to_u8()) }; pixels.push(255) }
+    let out = image.Image { w, h, pixels }
+    for tag in shapes.split("<") {
+        if tag.is_empty() { continue }
+        let lines = outlines(tag)
+        let pen = number(attr(tag, "stroke-width"), 0.0)
+        let ink = attr(tag, if pen > 0.0 { "stroke" } else { "fill" })
+        if pen > 0.0 { lines = traced(lines, pen / 2.0) }
+        for n in 0..lines.len() { for i in 0..lines[n].len() { lines[n][i] = P { x: lines[n][i].x * k, y: lines[n][i].y * k } } }
+        let (rgb, alpha) = ink_of(ink)
+        fill(mut out, lines, rgb, alpha)
+    }
+    out
+}
+
+/// The value of an attribute, or "".
+priv fn attr(tag: str, name: str) -> str {
+    let parts = tag.split(" $name='")
+    if parts.len() < 2 { return "" }
+    parts[1].split("'")[0].clone()
+}
+
+priv fn number(text: str, otherwise: f32) -> f32 { (std.num.parse_f64(text.trim()) ?? otherwise.to_f64()).to_f32() }
+
+/// `#rrggbb`, `#rgb` or `rgba(255,255,255,0.2)`.
+priv fn ink_of(text: str) -> (u32, f32) {
+    if text.starts_with("#") {
+        let rgb: u32 = 0
+        // A short colour has each of its three digits doubled.
+        let short = text.len() == 4
+        for i in 1..text.len() { let d = hex(text.byte(i)); rgb = if short { rgb * 256 + d * 17 } else { rgb * 16 + d } }
+        return (rgb, 1.0)
+    }
+    let parts = text.replace("rgba(", "").replace(")", "").split(",")
+    if parts.len() != 4 { return (0, 0.0) }
+    let rgb: u32 = 0
+    for i in 0..3u64 { rgb = rgb * 256 + number(parts[i], 0.0).to_u32() }
+    (rgb, number(parts[3], 0.0))
+}
+
+priv fn hex(b: u8) -> u32 { if b >= 'a' { (b - 'a').to_u32() + 10 } else if b >= 'A' { (b - 'A').to_u32() + 10 } else { (b - '0').to_u32() } }
+
+priv fn outlines(tag: str) -> Vec<Vec<P>> {
+    if tag.starts_with("path") { return path(attr(tag, "d")) }
+    if tag.starts_with("circle") {
+        let r = number(attr(tag, "r"), 0.0)
+        return [oval(number(attr(tag, "cx"), 0.0), number(attr(tag, "cy"), 0.0), r, r)]
+    }
+    if tag.starts_with("ellipse") { return [oval(number(attr(tag, "cx"), 0.0), number(attr(tag, "cy"), 0.0), number(attr(tag, "rx"), 0.0), number(attr(tag, "ry"), 0.0))] }
+    if !tag.starts_with("rect") { return [] }
+    let (x, y, w, h) = (number(attr(tag, "x"), 0.0), number(attr(tag, "y"), 0.0), number(attr(tag, "width"), 0.0), number(attr(tag, "height"), 0.0))
+    let r = std.num.min(number(attr(tag, "rx"), 0.0), std.num.min(w, h) / 2.0)
+    let line: Vec<P> = []
+    for (cx, cy, from) in [(x + w - r, y + r, -1.5707963f32), (x + w - r, y + h - r, 0.0), (x + r, y + h - r, 1.5707963), (x + r, y + r, 3.1415927)] {
+        if r <= 0.0 { line.push(P { x: cx, y: cy }); continue }
+        for i in 0..9u64 { let turn = from + 1.5707963 * i.to_f32() / 8.0; line.push(P { x: cx + r * std.f32.cos(turn), y: cy + r * std.f32.sin(turn) }) }
+    }
+    let turned = attr(tag, "transform").replace("rotate(", "").replace(")", "").split(" ")
+    if turned.len() == 3 {
+        let turn = number(turned[0], 0.0) * 0.017453293
+        let (ox, oy) = (number(turned[1], 0.0), number(turned[2], 0.0))
+        for i in 0..line.len() {
+            let (dx, dy) = (line[i].x - ox, line[i].y - oy)
+            line[i] = P { x: ox + dx * std.f32.cos(turn) - dy * std.f32.sin(turn), y: oy + dx * std.f32.sin(turn) + dy * std.f32.cos(turn) }
+        }
+    }
+    [line]
+}
+
+priv fn oval(x: f32, y: f32, rx: f32, ry: f32) -> Vec<P> {
+    [P { x: x + rx * std.f32.cos(i.to_f32() * 0.09817477), y: y + ry * std.f32.sin(i.to_f32() * 0.09817477) } for i in 0..64u64]
+}
+
+/// A path's letters and numbers, one by one.
+priv fn tokens(d: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let now = ""
+    for i in 0..d.len() {
+        let b = d.byte(i)
+        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+        if letter || b == ' ' || b == ',' || b == '-' || (b == '.' && now.contains(".")) {
+            if !now.is_empty() { out.push(now.clone()); now = "" }
+            if letter { out.push(d[i..i + 1].clone()) }
+            if letter || b == ' ' || b == ',' { continue }
+        }
+        now.push(d[i..i + 1])
+    }
+    if !now.is_empty() { out.push(now) }
+    out
+}
+
+priv fn path(d: str) -> Vec<Vec<P>> {
+    let all = tokens(d)
+    let out: Vec<Vec<P>> = []
+    let line: Vec<P> = []
+    let at = P { x: 0.0, y: 0.0 }
+    // The second handle of the last curve, which a smooth one after it mirrors.
+    let handle = at
+    let verb: u8 = 'M'
+    let i: u64 = 0
+    while i < all.len() {
+        let b = all[i].byte(0)
+        if b >= 'A' && b != '-' {
+            verb = b
+            i += 1
+            if verb == 'z' || verb == 'Z' { if !line.is_empty() { at = line[0]; line.push(at) }; continue }
+        }
+        let small = verb >= 'a'
+        let base = if small { at } else { P { x: 0.0, y: 0.0 } }
+        let need: u64 = match verb { 'h' | 'H' | 'v' | 'V' => 1, 'c' | 'C' => 6, 's' | 'S' => 4, 'a' | 'A' => 7, _ => 2 }
+        if i + need > all.len() { break }
+        let n = [number(all[i + k], 0.0) for k in 0..need]
+        i += need
+        let to = match verb {
+            'h' | 'H' => P { x: base.x + n[0], y: at.y }
+            'v' | 'V' => P { x: at.x, y: base.y + n[0] }
+            _ => P { x: base.x + n[need - 2], y: base.y + n[need - 1] }
+        }
+        match verb {
+            'm' | 'M' => {
+                if line.len() > 1 { out.push(line.clone()) }
+                line = [to]
+                // More points after the first are lines.
+                verb = if small { 'l' } else { 'L' }
+            }
+            'c' | 'C' | 's' | 'S' => {
+                let smooth = need == 4
+                let one = if smooth { P { x: at.x * 2.0 - handle.x, y: at.y * 2.0 - handle.y } } else { P { x: base.x + n[0], y: base.y + n[1] } }
+                let two = P { x: base.x + n[need - 4], y: base.y + n[need - 3] }
+                for k in 1..25u64 {
+                    let u = k.to_f32() / 24.0
+                    let w = 1.0 - u
+                    line.push(P {
+                        x: w * w * w * at.x + 3.0 * w * w * u * one.x + 3.0 * w * u * u * two.x + u * u * u * to.x
+                        y: w * w * w * at.y + 3.0 * w * w * u * one.y + 3.0 * w * u * u * two.y + u * u * u * to.y
+                    })
+                }
+                at = to
+                handle = two
+                continue
+            }
+            'a' | 'A' => arc(mut line, at, to, n[0], n[3] != 0.0, n[4] != 0.0)
+            _ => line.push(to)
+        }
+        at = to
+        handle = to
+    }
+    if line.len() > 1 { out.push(line) }
+    out
+}
+
+/// A piece of a circle from `a` to `b`: the long way round or the short, with the clock or against it.
+priv fn arc(mut line: Vec<P>, a: P, b: P, radius: f32, long: bool, clockwise: bool) {
+    let (dx, dy) = ((b.x - a.x) / 2.0, (b.y - a.y) / 2.0)
+    let half = std.f32.sqrt(dx * dx + dy * dy)
+    if half == 0.0 { return }
+    let r = std.num.max(radius, half)
+    let off = std.f32.sqrt(std.num.max(r * r - half * half, 0.0)) / half * (if long == clockwise { 1.0f32 } else { -1.0f32 })
+    let (cx, cy) = (a.x + dx + dy * off, a.y + dy - dx * off)
+    let from = std.f32.atan2(a.y - cy, a.x - cx)
+    let turn = std.f32.atan2(b.y - cy, b.x - cx) - from
+    if clockwise && turn <= 0.0 { turn += 6.2831853 }
+    if !clockwise && turn >= 0.0 { turn -= 6.2831853 }
+    for k in 1..33u64 { let at = from + turn * k.to_f32() / 32.0; line.push(P { x: cx + r * std.f32.cos(at), y: cy + r * std.f32.sin(at) }) }
+}
+
+/// What a round pen leaves along the lines: a bar for each piece and a disc at each end of one, all the same way round.
+priv fn traced(lines: Vec<Vec<P>>, r: f32) -> Vec<Vec<P>> {
+    let out: Vec<Vec<P>> = []
+    for line in lines {
+        for i in 0..line.len() {
+            out.push(oval(line[i].x, line[i].y, r, r))
+            if i == 0 { continue }
+            let (a, b) = (line[i - 1], line[i])
+            let long = std.f32.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
+            if long == 0.0 { continue }
+            let (nx, ny) = ((b.y - a.y) / long * r, (a.x - b.x) / long * r)
+            out.push([P { x: a.x + nx, y: a.y + ny }, P { x: b.x + nx, y: b.y + ny }, P { x: b.x - nx, y: b.y - ny }, P { x: a.x - nx, y: a.y - ny }])
+        }
+    }
+    out
+}
+
+/// Lays a colour over everything that the outlines go around. Where they overlap it is laid on once.
+priv fn fill(mut out: image.Image, lines: [Vec<P>], rgb: u32, alpha: f32) {
+    let edges: Vec<(P, P)> = []
+    let top: f32 = 1.0e9
+    let low: f32 = -1.0e9
+    for line in lines {
+        for i in 0..line.len() {
+            let (a, b) = (line[i], line[(i + 1) % line.len()])
+            top = std.num.min(top, a.y)
+            low = std.num.max(low, a.y)
+            if a.y != b.y { edges.push((a, b)) }
+        }
+    }
+    let wide = out.w.to_u64()
+    let first = std.f32.floor(std.num.max(top, 0.0)).to_u64()
+    let last = std.num.min(std.f32.ceil(std.num.max(low, 0.0)).to_u64(), out.h.to_u64())
+    for y in first..last {
+        let cover: Vec<f32> = Vec.filled(wide, 0.0)
+        for s in 0..FINE {
+            let at = y.to_f32() + (s.to_f32() + 0.5) / FINE.to_f32()
+            let crossed: Vec<(f32, i32)> = []
+            for e in edges {
+                let (a, b) = e
+                if (a.y <= at) == (b.y <= at) { continue }
+                crossed.push((a.x + (b.x - a.x) * (at - a.y) / (b.y - a.y), if a.y < b.y { 1i32 } else { -1i32 }))
+            }
+            crossed.sort_by(|p: (f32, i32), q: (f32, i32)| -> Ordering { if p.0 < q.0 { .Less } else if p.0 > q.0 { .Greater } else { .Equal } })
+            let deep: i32 = 0
+            for i in 0..crossed.len() {
+                if deep != 0 { span(mut cover, crossed[i - 1].0, crossed[i].0) }
+                deep += crossed[i].1
+            }
+        }
+        for x in 0..wide {
+            if cover[x] <= 0.0 { continue }
+            let much = alpha * std.num.min(cover[x] / FINE.to_f32(), 1.0)
+            for c in 0..3u64 {
+                let i = (y * wide + x) * 4 + c
+                let ink = ((rgb >> ((2 - c) * 8).to_u32()) & 0xff).to_f32()
+                out.pixels[i] = std.f32.round(out.pixels[i].to_f32() * (1.0 - much) + ink * much).to_u8()
+            }
+        }
+    }
+}
+
+/// Counts what lies from `a` to `b` on one row, with parts of pixels at its ends.
+priv fn span(mut cover: Vec<f32>, a: f32, b: f32) {
+    let (from, to) = (std.num.max(a, 0.0), std.num.min(b, cover.len().to_f32()))
+    if to <= from { return }
+    let x = std.f32.floor(from).to_u64()
+    while x < cover.len() && x.to_f32() < to {
+        cover[x] += std.num.min(to, x.to_f32() + 1.0) - std.num.max(from, x.to_f32())
+        x += 1
+    }
+}

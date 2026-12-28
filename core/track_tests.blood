@@ -1,0 +1,41 @@
+namespace ownplayer.track
+
+test "durations read as minutes and seconds" {
+    assert format_duration(0) == "0:00"
+    assert format_duration(61_999) == "1:01"
+    assert format_duration(3_725_000) == "1:02:05"
+}
+
+test "file names give a title and a track number" {
+    assert title_from_stem("03 - Blue_Train") == ("Blue Train", 3)
+    assert title_from_stem("Blue Train") == ("Blue Train", 0)
+    assert title_from_stem("1999") == ("1999", 0)
+    assert title_from_stem("  ") == (UNKNOWN_TITLE, 0)
+}
+
+test "only known formats are music" {
+    assert is_supported("/m/a.FLAC") && is_supported("C:\\m\\b.mp3")
+    assert !is_supported("/m/cover.jpg") && !is_supported("/m.mp3/readme") && !is_supported("mp3")
+}
+
+test "positions and years come out of messy tags" {
+    assert parse_position("3/12") == 3 && parse_position("") == 0
+    assert parse_year("2004-05-01") == 2004 && parse_year("x2004") == 0 && parse_year("1850") == 0
+}
+
+test "tags win over the file name and gaps fall back" {
+    let t = from_file("/m/02 file.flac", 9, Tags { title: "Real", number: 7 })
+    assert t.title == "Real" && t.number == 7 && t.artist == UNKNOWN_ARTIST && t.format == "flac"
+    let u = from_file("/m/02 file.flac", 9, Tags {})
+    assert u.title == "file" && u.number == 2 && u.album == UNKNOWN_ALBUM
+}
+
+test "ids are a SHA-1 laid out like a UUID" {
+    // printf %s /music/a.mp3 | sha1sum
+    assert stable_id("/music/a.mp3") == "bd64caeb-2128-355a-e96f-bced764b14ee"
+}
+
+test "search needs every word, in any field" {
+    let t = from_file("/m/a.mp3", 1, Tags { title: "Blue Train", artist: "John Coltrane" })
+    assert matches(t, "coltrane BLUE") && matches(t, "") && !matches(t, "blue monk")
+}

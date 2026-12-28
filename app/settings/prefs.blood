@@ -1,0 +1,261 @@
+/// What the listener chose in the settings, how it is kept, and what each choice does.
+namespace ownplayer.app
+
+@derive(Copy, Eq, Show)
+pub enum TextSize { Small, Medium, Large }
+
+const TEXT_SIZES: [TextSize; 3] = [.Small, .Medium, .Large]
+
+priv fn TextSize.key(s: TextSize) -> str { match s { .Small => "small", .Medium => "medium", .Large => "large" } }
+
+/// How large the lyrics are beside the usual size.
+fn TextSize.scale(s: TextSize) -> f32 { match s { .Small => 0.85, .Medium => 1.0, .Large => 1.2 } }
+
+pub struct Prefs {
+    /// `.None` is the computer's own language.
+    pub tongue: Option<ownplayer.words.Tongue> = .None
+    /// Whether to start where the listener left off.
+    pub last_page: bool = false
+    pub calm: bool = false
+    /// Whether the theme goes with the computer's light and dark mode, and the themes for each.
+    pub match_system: bool = false
+    pub theme: str = "mistral"
+    pub light: str = "mistral"
+    pub dark: str = "midnight"
+    pub lyrics: TextSize = .Medium
+    pub by_word: bool = true
+    /// Whether to look through the folders at every start.
+    pub scan: bool = true
+    /// Whether to listen to new songs for the sound map without being asked.
+    pub listen: bool = false
+}
+
+/// What the computer is set to, as far as it can be told.
+pub struct Computer { pub tongue: ownplayer.words.Tongue = .English, pub dark: Option<bool> = .None }
+
+/// What the settings can do away with, after asking.
+@derive(Copy, Eq, Show)
+pub enum Doomed { Settings, Pictures, Texts, Sounds }
+
+@derive(Copy)
+pub enum SettingStep {
+    Tongue { to: Option<ownplayer.words.Tongue> }
+    LastPage { on: bool }
+    Calm { on: bool }
+    MatchSystem { on: bool }
+    Lyrics { size: TextSize }
+    ByWord { on: bool }
+    Scan { on: bool }
+    Listen { on: bool }
+    /// Asks before `Clear` does away with something.
+    Ask { what: Doomed }
+    Keep
+    Clear
+    /// Shows the folder with the library in the system's file manager. The window's loop does it.
+    Reveal
+}
+
+fn setting_msg(move step: SettingStep) -> Msg { .Setting { step } }
+
+/// How much is kept of what was downloaded and worked out, in bytes, and how many songs were heard.
+pub struct Kept { pub pictures: u64 = 0, pub texts: u64 = 0, pub sounds: u64 = 0, pub heard: u64 = 0 }
+
+// Keeping them. What is as it was at first isn't stored, so putting everything back is forgetting.
+
+const TONGUE: str = "language"
+const LAST_PAGE: str = "start.last"
+const CALM: str = "calm"
+const MATCH: str = "theme.match"
+const LIGHT: str = "theme.light"
+const DARK: str = "theme.dark"
+const THEME: str = "theme"
+const LYRICS: str = "lyrics.size"
+const BY_WORD: str = "lyrics.words"
+const SCAN: str = "scan.start"
+const LISTEN: str = "map.listen"
+const LEFT_AT: str = "left.page"
+const LEFT_OPEN: str = "left.open"
+
+priv fn switched(key: str, otherwise: bool) -> bool needs { sql.Db } fails { sql.Error } {
+    match ownplayer.store.setting(key)? { .Some(said) => said == "on", .None => otherwise }
+}
+
+priv fn keep_switch(key: str, on: bool) needs { sql.Db } fails { sql.Error } { ownplayer.store.set_setting(key, if on { "on" } else { "off" })? }
+
+fn App.open_prefs(mut a: App) needs { sql.Db } fails { sql.Error } {
+    let p = Prefs {}
+    p.tongue = ownplayer.words.speaks(ownplayer.store.setting(TONGUE)? ?? "")
+    p.last_page = switched(LAST_PAGE, false)?
+    p.calm = switched(CALM, false)?
+    p.match_system = switched(MATCH, false)?
+    p.theme = ownplayer.themes.find(ownplayer.store.setting(THEME)? ?? "").key
+    p.light = ownplayer.themes.find(ownplayer.store.setting(LIGHT)? ?? p.light).key
+    p.dark = ownplayer.themes.find(ownplayer.store.setting(DARK)? ?? p.dark).key
+    let size = ownplayer.store.setting(LYRICS)? ?? ""
+    for s in TEXT_SIZES { if s.key() == size { p.lyrics = s } }
+    p.by_word = switched(BY_WORD, true)?
+    p.scan = switched(SCAN, true)?
+    p.listen = switched(LISTEN, false)?
+    a.prefs = p
+    a.wear()
+    a.listen_unasked()
+}
+
+// What they do
+
+/// Puts on the theme and the language that are chosen now.
+fn App.wear(mut a: App) {
+    let key = if a.follows_system() { if a.computer.dark == .Some(true) { a.prefs.dark.clone() } else { a.prefs.light.clone() } } else { a.prefs.theme.clone() }
+    let t = ownplayer.themes.find(key)
+    t.tongue = a.prefs.tongue ?? a.computer.tongue
+    t.calm = a.prefs.calm
+    a.theme = t
+}
+
+/// Where the computer doesn't say whether it is dark, there is nothing to go with.
+fn App.follows_system(a: App) -> bool { a.prefs.match_system && a.computer.dark is .Some(_) }
+
+/// What the computer is set to now. Returns whether that changed how the window looks.
+pub fn App.sit_on(mut a: App, language: str, dark: Option<bool>) -> bool {
+    let now = Computer { tongue: ownplayer.words.speaks(language) ?? .English, dark }
+    let (tongue, key) = (a.theme.tongue, a.theme.key.clone())
+    a.computer = now
+    a.wear()
+    a.theme.tongue != tongue || a.theme.key != key
+}
+
+/// Whether it matters if the computer goes dark.
+pub fn App.watches_system(a: App) -> bool { a.prefs.match_system || (a.at.page is .Settings && a.tab is .Appearance) }
+
+/// A theme for this time only, from the command line.
+pub fn App.dress(mut a: App, key: str) { a.prefs.match_system = false; a.prefs.theme = ownplayer.themes.find(key).key; a.wear() }
+
+/// While the theme goes with the computer, this chooses the one for its kind.
+fn App.choose_theme(mut a: App, key: str) needs { sql.Db } fails { sql.Error } {
+    let t = ownplayer.themes.find(key)
+    if !a.follows_system() { a.prefs.theme = t.key.clone(); ownplayer.store.set_setting(THEME, t.key)? }
+    else if t.dark { a.prefs.dark = t.key.clone(); ownplayer.store.set_setting(DARK, t.key)? }
+    else { a.prefs.light = t.key.clone(); ownplayer.store.set_setting(LIGHT, t.key)? }
+    a.wear()
+}
+
+fn App.set(mut a: App, step: SettingStep) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { sql.Error, ownplayer.output.Error } {
+    match step {
+        .Tongue { to } => {
+            a.prefs.tongue = to
+            if to is .Some(t) { ownplayer.store.set_setting(TONGUE, t.code())? } else { ownplayer.store.forget_setting(TONGUE)? }
+            a.wear()
+        }
+        .LastPage { on } => { a.prefs.last_page = on; keep_switch(LAST_PAGE, on)? }
+        .Calm { on } => { a.prefs.calm = on; keep_switch(CALM, on)?; a.wear() }
+        .MatchSystem { on } => {
+            let now = a.theme.key.clone()
+            let dark = a.theme.dark
+            a.prefs.match_system = on
+            keep_switch(MATCH, on)?
+            // The theme in use stays, now or whenever the computer is that way.
+            if !on { a.prefs.theme = now.clone(); ownplayer.store.set_setting(THEME, now)? }
+            else if dark { a.prefs.dark = now.clone(); ownplayer.store.set_setting(DARK, now)? }
+            else { a.prefs.light = now.clone(); ownplayer.store.set_setting(LIGHT, now)? }
+            a.wear()
+        }
+        .Lyrics { size } => { a.prefs.lyrics = size; ownplayer.store.set_setting(LYRICS, size.key())? }
+        .ByWord { on } => { a.prefs.by_word = on; keep_switch(BY_WORD, on)? }
+        .Scan { on } => { a.prefs.scan = on; keep_switch(SCAN, on)? }
+        .Listen { on } => {
+            a.prefs.listen = on
+            keep_switch(LISTEN, on)?
+            if on { a.listen_unasked() } else { a.map.listening = false }
+        }
+        .Ask { what } => a.doomed = .Some(what)
+        .Keep => a.doomed = .None
+        .Clear => if a.doomed is .Some(what) { a.doomed = .None; a.clear(what)? }
+        .Reveal => a.reveal = true
+    }
+}
+
+/// Starts the listening without a visit to the sound map.
+priv fn App.listen_unasked(mut a: App) {
+    if !a.prefs.listen { return }
+    a.map.wanted = true
+    a.map.listening = true
+}
+
+priv fn App.clear(mut a: App, what: Doomed) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { sql.Error, ownplayer.output.Error } {
+    match what {
+        .Settings => a.start_over()?
+        .Pictures => {
+            ownplayer.online.store.clear_pictures()?
+            a.online.pictures = Set.new()
+            a.take_down_covers()
+        }
+        .Texts => {
+            ownplayer.online.store.clear_texts()?
+            a.online.with_lyrics = Set.new()
+            a.online.with_bio = Set.new()
+            a.online.person = Person {}
+        }
+        .Sounds => { ownplayer.features.clear()?; a.unhear() }
+    }
+    a.weigh()?
+}
+
+/// Puts back what the settings page changes, and nothing else.
+priv fn App.start_over(mut a: App) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { sql.Error, ownplayer.output.Error } {
+    for key in [TONGUE, LAST_PAGE, CALM, MATCH, LIGHT, DARK, THEME, LYRICS, BY_WORD, SCAN, LISTEN] { ownplayer.store.forget_setting(key)? }
+    a.open_prefs()?
+    a.map.listening = false
+    a.forget_online_choice()?
+    a.output = ""
+    ownplayer.store.set_setting("output", "")?
+    ownplayer.output.AudioOut.choose("")
+    a.player.reopen()?
+    a.player.set_balance(0.0)
+    ownplayer.store.set_setting("balance", "0")?
+    a.presets.reset()
+    a.player.equalize(a.presets.now)?
+    a.presets.store()?
+}
+
+/// Looks up how much is kept, for the page that shows it.
+fn App.weigh(mut a: App) needs { sql.Db } fails { sql.Error } {
+    let (pictures, texts) = ownplayer.online.store.weight()?
+    let (sounds, heard) = ownplayer.features.weight()?
+    a.kept = Kept { pictures, texts, sounds, heard }
+}
+
+// Starting where the listener left off
+
+/// The pages one can come back to, by the names they are stored under.
+const RETURNS: [(Page, str); 13] = [
+    (.Home, "home"), (.Songs, "songs"), (.Artists, "artists"), (.Albums, "albums"), (.Explore, "explore"), (.Map, "map"), (.Favorites, "favorites")
+    (.Added, "added"), (.Played, "played"), (.Genre, "genre"), (.Year, "year"), (.Playlist, "playlist"), (.Most, "most")
+]
+
+/// Notes the page that is open, unless it is one that would make no sense the next time.
+fn App.remember_page(mut a: App) needs { sql.Db } fails { sql.Error } {
+    if !a.prefs.last_page || (a.at.page == a.left.page && a.at.open == a.left.open) { return }
+    for (page, name) in RETURNS {
+        if page != a.at.page { continue }
+        a.left = Place { page, open: a.at.open.clone() }
+        ownplayer.store.set_setting(LEFT_AT, name)?
+        ownplayer.store.set_setting(LEFT_OPEN, a.at.open)?
+    }
+}
+
+/// The page to start on. What was open may be gone by now.
+fn App.return_there(mut a: App) needs { sql.Db } fails { sql.Error } {
+    if !a.prefs.last_page { return }
+    let name = ownplayer.store.setting(LEFT_AT)? ?? ""
+    let open = ownplayer.store.setting(LEFT_OPEN)? ?? ""
+    for (page, called) in RETURNS { if called == name && a.has_place(page, open) { a.start_on(page, open) } }
+}
+
+priv fn App.has_place(a: App, page: Page, open: str) -> bool {
+    match page {
+        .Artists | .Albums => open.is_empty() || a.has(page, open)
+        .Genre | .Year => a.has(page, open)
+        .Playlist => { for p in a.lists.all { if "${p.id}" == open { return true } }; false }
+        _ => true
+    }
+}

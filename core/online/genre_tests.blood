@@ -1,0 +1,13 @@
+namespace ownplayer.online.genre
+
+test "genres come out in one spelling" {
+    assert tidy("hip-hop") == "Hip Hop"
+    assert tidy("HIPHOP; Rap") == "Hip Hop"
+    assert tidy("rhythm and blues") == "R&B"
+    assert tidy(" / alternative_rock") == "Alternative Rock"
+    assert tidy("EDM") == "EDM"
+    assert tidy("drum & bass") == "Drum & Bass"
+    assert tidy("éLECTRO") == "Électro"
+    assert tidy("歌謡曲") == "歌謡曲"
+    assert tidy(" ; ") == ""
+}

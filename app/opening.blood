@@ -1,0 +1,70 @@
+/// What an empty library shows: the logo and a button to add music, over a field of dots that follows the pointer.
+namespace ownplayer.app
+
+@derive(Copy)
+pub enum OpeningStep { Point { x: f32, y: f32 }, Press { x: f32, y: f32 } }
+
+const LOGO: f32 = 64.0
+/// The logo, the name, the two lines and the buttons, with the space between them.
+const WORDS_H: f32 = LOGO + 10.0 + 28.0 + 26.0 + 68.0 + 8.0 + 24.0 + 30.0 + 48.0
+
+/// Whether the window shows nothing but the opening.
+fn App.is_opening(a: App) -> bool { a.tracks.is_empty() && !(a.at.page is .Settings) }
+
+fn App.on_opening(mut a: App, step: OpeningStep) {
+    match step { .Point { x, y } => a.ripples.point(x, y), .Press { x, y } => a.ripples.press(x, y) }
+}
+
+fn opening(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ownplayer.themes.ink(t.side_top), to: ownplayer.themes.ink(t.side_bottom), vertical: true }) })
+    let top = std.num.max(a.h * 0.2, 60.0)
+    v.stack("opening", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+        field_of_dots(a, t, top, mut v)
+        v.col("words", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+            logo(mut v, LOGO, t)
+            v.spacer("space_1", .Fill, .Fixed { pt: 10.0 })
+            words(mut v, "name", "OwnPlayer", .Hug, 20.0, ui.FACE_BOLD, t.text)
+            v.spacer("space_2", .Fill, .Fixed { pt: 26.0 })
+            words(mut v, "title", t.tr("Your music, on your own shelf."), .Hug, 50.0, ui.FACE_BOLD, t.text)
+            v.spacer("space_3", .Fill, .Fixed { pt: 8.0 })
+            words(mut v, "note", t.tr("Choose the folder where your songs live. Your files stay where they are."), .Hug, 16.0, ui.FACE_REGULAR, t.soft)
+            v.spacer("space_4", .Fill, .Fixed { pt: 30.0 })
+            if a.scanning is .Some(p) { reading(p, t, mut v) } else {
+                v.row("buttons", ui.Box { w: .Hug, h: .Fixed { pt: 48.0 }, gap: 10.0 }) { mut v =>
+                    pill(mut v, "choose", t.tr("Add music"), .Some(.Plus), true, 48.0, t, .AddFolder)
+                    if !a.earlier.is_empty() { pill(mut v, "bring", t.tr("Bring in my earlier OwnPlayer"), .None, false, 48.0, t, .BringIn) }
+                }
+            }
+        }
+    }
+    v.on_input(|move ev: ui.InputEvent| -> ui.Reply<Msg> {
+        let (x, y) = (ev.x, ev.y)
+        match ev.kind {
+            .Move => .Send(.Opening { step: .Point { x, y } })
+            .Down { .. } => .Send(.Opening { step: .Press { x, y } })
+            _ => .Pass
+        }
+    })
+}
+
+const READING_W: f32 = 320.0
+
+/// How far the reading of a folder is.
+priv fn reading(p: (u64, u64), t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.col("reading", ui.Box { w: .Hug, h: .Fixed { pt: 48.0 }, gap: 10.0, align: .Center }) { mut v =>
+        words(mut v, "text", if p.1 == 0 { t.tr("Looking for music") } else { t.put("Reading song {1} of {2}", ["${p.0}", "${p.1}"]) }, .Hug, 16.0, ui.FACE_SEMIBOLD, t.accent_text)
+        let track = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.line)), clip_children: true })
+        v.row("track", ui.Box { w: .Fixed { pt: READING_W }, h: .Fixed { pt: 6.0 }, style: track }) { mut v =>
+            let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.accent)) })
+            v.rect("fill", ui.Box { w: .Fixed { pt: if p.1 == 0 { 0.0 } else { READING_W * p.0.to_f32() / p.1.to_f32() } }, h: .Fill, style: fill })
+        }
+    }
+}
+
+priv fn field_of_dots(a: App, t: ownplayer.themes.Theme, top: f32, mut v: ui.View<Msg>) {
+    let hole = ownplayer.ripples.Hole { x: a.w / 2.0, y: top + WORDS_H / 2.0, half_w: std.num.min(a.w * 0.52, 390.0), half_h: WORDS_H * 0.62 }
+    let rest = ui.Color.mix_srgb(ownplayer.themes.ink(t.soft), ownplayer.themes.ink(t.side_bottom), 0.6)
+    let hot = ownplayer.themes.ink(t.accent)
+    let all = [Stroke { ax: d.x, ay: d.y, bx: d.x, by: d.y, width: d.radius * 2.0, ink: ui.Color.mix_srgb(rest, hot, d.heat) } for d in a.ripples.dots(a.w, a.h, hole) if d.radius > 0.2]
+    strokes(mut v, "dots", all, ui.Size { w: a.w, h: a.h })
+}

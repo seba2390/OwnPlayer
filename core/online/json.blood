@@ -1,0 +1,53 @@
+/// Reading other people's JSON, where any field can be missing or of another kind. Values are named by
+/// a dotted path such as "query.pages.0.title".
+namespace ownplayer.online.json
+
+/// Hands the value at `path` to `read`, or answers `otherwise` when there is none.
+priv fn reach<T>(n: std.json.DocNode, path: str, move otherwise: T, read: std.json.DocNode -> T) -> T {
+    let dot = path.find(".") ?? path.len()
+    let step = path[0..dot].clone()
+    let next = if n.is_array() { n.at(std.num.parse_u64(step) ?? 1_000_000) } else { n.get(step) }
+    let .Some(found) = next else { return otherwise }
+    if dot == path.len() { read(found) } else { reach(found, path[dot + 1..path.len()].clone(), otherwise, read) }
+}
+
+/// The trimmed text at `path`, with a number written out. "" when there is none.
+pub fn text(n: std.json.DocNode, path: str) -> str {
+    reach(n, path, "") { v =>
+        match v.as_str() {
+            .Some(s) => s.trim()
+            .None => match v.as_i64() { .Some(i) => "$i", .None => "" }
+        }
+    }
+}
+
+/// The first of `paths` that holds a text.
+pub fn first(n: std.json.DocNode, paths: [str]) -> str {
+    for p in paths { let s = text(n, p); if !s.is_empty() { return s } }
+    ""
+}
+
+/// The number at `path`, also when it is written as text. 0 when there is none.
+pub fn number(n: std.json.DocNode, path: str) -> f64 {
+    reach(n, path, 0.0) { v =>
+        match v.as_f64() {
+            .Some(f) => f
+            .None => match v.as_str() { .Some(s) => std.num.parse_f64(s.trim()) ?? 0.0, .None => 0.0 }
+        }
+    }
+}
+
+pub fn yes(n: std.json.DocNode, path: str) -> bool { reach(n, path, false) { v => v.as_bool() ?? false } }
+
+/// Whether there is anything at `path`, even an empty text.
+pub fn has(n: std.json.DocNode, path: str) -> bool { reach(n, path, false) { v => !v.is_null() } }
+
+/// How many values the list at `path` holds.
+pub fn count(n: std.json.DocNode, path: str) -> u64 { reach(n, path, 0u64) { v => if v.is_array() { v.len() } else { 0u64 } } }
+
+/// The texts at `field` of each entry of the list at `path`, once each.
+pub fn texts(n: std.json.DocNode, path: str, field: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..count(n, path) { ownplayer.online.text.add_unique(mut out, text(n, "$path.$i.$field")) }
+    out
+}

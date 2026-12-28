@@ -1,0 +1,101 @@
+/// NOT NATIVE: runs the `sqlite3` program, which macOS comes with, to read the first OwnPlayer's database.
+/// That uses full-text tables and an index that Blood's SQLite can't open. Replace once it can.
+namespace ownplayer.earlier
+
+const SECONDS: u64 = 60
+
+const SONGS: str = "SELECT id, file_path, file_size, format, title, artist, album, COALESCE(genre, '') AS genre, COALESCE(MAX(year, 0), 0) AS year, COALESCE(MAX(track_number, 0), 0) AS track_number, CAST(MAX(duration, 0) * 1000 AS INTEGER) AS duration_ms, MAX(play_count, 0) AS play_count, is_favorite, COALESCE(CAST(strftime('%s', date_added) AS INTEGER), 0) AS added_at, COALESCE(CAST(strftime('%s', last_played) AS INTEGER), 0) AS last_played_at FROM tracks"
+
+@derive(std.Json)
+priv struct Song {
+    id: str
+    file_path: str
+    file_size: u64
+    format: str
+    title: str
+    artist: str
+    album: str
+    genre: str
+    year: u64
+    track_number: u64
+    duration_ms: u64
+    play_count: u64
+    is_favorite: u64
+    added_at: u64
+    last_played_at: u64
+}
+
+const LYRICS: str = "SELECT id, COALESCE(lyrics, '') AS plain, COALESCE(synced_lyrics, '') AS synced FROM tracks WHERE COALESCE(lyrics, '') <> '' OR COALESCE(synced_lyrics, '') <> ''"
+const BIOS: str = "SELECT artist_name AS name, bio_short AS text, COALESCE(source_url, '') AS page FROM artist_bios"
+/// Some addresses are of an album cover or an empty stand-in, not of the artist.
+const PHOTOS: str = "SELECT artist_name AS name FROM artist_photos WHERE COALESCE(source_url, '') NOT LIKE '%mzstatic.com/image/thumb/%' AND COALESCE(source_url, '') NOT LIKE '%itunes.apple.com/%/image/thumb/%' AND COALESCE(source_url, '') NOT LIKE '%/images/artist//%'"
+
+@derive(std.Json)
+priv struct LyricsRow { id: str, plain: str, synced: str }
+
+@derive(std.Json)
+priv struct BioRow { name: str, text: str, page: str }
+
+@derive(std.Json)
+priv struct NameRow { name: str }
+
+@derive(std.Json)
+priv struct PhotoRow { data: str }
+
+pub layer Earlier.Sqlite3: Earlier needs { std.sys.Fs, std.sys.Process } {
+    fn songs(path: str) -> Vec<ownplayer.track.Track> fails { Error } {
+        let rows = rows<Song>(path, SONGS)?
+        [ownplayer.track.Track {
+            id: r.id.clone(), path: r.file_path.clone(), format: r.format.clone(), size: r.file_size
+            title: r.title.clone(), artist: r.artist.clone(), album: r.album.clone(), genre: r.genre.clone()
+            year: r.year, number: r.track_number, duration_ms: r.duration_ms
+            play_count: r.play_count, favorite: r.is_favorite != 0, added: r.added_at, played: r.last_played_at
+        } for r in rows]
+    }
+    fn lyrics(path: str) -> Vec<(str, ownplayer.online.lyrics.Words)> fails { Error } {
+        [(r.id.clone(), ownplayer.online.lyrics.Words { plain: r.plain.clone(), synced: r.synced.clone() }) for r in rows<LyricsRow>(path, LYRICS)?]
+    }
+    fn bios(path: str) -> Vec<(str, ownplayer.online.gather.Bio)> fails { Error } {
+        [(r.name.clone(), ownplayer.online.gather.Bio { text: r.text.clone(), page: r.page.clone() }) for r in rows<BioRow>(path, BIOS)?]
+    }
+    fn photographed(path: str) -> Vec<str> fails { Error } { [r.name.clone() for r in rows<NameRow>(path, PHOTOS)?] }
+    fn photo(path: str, artist: str) -> Vec<u8> fails { Error } {
+        let name = artist.replace("'", "''")
+        let found = rows<PhotoRow>(path, "SELECT hex(image_data) AS data FROM artist_photos WHERE artist_name = '$name' LIMIT 1")?
+        if found.is_empty() { [] } else { from_hex(found[0].data) }
+    }
+}
+
+priv fn from_hex(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i + 1 < text.len() { out.push(digit(text.byte(i)) * 16 + digit(text.byte(i + 1))); i += 2 }
+    out
+}
+
+priv fn digit(c: u8) -> u8 { if c >= 'a' { c - 'a' + 10 } else if c >= 'A' { c - 'A' + 10 } else { c - '0' } }
+
+priv fn rows<T: std.Json>(path: str, sql_text: str) -> Vec<T> needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    let text = query(path, sql_text)?
+    // No rows come back as nothing at all.
+    if text.trim().is_empty() { return [] }
+    try { std.json.decode<Vec<T>>(text)? } catch { e => fail Error { detail: "$path can't be read: $e" } }
+}
+
+priv fn query(path: str, sql_text: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    // A database that isn't open anywhere has no log beside it, and can then only be read as one that never changes.
+    let resting = !(std.sys.Fs.exists("$path-wal") ?? false)
+    let cmd = std.sys.command(if std.sys.Fs.exists("/usr/bin/sqlite3") ?? false { "/usr/bin/sqlite3" } else { "sqlite3" })
+    for a in ["-readonly", "-json", address(path, resting), sql_text.clone()] { std.sys.arg(mut cmd, a) }
+    cmd.timeout_ns = SECONDS * 1_000_000_000
+    try { std.sys.Process.run(cmd)?.stdout } catch {
+        std.sys.IoError { .. } => fail Error { detail: "the program sqlite3 isn't on this computer" }
+        std.sys.Nonzero { .. } => fail Error { detail: "sqlite3 can't read $path" }
+    }
+}
+
+/// The path as an address, which is how SQLite takes options with a file.
+priv fn address(path: str, resting: bool) -> str {
+    let p = path.replace("%", "%25").replace("?", "%3f").replace("#", "%23").replace("\\", "/")
+    "file:${if p.starts_with("/") { "" } else { "/" }}$p?${if resting { "immutable=1" } else { "mode=ro" }}"
+}

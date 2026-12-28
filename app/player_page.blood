@@ -1,0 +1,163 @@
+/// The full-screen player: a large cover or the visualizer, the song or its lyrics, and what is next.
+namespace ownplayer.app
+
+const TOP_BAR: f32 = 66.0
+const BOTTOM_BAR: f32 = 150.0
+const EDGE: f32 = 40.0
+/// How large the cover gets: up to the first in a common window, and on to the second in a large one.
+const LARGE: f32 = 560.0
+const LARGEST: f32 = 720.0
+/// Songs listed as next. Beyond that the queue page has them all.
+const NEXT_ROWS: u64 = 40
+
+/// How wide and high the cover is.
+fn App.stage(a: App) -> f32 {
+    let common = std.num.min(std.num.min(LARGE, a.h - TOP_BAR - BOTTOM_BAR - 16.0), (a.w - EDGE * 2.0 - 48.0) * 0.5)
+    std.num.max(common, std.num.min(std.num.min(LARGEST, a.h - 300.0), a.w * 0.44))
+}
+
+fn player_page(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.key(.Escape, ui.Mods {}, .Back)
+    let back = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ownplayer.themes.ink(t.side_top), to: ownplayer.themes.ink(t.side_bottom), vertical: true }) })
+    v.col("player", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+        top_bar(a, t, mut v)
+        let size = a.stage()
+        let room = a.w - EDGE * 2.0 - 48.0 - size
+        v.row("middle", ui.Box { w: .Fill, h: .Fill, gap: 48.0, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+            let song = if a.playing_id() is .Some(id) { a.place_of(id) } else { Option<u64>.None }
+            v.row("stage", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
+                if !(a.dance is .Off) { visualizer(a, song, size, t, mut v) }
+                else if song is .Some(i) { cover(mut v, "cover", a, i, size, 14.0) }
+                else { blank_cover(mut v, "cover", size, 14.0, t) }
+            }
+            v.col("beside", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: size }, justify: .Center }) { mut v =>
+                if !a.next_open && lyric_lines(a, t, room, size, mut v) { return }
+                about(a, song, room, t, mut v)
+                up_next(a, room, t, mut v)
+            }
+        }
+        bottom_bar(a, t, mut v)
+    }
+}
+
+priv fn top_bar(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: TOP_BAR }, gap: 8.0, align: .Center, pad: ui.Insets { left: std.num.max(EDGE, corner_w() + 10.0), top: 0.0, right: EDGE, bottom: 0.0 } }) { mut v =>
+        pill(mut v, "back", t.tr("Back to library"), .Some(.Back), false, 38.0, t, .Back)
+        if a.error is .Some(text) { words(mut v, "error", text, .Fill, 13.5, ui.FACE_MEDIUM, t.error) } else { v.spacer("space", .Fill, .Fixed { pt: 1.0 }) }
+        if a.dance is .Off { pill(mut v, "dance", t.tr("Visualizer"), .Some(.Bars), false, 38.0, t, .Dance { style: a.last_dance }) } else {
+            choice(mut v, "halo", t.tr("Halo"), a.dance is .Halo, t, .Dance { style: .Halo })
+            choice(mut v, "spectrum", t.tr("Spectrum"), a.dance is .Spectrum, t, .Dance { style: .Spectrum })
+            choice(mut v, "aurora", t.tr("Aurora"), a.dance is .Aurora, t, .Dance { style: .Aurora })
+            pill(mut v, "cover", t.tr("Show cover"), .Some(.Disc), false, 38.0, t, .Dance { style: .Off })
+        }
+        if a.playing_id() is .Some(id) && a.track(id) is .Some(s) {
+            icon_button(mut v, "favorite", if s.favorite { t.tr("Remove from favorites") } else { t.tr("Add to favorites") }, if s.favorite { .HeartFull } else { .Heart }, 18.0, if s.favorite { t.accent_text } else { t.text }, t, .Favorite { id: id.clone() })
+            icon_button(mut v, "similar", t.tr("Show on the sound map"), .Map, 18.0, t.text, t, .Map { msg: .Visit { id: id.clone() } })
+        }
+        icon_button(mut v, "mute", if a.player.muted { t.tr("Unmute") } else { t.tr("Mute") }, if a.player.muted { .Muted } else { .Speaker }, 18.0, t.text, t, .Mute)
+        slider(mut v, "volume", t.tr("Volume"), if a.player.muted { 0.0 } else { a.player.volume }, 0.05, 90.0, t, |r: f32, done: bool| -> Msg { .Volume { ratio: r, done } })
+    }
+}
+
+/// The song in large type, where its lyrics would be.
+priv fn about(a: App, song: Option<u64>, room: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.col("about", ui.Box { w: .Fill, h: .Hug, gap: 4.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 26.0 } }) { mut v =>
+        let .Some(i) = song else { words(mut v, "title", t.tr("Nothing playing"), .Fill, 40.0, ui.FACE_BOLD, t.text); return }
+        let s: view ownplayer.track.Track = a.tracks[i]
+        words(mut v, "title", s.title, .Fill, if a.w < 1100.0 { 32.0 } else { 44.0 }, ui.FACE_BOLD, t.text)
+        artist_link(mut v, "artist", s.artist, room, 20.0, ui.FACE_SEMIBOLD, t.accent_text, t)
+        // The genre has what the album and the year leave over.
+        let from = face(15.0, ui.FACE_REGULAR)
+        let spare = room - 90.0 - (if s.album == ownplayer.track.UNKNOWN_ALBUM { 0.0 } else { std.num.min(v.measure_text(s.album, from), room - 160.0) })
+        v.row("from", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+            if s.album != ownplayer.track.UNKNOWN_ALBUM { link(mut v, "album", s.album, room - (if s.genre.is_empty() { 60.0 } else { 160.0 }), 15.0, ui.FACE_REGULAR, t.soft, t, a.to_album(i)) }
+            if s.year > 0 { link(mut v, "year", "${s.year}", 60.0, 15.0, ui.FACE_REGULAR, t.soft, t, to_year(s.year)) }
+            if !s.genre.is_empty() { link(mut v, "genre", s.genre, spare, 15.0, ui.FACE_REGULAR, t.soft, t, to_genre(s.genre)) }
+        }
+    }
+}
+
+/// Places in the queue after the current song, in order.
+fn App.coming(a: App) -> Vec<u64> {
+    let q: view ownplayer.queue.Queue = a.player.queue
+    let n = q.ids.len()
+    let at = q.at ?? 0
+    // After the last song the queue goes on with what stands before the current one.
+    [(at + i) % n for i in 1..std.num.max(n, 1) if a.place_of(q.ids[(at + i) % n]) is .Some(_)]
+}
+
+priv fn up_next(a: App, room: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if a.playing_id() is .None { words(mut v, "none", t.tr("Pick a song in your library to start."), .Fill, 16.0, ui.FACE_REGULAR, t.soft); return }
+    let coming = a.coming()
+    section(mut v, "next_title", if a.player.queue.shuffle { t.tr("Up next, shuffled") } else { t.tr("Up next") }, t)
+    v.spacer("next_space", .Fill, .Fixed { pt: 8.0 })
+    if coming.is_empty() { words(mut v, "none", t.tr("This is the last song in the queue."), .Fill, 14.0, ui.FACE_REGULAR, t.soft); return }
+    v.scroll("next", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        for n in 0..std.num.min(coming.len(), NEXT_ROWS) {
+            let at = coming[n]
+            let .Some(i) = a.place_of(a.player.queue.ids[at]) else { continue }
+            let st = feel_row(mut v, n, t, ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(8.0, 0.0) })
+            v.row_ix(n, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, gap: 12.0, align: .Center, style: st }) { mut v =>
+                v.on_click(.Jump { at })
+                cover(mut v, "cover", a, i, 36.0, 6.0)
+                words(mut v, "title", a.tracks[i].title, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
+                v.row("by", ui.Box { w: .Fill, h: .Hug }) { mut v => artist_link(mut v, "artist", a.tracks[i].artist, (room - 150.0) / 2.0, 14.0, ui.FACE_REGULAR, t.soft, t) }
+                words_right(mut v, "time", ownplayer.track.format_duration(a.tracks[i].duration_ms), 48.0, 14.0, t.soft)
+            }
+        }
+        if coming.len() > NEXT_ROWS { pill(mut v, "all", t.tr("See the whole queue"), .None, false, 38.0, t, .Show { page: .Queue }) }
+    }
+}
+
+priv fn bottom_bar(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let names: f32 = if a.w < 1100.0 { 150.0 } else { 220.0 }
+    let coming = a.coming()
+    let side = a.next_w(coming.len())
+    // The names, both times, the transport, what is next, and the gaps between them.
+    let wave = std.num.max(a.w - EDGE * 2.0 - names - 104.0 - 176.0 - side - 18.0 * (if side > 0.0 { 5.0 } else { 4.0 }), 60.0)
+    v.row("bottom", ui.Box { w: .Fill, h: .Fixed { pt: BOTTOM_BAR }, gap: 18.0, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+        v.col("names", ui.Box { w: .Fixed { pt: names }, h: .Hug, gap: 2.0 }) { mut v =>
+            if a.playing_id() is .Some(id) && a.track(id) is .Some(s) {
+                words(mut v, "title", s.title, .Fill, 18.0, ui.FACE_BOLD, t.text)
+                if a.player.loading is .Some(_) { words(mut v, "loading", t.tr("Loading"), .Fill, 14.0, ui.FACE_REGULAR, t.soft) } else { artist_link(mut v, "artist", s.artist, names, 14.0, ui.FACE_REGULAR, t.soft, t) }
+            }
+        }
+        time(mut v, "at", a.shown_ms(), .Right, t)
+        wave_bar(mut v, "seek", a, wave, 64.0, t)
+        time(mut v, "of", a.player.duration_ms(), .Left, t)
+        v.row("transport", ui.Box { w: .Fixed { pt: 176.0 }, h: .Fixed { pt: 76.0 }, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
+            icon_button(mut v, "previous", t.tr("Previous"), .Previous, 22.0, t.text, t, .Previous)
+            play_button(a, t, 76.0, mut v)
+            icon_button(mut v, "next", t.tr("Next"), .Next, 22.0, t.text, t, .Next)
+        }
+        next_button(a, coming, side, t, mut v)
+    }
+}
+
+/// How wide the button for what is next is: its words, and a cover for each of the next few songs.
+priv const NEXT_WORDS: f32 = 118.0
+priv fn App.next_w(a: App, coming: u64) -> f32 {
+    // Without lyrics the list is on the page already.
+    if coming == 0 || !a.has_words() { return 0.0 }
+    let covers = std.num.min(coming, if a.w < 1100.0 { 1 } else { 3 })
+    NEXT_WORDS + covers.to_f32() * 44.0 + 8.0
+}
+
+/// Turns the lyrics into the list of the next songs, and back.
+priv fn next_button(a: App, coming: [u64], w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if w == 0.0 { return }
+    let ink = if a.next_open { t.accent_text } else { t.text }
+    let st = feel(mut v, "coming", t, ui.Style {
+        radius: 14.0, border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 }
+        bg: .Some(if a.next_open { ownplayer.themes.ink(t.selected) } else { ui.Color.clear() })
+    })
+    v.row("coming", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 56.0 }, gap: 4.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.UpNext)
+        v.describe(if a.next_open { ui.SELECTED } else { 0 }, if a.next_open { t.tr("Shows the lyrics again") } else { t.tr("Shows the next songs") })
+        icon(mut v, "mark", if a.next_open { .Lines } else { .Queue }, 18.0, ownplayer.themes.ink(ink))
+        v.spacer("space", .Fixed { pt: 2.0 }, .Fixed { pt: 1.0 })
+        words(mut v, "label", if a.next_open { t.tr("Lyrics") } else { t.tr("Up next") }, .Fill, 14.0, ui.FACE_SEMIBOLD, ink)
+        let covers = ((w - NEXT_WORDS) / 44.0).to_u64()
+        for n in 0..covers { if a.place_of(a.player.queue.ids[coming[n]]) is .Some(i) { cover(mut v, "c${n}", a, i, 40.0, 7.0) } }
+    }
+}

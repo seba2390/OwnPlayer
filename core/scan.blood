@@ -1,0 +1,86 @@
+/// Finds music under the library's folders, and decides which stored tracks have gone.
+namespace ownplayer.scan
+
+/// What a walk over the library's folders came to.
+@derive(Eq, Show)
+pub struct Found {
+    pub files: Vec<str> = []
+    /// Folders that couldn't be listed: an unplugged disk, or one this program may not read.
+    pub unread: Vec<str> = []
+}
+
+/// Every supported file under `folders`, breadth first. Folders inside each other are walked once.
+pub fn discover(folders: [str]) -> Found needs { std.sys.Fs } {
+    let pending: Vec<str> = []
+    for f in folders { pending.push(f.clone()) }
+    let seen: Set<str> = Set.new()
+    let found = Found {}
+    let next: u64 = 0
+    while next < pending.len() {
+        let dir = pending[next].clone()
+        next += 1
+        if !seen.insert(dir.clone()) { continue }
+        let .Ok(entries) = try std.sys.Fs.list(dir) else { found.unread.push(dir); continue }
+        for e in entries {
+            let path = std.path.join(dir, e.name)
+            if e.kind is .Dir { pending.push(path) } else if ownplayer.track.is_supported(path) { found.files.push(path) }
+        }
+    }
+    found
+}
+
+/// One file as a track. `.None` when it vanished; a file whose tags can't be read keeps its name.
+pub fn read_track(path: str) -> Option<ownplayer.track.Track> needs { std.sys.Fs, ownplayer.media.Foreign } {
+    let .Ok(st) = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) else { return .None }
+    if !(st.kind is .File) { return .None }
+    let tags = ownplayer.media.probe(path) ?? ownplayer.track.Tags {}
+    .Some(ownplayer.track.from_file(path, st.len, tags))
+}
+
+/// Don't trust a scan that loses this many tracks and this share of the library: the disk is
+/// more likely unplugged than emptied.
+const GUARD_COUNT: u64 = 30
+const GUARD_PERCENT: u64 = 40
+
+@derive(Eq, Show)
+pub enum Reconciled {
+    Remove { ids: Vec<str> }
+    /// Too much is missing, so nothing should be removed.
+    Suspicious { missing: u64 }
+}
+
+/// Which stored `(id, path)` rows inside `folders` the scan no longer found. Nothing is known about
+/// songs in a folder that couldn't be read, so they stay.
+pub fn reconcile(stored: [(str, str)], found: Found, folders: [str]) -> Reconciled {
+    let present: Set<str> = Set.new()
+    for f in found.files { let _ = present.insert(comparable(f)) }
+    let ids: Vec<str> = []
+    let scoped: u64 = 0
+    for row in stored {
+        let path = comparable(row.1)
+        if !within(path, folders) || within(path, found.unread) { continue }
+        scoped += 1
+        if !present.contains(path) { ids.push(row.0.clone()) }
+    }
+    if ids.len() >= GUARD_COUNT && ids.len() * 100 > scoped * GUARD_PERCENT {
+        return .Suspicious { missing: ids.len() }
+    }
+    .Remove { ids }
+}
+
+priv fn comparable(path: str) -> str {
+    let p = path.replace("\\", "/")
+    if std.os.target() is .Windows { std.text.lower(p) } else { p }
+}
+
+priv fn within(path: str, folders: [str]) -> bool {
+    for f in folders {
+        let root = comparable(f)
+        while root.len() > 1 && root.ends_with("/") { root = root[0..(root.len() - 1)].clone() }
+        if path.starts_with(if root == "/" { "/" } else { "$root/" }) { return true }
+    }
+    false
+}
+
+/// Whether one of `folders` has the file at `path` somewhere inside it.
+pub fn holds(path: str, folders: [str]) -> bool { within(comparable(path), folders) }

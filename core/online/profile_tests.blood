@@ -1,0 +1,40 @@
+namespace ownplayer.online.profile
+
+priv fn sample() -> Profile {
+    assemble("low", "Low", [
+        Part { from: .MusicBrainz, mbid: "m1", facts: Facts { kind: "Group", began: "1993", ended: "2022-11-05", genres: ["slowcore"] }
+            releases: [Release { key: "r1", title: "I Could Live in Hope", date: "1994-02-18" }], links: [Link { label: "Site", url: "https://chairkickers.com/" }], page: "https://musicbrainz.org/artist/m1" }
+        Part { from: .Wikidata, facts: Facts { origin: "Duluth", genres: ["Slowcore", "indie rock"] }, links: [Link { label: "Official website", url: "https://Chairkickers.com" }] }
+        Part { from: .Library, summary: "Old text." }
+        Part { from: .Wikipedia, summary: "Low were a band.", sections: [Section { heading: "Overview", paragraphs: ["Low were a band."] }], page: "https://en.wikipedia.org/wiki/Low_(band)" }
+        Part { from: .Deezer, releases: [Release { key: "d", title: "Other" }] }
+    ])
+}
+
+test "each part of the profile comes from the best source for it" {
+    let p = sample()
+    assert p.summary == "Low were a band."
+    assert p.facts.origin == "Duluth" && p.facts.kind == "Group"
+    assert p.facts.genres == ["Slowcore", "indie rock"]
+    assert p.releases.len() == 1 && p.releases[0].key == "r1"
+    assert p.links.len() == 1
+    assert p.sources.len() == 2
+    assert p.is_complete()
+    assert p.facts.years(.English) == "1993 to 2022"
+}
+
+test "the career runs in order" {
+    let titles: Vec<str> = [e.title.clone() for e in sample().career]
+    assert titles == ["Formed", "I Could Live in Hope", "Disbanded"]
+}
+
+test "a profile survives being stored" {
+    let p = sample()
+    assert std.json.decode<Profile>(std.json.encode(p))? == p
+}
+
+test "dates read naturally however much of them is known" {
+    assert show_date("1985-07-21", .English) == "21 July 1985"
+    assert show_date("1985-07", .English) == "July 1985"
+    assert show_date("1985", .English) == "1985"
+}

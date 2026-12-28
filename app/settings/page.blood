@@ -1,0 +1,36 @@
+/// The settings: their tabs, and the page of each.
+namespace ownplayer.app
+
+fn settings(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    // Each tab is scrolled by itself.
+    v.scroll("page ${a.tab.label()}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: TOP, right: PAD, bottom: PAD } }) { mut v =>
+        words(mut v, "title", t.tr("Settings"), .Fill, 32.0, ui.FACE_BOLD, t.text)
+        v.spacer("under_title", .Fill, .Fixed { pt: 12.0 })
+        tabs(a, t, mut v)
+        v.spacer("under_tabs", .Fill, .Fixed { pt: 18.0 })
+        v.col("open", ui.Box { w: .Fixed { pt: a.settings_w() }, h: .Hug }) { mut v =>
+            match a.tab {
+                .General => general(a, t, mut v)
+                .Appearance => appearance(a, t, mut v)
+                .Sound => sound(a, t, mut v)
+                .Library => library(a, t, mut v)
+                .Online => online(a, t, mut v)
+                .About => about_page(a, t, mut v)
+            }
+        }
+    }
+}
+
+pub const TABS: [Tab; 6] = [.General, .Appearance, .Sound, .Library, .Online, .About]
+
+fn Tab.label(tab: Tab) -> str {
+    match tab { .General => "General", .Appearance => "Appearance", .Sound => "Sound", .Library => "Library", .Online => "Online", .About => "About" }
+}
+
+/// The names of the tabs in a row, which are closer together where there is less room.
+priv fn tabs(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let side: f32 = if a.page_w() < 700.0 { 13.0 } else { 16.0 }
+    v.row("tabs", ui.Box { h: .Fixed { pt: 40.0 }, gap: 4.0 }) { mut v =>
+        for tab in TABS { choice(mut v, tab.label(), t.tr(tab.label()), a.tab == tab, t, .ShowTab { tab }, 40.0, side) }
+    }
+}

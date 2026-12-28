@@ -1,0 +1,97 @@
+/// Artists in TheAudioDB.
+namespace ownplayer.online.audiodb
+
+/// 123 is TheAudioDB's public key.
+pub const API: str = "https://www.theaudiodb.com/api/v1/json/123"
+
+pub struct Artist {
+    pub id: str
+    pub mbid: str
+    pub bio: str
+    pub picture: str
+    pub genre: str
+    pub style: str
+    pub label: str
+    pub formed: str
+    pub ended: str
+    pub origin: str
+    pub links: Vec<(str, str)>
+}
+
+pub fn Artist.page(a: Artist) -> str { "https://www.theaudiodb.com/artist/${a.id}" }
+
+pub fn find(names: [str]) -> Option<Artist> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    for name in names {
+        let doc = ownplayer.online.web.json(ownplayer.online.text.url("$API/search.php", [("s", name.clone())]))?
+        let n = doc.root()
+        let want = ownplayer.online.text.key(name)
+        let best: Option<u64> = .None
+        let top = 0.9
+        for i in 0..ownplayer.online.json.count(n, "artists") {
+            let alike = ownplayer.online.text.similarity(want, ownplayer.online.text.key(ownplayer.online.json.text(n, "artists.$i.strArtist")))
+            if alike >= top { top = alike; best = .Some(i) }
+        }
+        if best is .Some(i) { return .Some(read(n, "artists.$i")) }
+    }
+    .None
+}
+
+priv fn read(n: std.json.DocNode, at: str) -> Artist {
+    let links: Vec<(str, str)> = []
+    for l in [("Website", "strWebsite"), ("Facebook", "strFacebook"), ("X", "strTwitter")] {
+        let raw = ownplayer.online.json.text(n, "$at.${l.1}")
+        if ownplayer.online.links.tidy(raw) is .Some(url) { links.push((l.0.clone(), url)) }
+    }
+    Artist {
+        id: ownplayer.online.json.text(n, "$at.idArtist"), mbid: std.text.lower(ownplayer.online.json.text(n, "$at.strMusicBrainzID"))
+        bio: ownplayer.online.json.first(n, ["$at.strBiographyEN", "$at.strBiography"])
+        picture: ownplayer.online.json.first(n, ["$at.strArtistThumb", "$at.strArtistFanart", "$at.strArtistFanart2"])
+        genre: ownplayer.online.json.text(n, "$at.strGenre"), style: ownplayer.online.json.text(n, "$at.strStyle"), label: ownplayer.online.json.text(n, "$at.strLabel")
+        formed: year(ownplayer.online.json.first(n, ["$at.intFormedYear", "$at.intBornYear"]))
+        ended: year(ownplayer.online.json.first(n, ["$at.intDiedYear", "$at.strDisbanded"]))
+        origin: ownplayer.online.json.text(n, "$at.strCountry"), links
+    }
+}
+
+/// Unknown years come as 0.
+priv fn year(s: str) -> str { let y = ownplayer.track.parse_year(s); if y == 0 { "" } else { "$y" } }
+
+pub fn releases(name: str) -> Vec<ownplayer.online.profile.Release> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let doc = ownplayer.online.web.json(ownplayer.online.text.url("$API/searchalbum.php", [("s", name.clone())]))?
+    let n = doc.root()
+    let want = ownplayer.online.text.key(name)
+    let out: Vec<ownplayer.online.profile.Release> = []
+    for i in 0..ownplayer.online.json.count(n, "album") {
+        let at = "album.$i"
+        let title = ownplayer.online.json.text(n, "$at.strAlbum")
+        if title.is_empty() || ownplayer.online.text.key(ownplayer.online.json.text(n, "$at.strArtist")) != want { continue }
+        let id = ownplayer.online.json.text(n, "$at.idAlbum")
+        let kind = ownplayer.online.json.text(n, "$at.strReleaseFormat")
+        out.push(ownplayer.online.profile.Release {
+            key: "audiodb:$id", title, kind: if kind == "EP" || kind == "Single" { kind } else { "Album" }
+            date: year(ownplayer.online.json.text(n, "$at.intYearReleased"))
+            page: "https://www.theaudiodb.com/album/$id", cover: ownplayer.online.json.text(n, "$at.strAlbumThumb")
+        })
+    }
+    out.sort_by(|a: ownplayer.online.profile.Release, b: ownplayer.online.profile.Release| -> Ordering { a.date.cmp(b.date) })
+    out
+}
+
+pub fn Artist.part(a: Artist) -> ownplayer.online.profile.Part {
+    ownplayer.online.profile.Part {
+        from: .AudioDb, mbid: a.mbid.clone(), summary: ownplayer.online.bio.short(a.bio), sections: story(a.bio), page: a.page()
+        facts: ownplayer.online.profile.Facts {
+            origin: a.origin.clone(), began: a.formed.clone(), ended: a.ended.clone(), labels: some(a.label)
+            genres: { let g = some(ownplayer.online.genre.tidy(a.genre)); ownplayer.online.text.add_unique(mut g, ownplayer.online.genre.tidy(a.style)); g }
+        }
+        links: [ownplayer.online.profile.Link { label: l.0.clone(), url: l.1.clone() } for l in a.links]
+    }
+}
+
+priv fn some(s: str) -> Vec<str> { if s.is_empty() { [] } else { [s.clone()] } }
+
+priv fn story(bio: str) -> Vec<ownplayer.online.profile.Section> {
+    let paragraphs: Vec<str> = []
+    for line in bio.lines() { let t = ownplayer.online.bio.tidy(line); if !t.is_empty() { paragraphs.push(t) } }
+    if paragraphs.is_empty() { [] } else { [ownplayer.online.profile.Section { heading: "Overview", paragraphs }] }
+}

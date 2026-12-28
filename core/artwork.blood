@@ -1,0 +1,75 @@
+/// Finds an album's picture and makes it the size it is shown at, away from the window's thread.
+namespace ownplayer.artwork
+
+pub struct Job {
+    pub key: str
+    /// Songs that should have the picture, or one beside them.
+    pub paths: Vec<str> = []
+    /// The picture itself, when it is already at hand.
+    pub bytes: Vec<u8> = []
+    /// Shapes to paint instead, and the colour behind them.
+    pub shapes: str = ""
+    pub color: u32 = 0
+    /// How many pixels wide and high it has to be.
+    pub edge: u32
+}
+
+/// The finished picture, or none when the songs have none that can be read.
+pub struct Made { pub key: str, pub picture: Option<image.Image> }
+
+/// Songs of one album that are opened before giving up.
+const TRIES: u64 = 3
+
+/// Runs until `jobs` closes. The newest job comes first: it is for what is on screen now.
+pub fn painter(jobs: std.sync.Channel<Job>, made: std.sync.Channel<Made>) needs { std.sys.Fs } {
+    let waiting: Vec<Job> = []
+    loop {
+        if waiting.is_empty() {
+            let .Ok(first) = try jobs.recv() else { return }
+            waiting.push(move first)
+        }
+        while move jobs.try_recv() is .Ok(newer) { waiting.push(move newer) }
+        if jobs.is_closed() { return }
+        if move (try waiting.pop()) is .Ok(job) {
+            if !job.shapes.is_empty() {
+                if made.send(Made { key: job.key.clone(), picture: .Some(ownplayer.drawing.paint(job.shapes, job.color, job.edge)) }) is .Err(_) { return }
+                continue
+            }
+            let bytes = if job.bytes.is_empty() { find(job.paths) } else { job.bytes.clone() }
+            if made.send(Made { key: job.key.clone(), picture: square(bytes, job.edge) }) is .Err(_) { return }
+        }
+    }
+}
+
+/// The picture inside one of the songs, or else a cover file in the folder. Empty when there is neither.
+pub fn find(paths: [str]) -> Vec<u8> needs { std.sys.Fs } {
+    for i in 0..std.num.min(paths.len(), TRIES) {
+        let x = ownplayer.extras.read(paths[i])
+        if !x.picture.is_empty() { return x.picture.clone() }
+    }
+    if paths.is_empty() { return [] }
+    ownplayer.extras.folder_picture(paths[0]) ?? []
+}
+
+/// A picture cut to a square, `edge` pixels at most. `.None` when it can't be read.
+pub fn square(bytes: [u8], edge: u32) -> Option<image.Image> {
+    if bytes.is_empty() { return .None }
+    let .Ok(whole) = try image.decode(bytes, image.Caps.default()) else { return .None }
+    let side = std.num.min(whole.w, whole.h)
+    if side == 0 { return .None }
+    let cut = if whole.w == whole.h { move whole } else { cut_out(whole, side) }
+    if side <= edge { return .Some(move cut) }
+    (try image.resample(cut, edge, edge, .Bilinear)).ok()
+}
+
+priv fn cut_out(of: image.Image, side: u32) -> image.Image {
+    // On a tall photo the face is near the top.
+    let (left, top) = (((of.w - side) / 2).to_u64(), ((of.h - side) / 5).to_u64())
+    let row = side.to_u64() * 4
+    let pixels: Vec<u8> = Vec.with_capacity(row * side.to_u64())
+    for y in 0..side.to_u64() {
+        let from = ((top + y) * of.w.to_u64() + left) * 4
+        for i in from..(from + row) { pixels.push(of.pixels[i]) }
+    }
+    image.Image { w: side, h: side, pixels }
+}

@@ -1,0 +1,81 @@
+/// The command line.
+namespace ownplayer
+
+const HELP: str = """
+OwnPlayer, a local music player.
+
+  ownplayer                 open the window
+  ownplayer --folder DIR    add DIR to the library first
+  ownplayer --theme KEY     start with a theme: mistral, midnight, fjord, vinyl, orchard, plum, contrast,
+                            paper, glacier, oxblood
+  ownplayer --page NAME     start on a page: home, songs, artists, albums, explore, map, favorites, queue, settings
+  ownplayer --bring-in      bring the library of the first OwnPlayer in, without a window
+  ownplayer --measure       print how long the slow parts take here; with --folder DIR, reading DIR too
+  ownplayer --play FILE     play one file without a window
+  ownplayer --data DIR      keep the library and decoded copies in DIR instead of the usual places
+  ownplayer --silent        keep time without a sound card
+"""
+
+@derive(Eq, Show)
+struct Options {
+    folder: Option<str> = .None
+    theme: Option<str> = .None
+    page: Option<ownplayer.app.Page> = .None
+    play: Option<str> = .None
+    data: Option<str> = .None
+    silent: bool = false
+    measure: bool = false
+    bring_in: bool = false
+    help: bool = false
+}
+
+@derive(Copy, Eq, Show)
+struct BadArgument {}
+
+/// Blood's window reads its own `--headless-render` and `--frames` from the same command line.
+fn parse(args: [str]) -> Options fails { BadArgument } {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        let value = if i + 1 < args.len() { Option<str>.Some(args[i + 1].clone()) } else { Option<str>.None }
+        let missing = value is .None
+        let takes = true
+        match args[i] {
+            "--folder" => o.folder = value
+            "--theme" => o.theme = value
+            "--page" => o.page = .Some(page(value ?? "")?)
+            "--play" => o.play = value
+            "--data" => o.data = value
+            "--headless-render" | "--frames" => {}
+            "--silent" => { o.silent = true; takes = false }
+            "--bring-in" => { o.bring_in = true; takes = false }
+            "--measure" => { o.measure = true; takes = false }
+            "--help" | "-h" => { o.help = true; takes = false }
+            _ => fail BadArgument {}
+        }
+        if takes && missing { fail BadArgument {} }
+        i += if takes { 2 } else { 1 }
+    }
+    o
+}
+
+/// `path` as the library stores it. Ids come from paths, so one that depends on where the program was
+/// started would give the same songs new ids the next time.
+fn absolute(base: str, path: str) -> str {
+    std.path.normalize(if std.path.is_abs(path) || base.is_empty() { path.clone() } else { std.path.join(base, path) })
+}
+
+fn page(name: str) -> ownplayer.app.Page fails { BadArgument } {
+    match name {
+        "home" => .Home
+        "songs" => .Songs
+        "artists" => .Artists
+        "albums" => .Albums
+        "explore" => .Explore
+        "map" => .Map
+        "favorites" => .Favorites
+        "queue" => .Queue
+        "settings" => .Settings
+        _ => fail BadArgument {}
+    }
+}

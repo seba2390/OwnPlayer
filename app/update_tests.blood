@@ -1,0 +1,434 @@
+/// The window's behaviour from the outside: messages in, state and drawn frames out.
+namespace ownplayer.app
+
+/// Takes every sample at once and is always done playing.
+layer Deaf: ownplayer.output.AudioOut {
+    let frames: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn open(_rate: u32) fails { ownplayer.output.Error } { frames.store(0, .Relaxed) }
+    fn write(samples: [f32]) -> u64 { let _ = frames.fetch_add(samples.len() / 2, .Relaxed); samples.len() / 2 }
+    fn played() -> u64 { frames.load(.Relaxed) }
+    fn delay_ms() -> u64 { 0 }
+    fn set_mix(_mix: ownplayer.output.Mix) {}
+    fn set_running(_running: bool) fails { ownplayer.output.Error } {}
+    fn flush() fails { ownplayer.output.Error } { frames.store(0, .Relaxed) }
+    fn outputs() -> Vec<str> { ["Speakers", "Headphones"] }
+    fn choose(_name: str) {}
+    fn lost() -> bool { false }
+    fn close() {}
+}
+
+/// The app with its three channels, so a test can play the workers' part.
+linear struct Rig {
+    app: App
+    decode: std.sync.Channel<ownplayer.worker.DecodeJob>
+    scan: std.sync.Channel<ownplayer.worker.ScanJob>
+    news: std.sync.Channel<ownplayer.worker.News>
+}
+
+fn song(name: str, artist: str) -> ownplayer.track.Track {
+    ownplayer.track.from_file("/m/$name.flac", 10, ownplayer.track.Tags { title: name.clone(), artist: artist.clone(), duration_ms: 1000 })
+}
+
+fn rig() -> Rig needs { sql.Db, ownplayer.output.AudioOut } fails { sql.Error } {
+    ownplayer.store.migrate()?
+    ownplayer.store.save([song("Cedar", "Ann"), song("Aspen", "Bo"), song("Birch", "Ann")])?
+    let app = App.open()?
+    app.go(.Songs, "")
+    Rig {
+        app
+        decode: std.sync.Channel.new<ownplayer.worker.DecodeJob>(0)
+        scan: std.sync.Channel.new<ownplayer.worker.ScanJob>(0)
+        news: std.sync.Channel.new<ownplayer.worker.News>(0)
+    }
+}
+
+fn Rig.send(mut r: Rig, move msg: Msg) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
+    r.app.on(move msg, r.decode, r.scan, r.news)
+}
+
+/// Answers the newest decode request with a short tone. Returns the title asked for.
+fn Rig.decode_next(mut r: Rig) -> str needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
+    let .Ok(job) = r.decode.try_recv() else { return "" }
+    let title = ownplayer.track.file_name(job.path).clone()
+    let .Ok(tape) = move (try ownplayer.wav.tape("/tone.wav", 1000, Vec.filled(200, 0.1f32))) else { return "" }
+    let _ = r.news.send(.Decoded { id: job.id.clone(), tape })
+    let _ = r.news.send(.Wave { id: job.id, parts: [1.0] })
+    r.send(.Tick)
+    title
+}
+
+fn Rig.titles(r: Rig) -> Vec<str> { [r.app.tracks[i].title.clone() for i in r.app.shown] }
+
+fn Rig.close(move r: Rig) {
+    let Rig { app: _, decode, scan, news } = move r
+    std.sync.Channel.release(move decode)
+    std.sync.Channel.release(move scan)
+    std.sync.Channel.release(move news)
+}
+
+test "a double click plays the row and queues the whole list, and songs follow each other" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        assert r.titles() == ["Aspen", "Birch", "Cedar"]
+        r.send(.Pick { row: 1 })
+        assert r.app.selected == .Some(1) && r.app.playing_id() is .None
+        r.send(.Pick { row: 1 })
+        assert r.app.player.queue.ids.len() == 3
+        assert r.decode_next() == "Birch.flac"
+        r.send(.Tick)
+        assert r.decode_next() == "Cedar.flac"
+        assert ownplayer.store.tracks()?[1].play_count == 1
+    } }
+}
+
+test "search, favourites and sorting pick the rows" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.Search { text: "ann" })
+        assert r.titles() == ["Birch", "Cedar"]
+        r.send(.Favorite { id: ownplayer.track.stable_id("/m/Aspen.flac") })
+        r.send(.Search { text: "" })
+        r.send(.Show { page: .Favorites })
+        assert r.titles() == ["Aspen"]
+        r.send(.Show { page: .Songs })
+        r.send(.SortBy { sort: .Artist })
+        assert r.titles() == ["Birch", "Cedar", "Aspen"]
+    } }
+}
+
+test "themes, volume and balance are still there next time" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.Paint { theme: "plum" })
+        r.send(.Volume { ratio: 0.25, done: true })
+        r.send(.Balance { ratio: 1.0, done: true })
+        let again = App.open()?
+        assert again.theme.name == "Plum" && again.player.volume == 0.25 && again.player.balance == 1.0
+    } }
+}
+
+test "without a folder dialog the path is typed, and a scan starts" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.AddFolder)
+        assert r.app.typing == .Some("")
+        r.send(.TypeFolder { text: " /music " })
+        r.send(.ConfirmFolder)
+        assert r.app.typing is .None && ownplayer.store.folders()? == ["/music"]
+        let .Ok(job) = r.scan.try_recv() else { assert false; return }
+        assert job.folders == ["/music"] && job.known.len() == 3
+    } }
+}
+
+test "a song that can't be decoded says why, and only a queue that reached it by itself moves on" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.PlayRow { row: 0 })
+        let .Ok(job) = r.decode.try_recv() else { assert false; return }
+        let _ = r.news.send(.DecodeFailed { id: job.id, why: "broken" })
+        r.send(.Tick)
+        assert r.app.error == .Some("Aspen can't be played: broken") && r.decode.len() == 0
+        r.send(.PlayRow { row: 0 })
+        assert r.decode_next() == "Aspen.flac"
+        r.send(.Tick)
+        let .Ok(second) = r.decode.try_recv() else { assert false; return }
+        let _ = r.news.send(.DecodeFailed { id: second.id, why: "broken" })
+        r.send(.Tick)
+        assert r.decode_next() == "Cedar.flac"
+    } }
+}
+
+test "a scan's result adds songs and drops the ones that went" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let _ = r.news.send(.Tracks { tracks: [song("Dogwood", "Cy")], pictured: [], done: 1, total: 1 })
+        let gone = ownplayer.track.stable_id("/m/Aspen.flac")
+        let _ = r.news.send(.ScanEnded { found: 3, unread: [], gone: .Remove { ids: [gone] } })
+        r.send(.Tick)
+        assert r.titles() == ["Birch", "Cedar", "Dogwood"] && r.app.scanning is .None
+        assert ownplayer.store.tracks()?.len() == 3
+    } }
+}
+
+test "queue rows keep to their songs after a scan removes one, and the queue passes over it" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.player.queue.repeat = .All
+        r.send(.PlayRow { row: 0 })
+        let gone = ownplayer.track.stable_id("/m/Birch.flac")
+        let _ = r.news.send(.ScanEnded { found: 2, unread: [], gone: .Remove { ids: [gone.clone()] } })
+        // Aspen ends within this tick. Birch comes next but is gone, so Cedar is asked for.
+        assert r.decode_next() == "Aspen.flac"
+        assert r.app.player.loading == .Some(ownplayer.track.stable_id("/m/Cedar.flac"))
+        r.send(.Show { page: .Queue })
+        assert r.titles() == ["Cedar", "Aspen"]
+        r.app.player.queue.ids.insert(0, gone)?
+        r.app.player.queue.at = .Some(1)
+        r.send(.Show { page: .Queue })
+        r.send(.Unqueue { row: 1 })
+        assert r.titles() == ["Cedar"] && r.app.playing_id() == .Some(ownplayer.track.stable_id("/m/Cedar.flac"))
+    } }
+}
+
+test "play with nothing queued starts the list" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.Toggle)
+        assert r.app.player.queue.ids.len() == 3 && r.decode_next() == "Aspen.flac"
+    } }
+}
+
+test "a library folder that can't be opened is named, and a path that isn't full is refused" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.TypeFolder { text: "music" })
+        r.send(.ConfirmFolder)
+        assert r.app.folders.is_empty() && r.app.error is .Some(_)
+        r.send(.TypeFolder { text: "/usb/" })
+        r.send(.ConfirmFolder)
+        assert r.app.folders == ["/usb"]
+        let _ = r.news.send(.ScanEnded { found: 0, unread: ["/usb"], gone: .Remove { ids: [] } })
+        r.send(.Tick)
+        assert r.app.error == .Some("Can't open /usb, so its songs were left as they are.") && r.app.tracks.len() == 3
+    } }
+}
+
+fn act(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg { .Search { text } => a.query = move text, .Toggle => a.player.muted = true, .Scroll { dy } => { let _ = a.list.scroll_by(dy) }, _ => {} }
+    cmds
+}
+
+test "every theme and page lays out, and a space typed in the search box doesn't pause" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, Deaf } { provide { sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        ownplayer.store.save([song("Cedar", "Ann"), song("Aspen", "Bo")])?
+        let a = App.open()?
+        let w = ui.Scene.open<Msg>(64, a.w, a.h)
+        let shell = ui.FakeShell {}
+        for t in ownplayer.themes.THEMES {
+            a.theme = t.clone()
+            for page in [Page.Home, .Found, .Songs, .Favorites, .Queue, .Most, .Gaps, .Artists, .Albums, .Explore, .Settings, .Player] {
+                a.go(page, "")
+                let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw)
+            }
+        }
+        a.go(.Songs, "")
+        w.invalidate()
+        let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut a, .Focus { id: search_id() }, draw, act)
+        w.input_with(mut a, .Commit { text: "a" }, draw, act)
+        w.input_with(mut a, .Key { key: .Space }, draw, act)
+        w.input_with(mut a, .Commit { text: " " }, draw, act)
+        assert a.query.starts_with("a") && !a.player.muted
+    } }
+}
+
+test "the wheel scrolls a long list, and the selection stays in view" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        ownplayer.store.save([song("Song $i", "Ann") for i in 100..200])?
+        let r = rig()?
+        defer r.close()
+        let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut r.app, .Wheel { x: 700.0, y: 400.0, dy: 400.0 }, draw, act)
+        assert r.app.list.offset() == ui.engine.units(400.0)
+        r.send(.Move { by: 1 })
+        assert r.app.selected == .Some(0) && r.app.list.offset() == 0
+        r.send(.Move { by: 60 })
+        assert r.app.list.offset() == ui.engine.units(ROW_H * 61.0 - r.app.list_h())
+    } }
+}
+
+test "pages open, come back where they were, and a shelf follows the search" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.Show { page: .Artists })
+        assert r.app.cards.len() == 2 && r.app.shown.is_empty()
+        r.send(.Search { text: "ann" })
+        assert r.app.cards.len() == 1 && r.app.at.page is .Artists
+        r.send(.Move { by: 1 })
+        r.send(.PlaySelected)
+        assert r.app.at.open == "ann" && r.titles() == ["Birch", "Cedar"] && r.app.query.is_empty()
+        r.send(.Back)
+        assert r.app.at.is_shelf()
+        r.send(.Forward)
+        assert r.app.at.open == "ann" && r.app.ahead.is_empty()
+        r.send(.ShowTab { tab: .Library })
+        r.send(.Search { text: "cedar" })
+        assert r.app.at.page is .Found && r.titles() == ["Cedar"]
+    } }
+}
+
+test "a playlist is made for a song, filled, put in order and deleted" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let aspen = ownplayer.track.stable_id("/m/Aspen.flac")
+        r.send(.List { step: .Offer { song: aspen.clone() } })
+        assert r.app.lists.popup is .Name { .. }
+        r.send(.List { step: .Name { text: " Road " } })
+        r.send(.List { step: .Keep })
+        assert r.app.at.page is .Songs && r.app.lists.all[0].songs == [aspen.clone()]
+        r.send(.List { step: .Offer { song: ownplayer.track.stable_id("/m/Cedar.flac") } })
+        r.send(.List { step: .Put { list: r.app.lists.all[0].id } })
+        r.send(.Open { page: .Playlist, key: "${r.app.lists.all[0].id}" })
+        assert r.titles() == ["Aspen", "Cedar"]
+        r.send(.List { step: .MoveRow { row: 1, by: -1 } })
+        assert r.titles() == ["Cedar", "Aspen"] && App.open()?.lists.all[0].songs[1] == aspen
+        r.send(.List { step: .DropRow { row: 0 } })
+        r.send(.List { step: .AskRename })
+        r.send(.List { step: .Name { text: "Night" } })
+        r.send(.List { step: .Keep })
+        assert r.titles() == ["Aspen"] && App.open()?.lists.all[0].name == "Night"
+        r.send(.List { step: .AskDelete })
+        r.send(.List { step: .Delete })
+        assert r.app.lists.all.is_empty() && r.app.at.page is .Home && App.open()?.lists.all.is_empty()
+    } }
+}
+
+test "removing a folder takes its songs along, unless another folder has them" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        ownplayer.store.add_folder("/m")?
+        ownplayer.store.add_folder("/")?
+        r.app.folders = ownplayer.store.folders()?
+        r.send(.AskRemove { path: "/m" })
+        r.send(.RemoveFolder)
+        assert r.app.folders == ["/"] && r.app.tracks.len() == 3
+        r.send(.AskRemove { path: "/" })
+        r.send(.RemoveFolder)
+        assert r.app.folders.is_empty() && r.app.tracks.is_empty() && App.open()?.tracks.is_empty()
+    } }
+}
+
+test "the sound page lists the devices, and the chosen one is remembered" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.ShowTab { tab: .Sound })
+        r.send(.Tick)
+        assert r.app.outputs == ["Speakers", "Headphones"]
+        r.send(.Output { name: "Headphones" })
+        assert App.open()?.output == "Headphones"
+    } }
+}
+
+test "the full-screen player shows what comes next, and a click there plays it" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.PlayRow { row: 1 })
+        r.send(.Show { page: .Player })
+        assert r.app.coming() == [2, 0]
+        r.send(.Jump { at: 0 })
+        assert r.app.playing_id() == .Some(ownplayer.track.stable_id("/m/Aspen.flac"))
+        r.send(.Dance { style: .Aurora })
+        assert App.open()?.last_dance is .Aurora
+        r.send(.Back)
+        assert r.app.at.page is .Songs
+    } }
+}
+
+test "a search from home finds artists and songs, and clearing it goes back" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.Show { page: .Home })
+        r.send(.Search { text: "ann" })
+        assert r.app.at.page is .Found && r.app.found.artists.len() == 1 && r.app.shown.len() == 2
+        r.send(.Open { page: .Artists, key: r.app.artists[0].key.clone() })
+        assert r.app.query.is_empty() && r.app.shown.len() == 2
+        r.send(.Back)
+        assert r.app.query == "ann" && r.app.at.page is .Found
+        r.send(.Search { text: "" })
+        assert r.app.at.page is .Home && r.app.query.is_empty()
+    } }
+}
+
+test "an earlier library brings its history and playlists, and only once" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let aspen = song("Aspen", "Bo")
+        aspen.play_count = 7
+        aspen.favorite = true
+        let elm = song("Elm", "Cy")
+        elm.played = 50
+        for _ in 0..2u64 {
+            let haul = ownplayer.earlier.Haul { songs: [aspen.clone(), elm.clone()], playlists: [("Evening", [elm.id.clone()])] }
+            r.app.bring_in(.Ok(haul), r.scan)
+        }
+        assert r.app.error is .None && r.app.tracks.len() == 4 && r.app.lists.all.len() == 1
+        assert r.app.folders == ["/m"] && r.scan.len() == 2
+        for t in ownplayer.store.tracks()? {
+            if t.id == aspen.id { assert t.play_count == 7 && t.favorite }
+            if t.id == elm.id { assert t.played == 50 }
+        }
+    } }
+}
+
+test "a smart playlist follows its rules as they are written and as songs change" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.List { step: .AskNew { song: "" } })
+        r.send(.List { step: .AskSmart })
+        assert r.app.playlist().map({ move p => p.name.clone() }) == .Some("Smart playlist")
+        r.send(.List { step: .AskNew { song: "" } })
+        r.send(.List { step: .Name { text: " Only Ann " } })
+        r.send(.List { step: .AskSmart })
+        assert r.app.playlist().map({ move p => p.name.clone() }) == .Some("Only Ann")
+        assert r.app.at.page is .Playlist && r.titles().is_empty()
+        r.send(.List { step: .Rule { step: .Field { at: 0, to: .Artist } } })
+        r.send(.List { step: .Rule { step: .Value { at: 0, text: "ann" } } })
+        assert r.titles() == ["Birch", "Cedar"]
+        r.send(.List { step: .Rule { step: .Add } })
+        r.send(.List { step: .Rule { step: .Field { at: 1, to: .Favorite } } })
+        assert r.titles().is_empty()
+        r.send(.Favorite { id: ownplayer.track.stable_id("/m/Cedar.flac") })
+        assert r.titles() == ["Cedar"]
+        r.send(.List { step: .Rule { step: .All } })
+        r.send(.List { step: .Cancel })
+        assert App.open()?.lists.all[1].songs.len() == 2
+    } }
+}
+
+test "the home page's gaps open the songs that have them" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let id = ownplayer.track.stable_id("/m/Cedar.flac")
+        ownplayer.online.store.save_lyrics(id, ownplayer.online.lyrics.Words { plain: "la", synced: "" })?
+        r.app.open_online()?
+        r.send(.Open { page: .Gaps, key: "lyrics" })
+        assert !r.titles().contains("Cedar") && r.titles().len() + 1 == r.app.tracks.len()
+        r.send(.ShuffleLibrary)
+        assert r.app.playing_id() is .Some(_)
+    } }
+}
+
+test "an idle window slows down, and any action wakes it" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        for _n in 0..20 { r.send(.Tick) }
+        assert r.app.tempo() == 1_000
+        r.send(.Show { page: .Albums })
+        assert r.app.tempo() == 120
+        r.send(.Favorite { id: ownplayer.track.stable_id("/m/Cedar.flac") })
+        assert r.app.glance.favorites == 1
+    } }
+}

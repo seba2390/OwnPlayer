@@ -1,0 +1,145 @@
+/// The side panel: search, the pages, the playlists, and adding music.
+namespace ownplayer.app
+
+fn sidebar(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: ownplayer.themes.ink(t.side_top), to: ownplayer.themes.ink(t.side_bottom), vertical: true })
+        pad: ui.Insets { left: 14.0, top: side_top(), right: 14.0, bottom: 14.0 }
+    })
+    v.col("side", ui.Box { w: .Fixed { pt: SIDE_W }, h: .Fill, gap: 2.0, style: st }) { mut v =>
+        brand(a, t, mut v)
+        field(mut v, "search", t.tr("Search your music"), a.query, .Fill, t, |move text: str| -> Msg { .Search { text } })
+        v.spacer("after_search", .Fill, .Fixed { pt: 6.0 })
+        // In a low window the pages and the playlists scroll together, so that the playlists aren't squeezed out.
+        if a.h < 760.0 { v.scroll("both", ui.Box { w: .Fill, h: .Fill, gap: if a.h < LOW { 1.0 } else { 2.0 } }) { mut v => pages(a, t, mut v); lists(a, t, mut v) } } else {
+            pages(a, t, mut v)
+            v.scroll("lists", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v => lists(a, t, mut v) }
+        }
+        progress(a, t, mut v)
+        v.row("foot", ui.Box { h: .Fixed { pt: 42.0 }, gap: 8.0 }) { mut v =>
+            let add = feel(mut v, "add", t, ui.Style {
+                corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.page))
+                border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line))
+            })
+            v.row("add", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .Center, style: add }) { mut v =>
+                v.on_click(.AddFolder)
+                icon(mut v, "mark", .Plus, 16.0, ownplayer.themes.ink(t.text))
+                words(mut v, "label", t.tr("Add music"), .Hug, 14.0, ui.FACE_SEMIBOLD, t.text)
+            }
+            v.stack("settings", ui.Box { w: .Fixed { pt: 42.0 }, h: .Fill }) { mut v =>
+                let round = feel(mut v, "press", t, ui.Style {
+                    corners: .Circle, bg: .Some(ownplayer.themes.ink(if a.at.page is .Settings { t.selected } else { t.page }))
+                    border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), font: unseen()
+                })
+                v.button_box("press", t.tr("Settings"), .Fill, .Fill, round, .Show { page: .Settings })
+                centered_icon(mut v, .Gear, 20.0, if a.at.page is .Settings { t.accent_text } else { t.text })
+            }
+        }
+    }
+}
+
+/// Below this height the pages stand closer together, so that a playlist can be seen under them.
+const LOW: f32 = 660.0
+
+priv fn pages(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let high: f32 = if a.h < LOW { 33.0 } else { 36.0 }
+    nav(mut v, high, "home", t.tr("Home"), .Home, "", a.at.page is .Home, t, .Show { page: .Home })
+    nav(mut v, high, "songs", t.tr("All songs"), .Note, t.number(a.tracks.len()), a.at.page is .Songs, t, .Show { page: .Songs })
+    nav(mut v, high, "artists", t.tr("Artists"), .Person, t.number(a.artists.len()), a.at.page is .Artists, t, .Show { page: .Artists })
+    nav(mut v, high, "albums", t.tr("Albums"), .Disc, t.number(a.albums.len()), a.at.page is .Albums, t, .Show { page: .Albums })
+    nav(mut v, high, "explore", t.tr("Genres & years"), .Bars, "", a.at.page is .Explore || a.at.page is .Genre || a.at.page is .Year, t, .Show { page: .Explore })
+    nav(mut v, high, "map", t.tr("Sound map"), .Map, "", a.at.page is .Map, t, .Show { page: .Map })
+    nav(mut v, high, "favorites", t.tr("Favorites"), .Heart, t.number(a.glance.favorites), a.at.page is .Favorites, t, .Show { page: .Favorites })
+    nav(mut v, high, "queue", t.tr("Queue"), .Queue, t.number(a.player.queue.ids.len()), a.at.page is .Queue, t, .Show { page: .Queue })
+    v.row("lists_title", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, pad: ui.Insets { left: 10.0, top: 6.0, right: 2.0, bottom: 0.0 } }) { mut v =>
+        words(mut v, "text", t.tr("Playlists"), .Fill, 13.0, ui.FACE_SEMIBOLD, t.soft)
+        icon_button(mut v, "new", t.tr("New playlist"), .Plus, 16.0, t.text, t, .List { step: .AskNew { song: "" } })
+    }
+}
+
+priv fn lists(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    for p in a.lists.all { list_line(a, p, t, mut v) }
+    if a.lists.all.is_empty() {
+        v.row("none", ui.Box { h: .Fixed { pt: 30.0 }, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => words(mut v, "text", t.tr("No playlists yet"), .Fill, 13.0, ui.FACE_REGULAR, t.soft) }
+    }
+}
+
+/// The side panel's first line. On a Mac the window's buttons sit in the corner above it.
+priv fn side_top() -> f32 { if corner_w() > 0.0 { 32.0 } else { 18.0 } }
+
+/// The app's mark, `size` across: a sun behind the bars of a sound.
+fn logo(mut v: ui.View<Msg>, size: f32, t: ownplayer.themes.Theme) {
+    let k = size / 28.0
+    v.canvas_static("logo", ui.Size { w: size, h: size }) { mut c =>
+        c.arc(ui.canvas.Pt.new(14.0 * k, 11.0 * k), 4.0 * k, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 8.0 * k, ink: ownplayer.themes.ink(t.accent) })
+        let pen = ui.canvas.StrokeStyle { width: 2.4 * k, ink: ownplayer.themes.ink(t.text) }
+        for (x, top) in [(5.0f32, 19.0f32), (9.0, 15.0), (13.0, 9.0), (17.0, 12.0), (21.0, 16.0)] { c.line(ui.canvas.Pt.new(x * k, 22.0 * k), ui.canvas.Pt.new(x * k, top * k), pen) }
+    }
+    v.decorative()
+}
+
+priv fn brand(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.row("brand", ui.Box { h: .Fixed { pt: 44.0 }, gap: 10.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 10.0 } }) { mut v =>
+        logo(mut v, 28.0, t)
+        words(mut v, "name", "OwnPlayer", .Fill, 18.0, ui.FACE_BOLD, t.text)
+        if !a.back.is_empty() || !a.ahead.is_empty() {
+            if a.back.is_empty() { idle_icon(mut v, "back", .Back, 15.0, t.line) } else { icon_button(mut v, "back", t.tr("Back"), .Back, 15.0, t.text, t, .Back) }
+            if a.ahead.is_empty() { idle_icon(mut v, "forward", .Forward, 15.0, t.line) } else { icon_button(mut v, "forward", t.tr("Forward"), .Forward, 15.0, t.text, t, .Forward) }
+        }
+    }
+}
+
+/// A line that opens a page, with a short `note` at its end.
+fn nav(mut v: ui.View<Msg>, high: f32, key: str, label: str, mark: Icon, note: str, on: bool, t: ownplayer.themes.Theme, move msg: Msg) {
+    let st = line_style(key, on, t, mut v)
+    let ink = if on { t.accent_text } else { t.text }
+    v.row(key, ui.Box { h: .Fixed { pt: high }, gap: 12.0, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe(if on { ui.SELECTED } else { 0 }, note)
+        icon(mut v, "mark", mark, 18.0, ownplayer.themes.ink(ink))
+        words(mut v, "label", label, .Fill, 14.0, if on { ui.FACE_BOLD } else { ui.FACE_MEDIUM }, ink)
+        if !note.is_empty() { words(mut v, "note", note, .Hug, 13.0, ui.FACE_REGULAR, t.soft) }
+    }
+}
+
+priv fn line_style(key: str, on: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) -> ui.StyleId {
+    feel(mut v, key, t, ui.Style {
+        radius: 10.0, pad: ui.Insets.xy(10.0, 0.0)
+        bg: .Some(if on { ownplayer.themes.ink(t.selected) } else { ui.Color.clear() })
+    })
+}
+
+priv fn list_line(a: App, p: ownplayer.playlists.Playlist, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let key = "${p.id}"
+    let on = a.at.page is .Playlist && a.at.open == key
+    let songs = a.present(p)
+    let st = line_style(key, on, t, mut v)
+    v.row(key, ui.Box { h: .Fixed { pt: 42.0 }, gap: 11.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Open { page: .Playlist, key })
+        v.describe(if on { ui.SELECTED } else { 0 }, t.number(songs.len()))
+        if songs.is_empty() { blank_cover(mut v, "cover", 32.0, 6.0, t) } else { cover(mut v, "cover", a, songs[0], 32.0, 6.0) }
+        words(mut v, "name", p.name, .Fill, 14.0, if on { ui.FACE_BOLD } else { ui.FACE_MEDIUM }, if on { t.accent_text } else { t.text })
+        words(mut v, "count", t.number(songs.len()), .Hug, 13.0, ui.FACE_REGULAR, t.soft)
+    }
+}
+
+/// Where a playlist's songs are in the library, leaving out those it no longer has.
+fn App.present(a: App, p: ownplayer.playlists.Playlist) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for id in p.songs { if a.place_of(id) is .Some(i) { out.push(i) } }
+    out
+}
+
+/// What stands for the cover of something with no songs.
+fn blank_cover(mut v: ui.View<Msg>, key: str, size: f32, radius: f32, t: ownplayer.themes.Theme) {
+    let st = v.style(ui.Style { radius, bg: .Some(ownplayer.themes.ink(t.line)) })
+    v.row(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, align: .Center, justify: .Center, style: st }) { mut v => icon(mut v, "note", .Note, size * 0.5, ownplayer.themes.ink(t.soft)) }
+}
+
+/// How far a scan is.
+priv fn progress(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let .Some(p) = a.scanning else { return }
+    v.row("progress", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        words(mut v, "text", if p.1 == 0 { t.tr("Looking for music") } else { t.put("Reading {1} of {2}", [t.number(p.0), t.number(p.1)]) }, .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+    }
+}

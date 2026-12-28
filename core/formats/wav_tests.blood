@@ -1,0 +1,50 @@
+namespace ownplayer.wav
+
+fn put(mut out: Vec<u8>, bytes: [u8]) { for b in bytes { out.push(b) } }
+fn put32(mut out: Vec<u8>, v: u64) { for k in 0..4u64 { out.push((v >> (8 * k) & 0xFF).to_u8()) } }
+
+/// A WAV file with `data` in it. `format` is the kind, the channels and the bits of a sample.
+pub fn file(rate: u64, format: (u8, u8, u8), data: [u8]) -> Vec<u8> {
+    let frame = format.1.to_u64() * format.2.to_u64() / 8
+    let out: Vec<u8> = []
+    put(mut out, std.bytes.of_str("RIFF")); put32(mut out, 36 + data.len())
+    put(mut out, std.bytes.of_str("WAVEfmt ")); put32(mut out, 16)
+    put(mut out, [format.0, 0, format.1, 0]); put32(mut out, rate); put32(mut out, rate * frame)
+    put(mut out, [frame.to_u8(), 0, format.2, 0])
+    put(mut out, std.bytes.of_str("data")); put32(mut out, data.len()); put(mut out, data)
+    out
+}
+
+/// A tape with these samples, interleaved stereo, from a file that this writes to `path`.
+pub fn tape(path: str, rate: u64, samples: [f32]) -> ownplayer.tape.Tape needs { std.sys.Fs } fails { std.sys.IoError } {
+    let data: Vec<u8> = []
+    for v in samples { put32(mut data, std.f32.to_bits(v).to_u64()) }
+    std.sys.Fs.write(path, file(rate, (3, 2, 32), data))?
+    ownplayer.tape.open(path)? ?? ownplayer.tape.blank()
+}
+
+test "every kind of sample comes out right" {
+    provide { std.sys.MemFs } {
+        let cases: Vec<((u8, u8, u8), Vec<u8>)> = [
+            ((1, 2, 8), [192, 64]), ((1, 2, 16), [0, 0x40, 0, 0xC0]), ((1, 2, 24), [0, 0, 0x40, 0, 0, 0xC0])
+            ((1, 2, 32), [0, 0, 0, 0x40, 0, 0, 0, 0xC0]), ((3, 2, 32), [0, 0, 0, 0x3F, 0, 0, 0, 0xBF])
+        ]
+        for c in cases {
+            std.sys.Fs.write("/a.wav", file(8000, c.0, c.1))?
+            let .Some(t) = move ownplayer.tape.open("/a.wav")? else { assert false; return }
+            assert t.rate == 8000 && t.frames == 1 && t.read(5)? == [0.5f32, -0.5]
+        }
+        std.sys.Fs.write("/a.wav", file(8000, (1, 1, 16), [0, 0x40, 0, 0xC0]))?
+        let .Some(one) = move ownplayer.tape.open("/a.wav")? else { assert false; return }
+        assert one.read(5)? == [0.5f32, 0.5, -0.5, -0.5]
+    }
+}
+
+test "what can't be read here is left to another decoder" {
+    provide { std.sys.MemFs } {
+        for bytes in [file(8000, (2, 2, 4), [0, 0]), file(8000, (1, 6, 16), [0, 0]), [1u8, 2, 3], []] {
+            std.sys.Fs.write("/a.wav", bytes)?
+            assert ownplayer.tape.open("/a.wav")? is .None
+        }
+    }
+}

@@ -1,0 +1,85 @@
+/// The Appearance tab: the themes, going with the computer's light and dark mode, and the lyrics.
+namespace ownplayer.app
+
+const THEME_GAP: f32 = 14.0
+
+fn appearance(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if a.computer.dark is .Some(_) {
+        plate(mut v, "match", t) { mut v =>
+            switch_row(mut v, "system", t.tr("Match the computer's light and dark mode"), t.tr("Choose one light and one dark theme below."), a.prefs.match_system, false, t, .MatchSystem { on: !a.prefs.match_system })
+        }
+    }
+    if a.computer.dark is .Some(_) { card_title(mut v, "light_title", t.tr("Light themes"), t) } else { first_title(mut v, "light_title", t.tr("Light themes"), t) }
+    theme_cards(a, "light", false, if a.follows_system() { a.prefs.light } else { a.prefs.theme }, t, mut v)
+    card_title(mut v, "dark_title", t.tr("Dark themes"), t)
+    theme_cards(a, "dark", true, if a.follows_system() { a.prefs.dark } else { a.prefs.theme }, t, mut v)
+    card_title(mut v, "lyrics_title", t.tr("Lyrics#many"), t)
+    plate(mut v, "lyrics", t) { mut v =>
+        setting(mut v, "size", t.tr("Text size"), t.tr("In the full-screen player."), true, t) { mut v =>
+            let at: u64 = 0
+            for i in 0..TEXT_SIZES.len() { if TEXT_SIZES[i] == a.prefs.lyrics { at = i } }
+            segments(mut v, "choice", t.tr("Text size"), [t.tr("Small"), t.tr("Medium"), t.tr("Large")], at, t, |i: u64| -> Msg { setting_msg(.Lyrics { size: TEXT_SIZES[i] }) })
+        }
+        switch_row(mut v, "words", t.tr("Light up word by word"), t.tr("Otherwise the whole line lights up at once."), a.prefs.by_word, false, t, .ByWord { on: !a.prefs.by_word })
+    }
+}
+
+/// The light or the dark themes, with `chosen` marked.
+priv fn theme_cards(a: App, key: str, dark: bool, chosen: str, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let across: u64 = if a.settings_w() >= 860.0 { 6 } else { 4 }
+    let w = (a.settings_w() - THEME_GAP * (across - 1).to_f32()) / across.to_f32()
+    let kind: Vec<u64> = [i for i in 0..ownplayer.themes.THEMES.len() if ownplayer.themes.THEMES[i].dark == dark]
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: THEME_GAP }) { mut v =>
+        for r in 0..(kind.len() + across - 1) / across {
+            v.row_ix(r, ui.Box { w: .Fill, h: .Hug, gap: THEME_GAP }) { mut v =>
+                for k in (r * across)..std.num.min((r + 1) * across, kind.len()) {
+                    let it = ownplayer.themes.THEMES[kind[k]]
+                    theme_card(it, it.key == chosen, w, t, mut v)
+                }
+            }
+        }
+    }
+}
+
+/// A small window in the theme's own colours over its name.
+priv fn theme_card(it: ownplayer.themes.Theme, on: bool, w: f32, now: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let g = lit(mut v, it.key)
+    let held = v.style(ui.Style { pressed_opacity: .Some(HELD) })
+    let high = std.f32.round(w * 0.6)
+    v.col(it.key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 6.0, style: held }) { mut v =>
+        v.on_click(.Paint { theme: it.key.clone() })
+        v.describe(if on { ui.SELECTED } else { 0 }, "")
+        let frame = v.style(ui.Style {
+            radius: 12.0, bg: .Some(ownplayer.themes.ink(it.page)), clip_children: true
+            border_w: if on { 3.0 } else { 1.0 + g }, border: .Some(if on { ownplayer.themes.ink(now.accent) } else { ink_between(now.line, now.accent, g) })
+        })
+        v.row("window", ui.Box { w: .Fill, h: .Fixed { pt: high }, style: frame }) { mut v =>
+            let side = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ownplayer.themes.ink(it.side_top), to: ownplayer.themes.ink(it.side_bottom), vertical: true }), pad: ui.Insets.xy(8.0, 11.0) })
+            v.col("side", ui.Box { w: .Fixed { pt: w * 0.34 }, h: .Fill, gap: 6.0, style: side }) { mut v =>
+                stripe(mut v, "text", 5.0, 2.5, it.text)
+                stripe(mut v, "accent", 5.0, 2.5, it.accent)
+                stripe(mut v, "soft", 5.0, 2.5, it.soft)
+            }
+            v.col("content", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.row("covers", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets.all(9.0) }) { mut v =>
+                    stripe(mut v, "one", high * 0.44, 5.0, it.selected)
+                    stripe(mut v, "two", high * 0.44, 5.0, it.line)
+                }
+                let bar = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(it.bar)) })
+                v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: std.f32.round(high * 0.24) }, align: .Center, justify: .Center, style: bar }) { mut v =>
+                    let dot = v.style(ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(it.accent)) })
+                    v.rect("play", ui.Box { w: .Fixed { pt: 11.0 }, h: .Fixed { pt: 11.0 }, style: dot })
+                }
+            }
+        }
+        v.row("name", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center }) { mut v =>
+            words(mut v, "text", it.name, .Fill, 14.0, if on { ui.FACE_BOLD } else { ui.FACE_MEDIUM }, now.text)
+            if on { icon(mut v, "chosen", .Check, 16.0, ownplayer.themes.ink(now.accent_text)) }
+        }
+    }
+}
+
+priv fn stripe(mut v: ui.View<Msg>, key: str, high: f32, radius: f32, rgb: u32) {
+    let st = v.style(ui.Style { radius, bg: .Some(ownplayer.themes.ink(rgb)) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: high }, style: st })
+}

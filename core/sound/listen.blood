@@ -1,0 +1,44 @@
+/// The two workers behind the sound map. One listens to a song at a time, the other arranges the map, so
+/// neither holds up the window, the next song or the other.
+namespace ownplayer.listen
+
+pub enum Job {
+    Hear { id: str, path: str, duration_ms: u64 }
+    /// `stamp` comes back with the finished map.
+    Arrange { stamp: u64, songs: Vec<ownplayer.graph.Song> }
+}
+
+pub enum News {
+    Heard { id: str, size: u64, modified_ms: f64, sound: ownplayer.embedder.Embedding }
+    /// This song couldn't be read. The others may be fine.
+    Unheard { id: str }
+    /// Nothing can be heard, because the model is missing.
+    Deaf { why: str }
+    Arranged { stamp: u64, graph: ownplayer.graph.Graph }
+}
+
+/// Runs until `jobs` closes. The same worker code serves either kind of job, one channel each.
+pub fn worker(jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) needs {
+    std.sys.Fs, std.tasks.Tasks, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder
+} {
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        let done = match job {
+            .Hear { id, path, duration_ms } => hear(id, path, duration_ms)
+            .Arrange { stamp, songs } => News.Arranged { stamp, graph: ownplayer.graph.build(songs) }
+        }
+        if news.send(.Sound { news: move done }) is .Err(_) { return }
+    }
+}
+
+priv fn hear(id: str, path: str, duration_ms: u64) -> News needs { std.sys.Fs, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder } {
+    let model = ownplayer.embedder.Embedder.model()
+    try {
+        let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+        let samples = ownplayer.clips.read(path, model.rate, model.samples, duration_ms)?
+        News.Heard { id: id.clone(), size: st.len, modified_ms: st.modified.ns.to_f64() / 1e6, sound: ownplayer.embedder.Embedder.embed(samples)? }
+    } catch {
+        std.sys.IoError { .. } | ownplayer.media.Error.Unreadable { .. } | ownplayer.media.Error.Unsupported { .. } => News.Unheard { id: id.clone() }
+        ownplayer.embedder.Unavailable { why } => News.Deaf { why }
+    }
+}

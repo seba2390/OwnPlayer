@@ -1,0 +1,54 @@
+/// Finds the samples in uncompressed AIFF, and AIFF-C with `NONE`, `twos` or `sowt` samples.
+namespace ownplayer.aiff
+
+@derive(Eq, Show)
+pub struct Comm {
+    pub channels: u64 = 0
+    pub frames: u64 = 0
+    pub bits: u64 = 0
+    pub rate: u64 = 0
+    /// The AIFF-C compression type, or "NONE".
+    pub codec: str = "NONE"
+}
+
+pub fn parse_comm(b: [u8]) -> Comm {
+    if b.len() < 18 { return Comm {} }
+    let codec = if b.len() >= 22 { ownplayer.chunks.fourcc(b, 18) } else { "NONE" }
+    Comm {
+        channels: ownplayer.chunks.u16_at(b, 0, .Big)
+        frames: ownplayer.chunks.u32_at(b, 2, .Big)
+        bits: ownplayer.chunks.u16_at(b, 6, .Big)
+        rate: rate_from_extended(b[8..18])
+        codec
+    }
+}
+
+/// An 80-bit extended float holding a whole sample rate.
+priv fn rate_from_extended(b: [u8]) -> u64 {
+    let exponent = ownplayer.chunks.u16_at(b, 0, .Big) & 0x7FFF
+    // 16383 is the exponent of 1.0 and the mantissa's top bit is its units.
+    if exponent < 16383 || exponent > 16383 + 31 { return 0 }
+    ownplayer.chunks.u32_at(b, 2, .Big) >> (31 - (exponent - 16383))
+}
+
+/// Where the samples are. `.None` for anything compressed, so the caller can try another decoder.
+pub fn layout(path: str) -> Option<ownplayer.tape.Layout> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.close_quiet(move fd)
+    if ownplayer.chunks.fourcc(ownplayer.chunks.read_span(fd, 0, 12)?, 0) != "FORM" { return .None }
+    let comm = Comm {}
+    for c in ownplayer.chunks.list(fd, .Big)? {
+        if c.id == "COMM" { comm = parse_comm(ownplayer.chunks.read_span(fd, c.at, std.num.min(c.len, 22))?) }
+        if c.id != "SSND" || c.len < 8 { continue }
+        let width = (comm.bits + 7) / 8
+        if !(comm.codec == "sowt" || comm.codec == "NONE" || comm.codec == "twos") || width == 0 || width > 4 { return .None }
+        // The samples may start a little further on.
+        let skip = std.num.min(8 + ownplayer.chunks.u32_at(ownplayer.chunks.read_span(fd, c.at, 4)?, 0, .Big), c.len)
+        return .Some(ownplayer.tape.Layout {
+            rate: comm.rate.to_u32(), channels: comm.channels
+            coding: .Whole { width, order: if comm.codec == "sowt" { .Little } else { .Big } }
+            at: c.at + skip, bytes: std.num.min(comm.frames * comm.channels * width, c.len - skip)
+        })
+    }
+    .None
+}

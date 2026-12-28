@@ -1,0 +1,218 @@
+/// Plays FLAC from the file a frame at a time, starting anywhere. The `flac` package decodes the frames; it
+/// doesn't look for them, so that is done here.
+namespace ownplayer.flac_stream
+
+/// How much of the file is read at once.
+const WINDOW: u64 = 131_072
+
+/// Silence that stands in for damaged frames comes in pieces of at most this many samples.
+const GAP: u64 = 65_536
+
+/// Close enough to a place in the song to decode the rest of the way, in bytes.
+const NEAR: u64 = 65_536
+
+pub struct Stream {
+    pub rate: u32
+    pub channels: u64
+    pub bits: u64
+    /// Samples in each channel.
+    pub total: u64
+    priv path: str
+    priv decoder: flac.Decoder
+    /// Where the frames start and end in the file.
+    priv first: u64
+    priv end: u64
+    /// The most a frame can take.
+    priv longest: u64
+    /// Frames are numbered by their first sample when this is 0, and otherwise all have this many samples.
+    priv block: u64
+    /// The parts of the first frame's header that all others share.
+    priv mark: (u8, u8)
+    /// The next frame's place in the file, and the sample it should start with.
+    priv at: u64
+    priv next: u64
+    priv window: Vec<u8> = []
+    priv window_at: u64 = 0
+}
+
+@derive(Copy)
+priv struct Head { at: u64, start: u64, samples: u64 }
+
+/// `.None` for what isn't FLAC, or is damaged at its start.
+pub fn open(path: str) -> Option<Stream> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd)?
+    let head = ownplayer.chunks.read_span(fd, 0, 42)?
+    if head.len() < 42 || ownplayer.chunks.fourcc(head, 0) != "fLaC" || head[4] & 0x7F != 0 { return .None }
+    let .Ok(decoder) = try flac.Decoder.from_streaminfo(head.view_of()[8..42]) else { return .None }
+    let first: u64 = 4
+    loop {
+        let b = ownplayer.chunks.read_span(fd, first, 4)?
+        if b.len() < 4 { return .None }
+        first += 4 + (ownplayer.chunks.u32_at(b, 0, .Big) & 0xFF_FFFF)
+        if b[0] >= 0x80 { break }
+    }
+    let tail = ownplayer.chunks.read_span(fd, size.saturating_sub(128), 3)?
+    let info = decoder.info()
+    let (least, most) = (ownplayer.chunks.u16_at(head, 8, .Big), ownplayer.chunks.u16_at(head, 10, .Big))
+    let begin = ownplayer.chunks.read_span(fd, first, 4)?
+    if begin.len() < 4 || begin[0] != 0xFF || begin[1] & 0xFE != 0xF8 { return .None }
+    let s = Stream {
+        rate: info.format.sample_rate, channels: info.format.channels.to_u64(), bits: info.format.bits_per_sample.to_u64(), total: info.samples_per_channel
+        path: path.clone(), decoder, first
+        // An old ID3 tag may follow the sound.
+        end: if tail == [0x54u8, 0x41, 0x47] { size - 128 } else { size }
+        longest: most * info.format.channels.to_u64() * (info.format.bits_per_sample.to_u64() + 1) / 8 + 1024
+        block: if begin[1] & 1 == 1 || least != most { 0 } else { most }
+        mark: (begin[2] & 0x0F, begin[3] & 0x0F)
+        at: first, next: 0
+    }
+    if s.total == 0 { s.total = s.length()? }
+    if s.total == 0 { return .None }
+    .Some(s)
+}
+
+/// The length of a stream that doesn't say: where its last frame ends.
+priv fn Stream.length(mut s: Stream) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let from = std.num.max(s.first, s.end.saturating_sub(2 * s.longest))
+    let total: u64 = 0
+    while move s.find(from, s.end)? is .Some(h) {
+        total = std.num.max(total, h.start + h.samples)
+        from = h.at + 2
+    }
+    total
+}
+
+/// Up to `len` bytes of the file from `at`, short only where the sound ends.
+priv fn Stream.bytes(mut s: Stream, at: u64, len: u64) -> [u8] needs { std.sys.Fs } fails { std.sys.IoError } {
+    let until = std.num.min(at + len, s.end)
+    if at < s.window_at || until > s.window_at + s.window.len() {
+        let fd = std.sys.Fs.open(s.path, std.sys.OpenHow.Read)?
+        defer std.sys.close_quiet(move fd)
+        s.window = ownplayer.chunks.read_span(fd, at, std.num.min(std.num.max(len, WINDOW), s.end - at))?
+        s.window_at = at
+    }
+    let from = std.num.min(at - s.window_at, s.window.len())
+    s.window.view_of()[from..std.num.min(std.num.max(until, at) - s.window_at, s.window.len())]
+}
+
+/// The first frame header in the file from `from` on, before `until`.
+priv fn Stream.find(mut s: Stream, from: u64, until: u64) -> Option<Head> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (block, mark) = (s.block, s.mark)
+    let at = from
+    while at < until {
+        // What is in memory comes first; its last few bytes are read again with what follows them.
+        let held = (s.window_at + s.window.len()).saturating_sub(at)
+        let b = s.bytes(at, if at >= s.window_at && (held > 16 || (held > 0 && at + held == s.end)) { held } else { WINDOW })?
+        if b.len() < 6 { return .None }
+        for i in 0..(b.len() - 5) {
+            if b[i] != 0xFF { continue }
+            if at + i >= until { return .None }
+            if header(b[i..], block, mark) is .Some(h) { return .Some(Head { at: at + i, start: h.0, samples: h.1 }) }
+        }
+        // A header may lie across the edge.
+        if at + b.len() >= s.end { return .None }
+        at += b.len() - 16
+    }
+    .None
+}
+
+/// The first sample and the length of the frame whose header starts `b`, if one does.
+priv fn header(b: [u8], block: u64, mark: (u8, u8)) -> Option<(u64, u64)> {
+    if b.len() < 6 || b[0] != 0xFF || b[1] & 0xFE != 0xF8 { return .None }
+    if b[2] & 0x0F != mark.0 || b[3] & 0x0F != mark.1 || b[3] >> 4 > 10 { return .None }
+    // The number is written like a letter in UTF-8, with up to seven bytes.
+    let more: u64 = if b[4] < 0x80 { 0 } else { (b[4] ^ 0xFF).leading_zeros().to_u64() - 1 }
+    if b[4] >= 0x80 && (more == 0 || more > 6) { return .None }
+    let number = if more == 0 { b[4].to_u64() } else { b[4].to_u64() & ((1u64 << (6 - more)) - 1) }
+    let size = b[2] >> 4
+    let extra: u64 = (if size == 6 { 1u64 } else if size == 7 { 2 } else { 0 }) + (match mark.0 { 12 => 1u64, 13 | 14 => 2, _ => 0 })
+    let end = 5 + more + extra
+    if b.len() <= end || crc8(b[0..end]) != b[end] { return .None }
+    for k in 0..more { number = (number << 6) | (b[5 + k].to_u64() & 0x3F) }
+    let samples: u64 = match size {
+        0 => { return .None }
+        1 => 192
+        2 | 3 | 4 | 5 => 144u64 << size.to_u64()
+        6 => b[5 + more].to_u64() + 1
+        7 => ownplayer.chunks.u16_at(b, 5 + more, .Big) + 1
+        _ => 1u64 << size.to_u64()
+    }
+    .Some((if block == 0 { number } else { number * block }, samples))
+}
+
+priv fn crc8(b: [u8]) -> u8 {
+    let c: u32 = 0
+    for x in b {
+        c ^= x.to_u32()
+        for _ in 0..8u64 { c = if c & 0x80 != 0 { ((c << 1) ^ 0x07) & 0xFF } else { c << 1 } }
+    }
+    c.to_u8()
+}
+
+/// Decodes the next frame into `pcm`, as packed little-endian samples, and returns the sample it starts with.
+/// What is damaged comes as silence. `.None` at the end.
+pub fn Stream.read(mut s: Stream, mut pcm: Vec<u8>) -> Option<u64> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let start = s.next
+    while s.next < s.total {
+        let .Some(h) = s.find(s.at, s.end)? else { return .Some(s.silence(s.total, mut pcm)) }
+        s.at = h.at
+        if h.start > s.next { return .Some(s.silence(h.start, mut pcm)) }
+        if h.start == s.next && s.decode(h, mut pcm)? { return .Some(start) }
+        // Not a frame after all, or a broken one.
+        s.at = h.at + 2
+    }
+    .None
+}
+
+priv fn Stream.silence(mut s: Stream, until: u64, mut pcm: Vec<u8>) -> u64 {
+    let start = s.next
+    let n = std.num.min(std.num.min(until, s.total) - start, GAP)
+    pcm = Vec.filled(n * s.channels * ((s.bits + 7) / 8), 0)
+    s.next += n
+    start
+}
+
+/// Decodes the frame `h`. It ends where the header of the one that has to follow begins.
+priv fn Stream.decode(mut s: Stream, h: Head, mut pcm: Vec<u8>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let from = h.at + 2
+    let limit = std.num.min(h.at + s.longest, s.end)
+    let after = h.start + h.samples
+    loop {
+        let end = match s.find(from, limit)? {
+            .Some(n) => { from = n.at + 2; if n.start != after { continue }; n.at }
+            .None => if limit == s.end { s.end } else { return false }
+        }
+        let packet = s.bytes(h.at, end - h.at)?.to_vec()
+        if (try s.decoder.decode_frame_into(packet, mut pcm)) is .Ok(_) {
+            s.at = end
+            s.next = after
+            return true
+        }
+        if end == s.end { return false }
+    }
+}
+
+/// Moves to the frame that holds `sample`, or one a little before it.
+pub fn Stream.seek(mut s: Stream, sample: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let low = Head { at: s.first, start: 0, samples: 0 }
+    let (high, high_start) = (s.end, s.total)
+    for turn in 0..48u64 {
+        if high - low.at <= NEAR || high_start <= low.start { break }
+        // A guess from how far the sample is lands close. Halving makes sure that it ends.
+        let share = if turn % 3 == 2 { 0.5 } else { (sample - low.start).to_f64() / (high_start - low.start).to_f64() }
+        let guess = low.at + ((high - low.at).to_f64() * std.num.clamp(share, 0.0, 1.0)).to_u64()
+        let from = std.num.max(guess.saturating_sub(NEAR / 4), low.at + 2)
+        match s.find(from, high)? {
+            .Some(h) => if h.start > sample { high = from; high_start = h.start } else if h.at > low.at && h.start >= low.start {
+                let near = sample - h.start <= 2 * h.samples
+                low = h
+                if near { break }
+            } else { break }
+            .None => high = from
+        }
+    }
+    s.at = low.at
+    s.next = low.start
+}

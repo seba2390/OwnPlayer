@@ -1,0 +1,25 @@
+namespace ownplayer.genres
+
+fn key(name: str) -> str { picture_for(name).0.key }
+
+test "the longest word that fits picks the picture, and whole words only" {
+    assert key("Rock") == "rock" && key("Synth Pop") == "synth" && key("Punk Rock") == "punk" && key("Hip-Hop/Rap") == "hiphop"
+    assert key("Soul, R&B") == "soul" && key("Alternative Rock") == "indie" && key("Trapeze") == PLAIN && key("Popular") == PLAIN
+}
+
+test "a genre without a picture keeps one colour, and songs without a genre stay grey" {
+    let (p, color) = picture_for("Zeuhl")
+    assert p.key == PLAIN && color == picture_for("zeuhl").1 && color != p.color
+    let (none, grey) = picture_for("No genre")
+    assert none.key == PLAIN && grey == none.color
+}
+
+test "every picture paints something on its colour" {
+    for p in ALL {
+        let i = ownplayer.drawing.paint(p.shapes, p.color, 110)
+        assert i.w == 110 && i.h == 70 && i.pixels.len() == 110 * 70 * 4
+        let other: u64 = 0
+        for n in 0..(110 * 70u64) { if i.pixels[n * 4].to_u32() != p.color >> 16 { other += 1 } }
+        assert other > 100
+    }
+}

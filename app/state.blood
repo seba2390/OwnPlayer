@@ -1,0 +1,247 @@
+/// What the window shows and which actions there are. Nothing here draws or decodes.
+namespace ownplayer.app
+
+@derive(Copy, Eq, Show)
+pub enum Page { Home, Found, Songs, Artists, Albums, Explore, Map, Favorites, Added, Played, Queue, Genre, Year, Playlist, Most, Gaps, Story, Info, Settings, Player }
+
+/// A page, and what is open on it: an artist, album, genre, year or playlist by its key.
+@derive(Eq, Show)
+pub struct Place {
+    pub page: Page
+    pub open: str = ""
+    /// What was searched for on it.
+    pub query: str = ""
+    /// How far its list was scrolled, for coming back.
+    pub scroll: i64 = 0
+}
+
+/// Whether it shows a table of songs.
+pub fn Place.is_table(p: Place) -> bool {
+    match p.page {
+        .Home | .Found | .Explore | .Map | .Story | .Info | .Settings | .Player => false
+        .Artists | .Albums => !p.open.is_empty()
+        _ => true
+    }
+}
+
+/// Whether it shows every album or artist.
+pub fn Place.is_shelf(p: Place) -> bool { (p.page is .Artists || p.page is .Albums) && p.open.is_empty() }
+
+@derive(Copy, Eq, Show)
+pub enum Tab { General, Appearance, Sound, Library, Online, About }
+
+@derive(Copy, Eq, Show)
+pub enum Sort { Title, Artist, Album }
+
+@derive(Copy, Eq, Show)
+pub enum AlbumSort { Title, Artist, Newest, Added }
+
+pub enum Msg {
+    Opening { step: OpeningStep }
+    /// Feeds the sound card and collects finished work.
+    Tick
+    Resize { w: f32, h: f32 }
+    Show { page: Page }
+    Open { page: Page, key: str }
+    Back
+    Forward
+    ShowTab { tab: Tab }
+    Search { text: str }
+    FocusSearch
+    SortBy { sort: Sort }
+    SortAlbums
+    /// Covers side by side, or a plain list.
+    Tiles { on: bool }
+    Scroll { dy: f32 }
+    /// A click on a row; a second one soon after plays it.
+    Pick { row: u64 }
+    PlayRow { row: u64 }
+    Move { by: i64 }
+    PlaySelected
+    /// Plays every song shown.
+    PlayAll { shuffle: bool }
+    ShuffleLibrary
+    PlayAlbum { key: str, shuffle: bool }
+    /// Plays one song and nothing after it, from outside a list.
+    PlaySong { id: str }
+    Favorite { id: str }
+    Enqueue { id: str }
+    Unqueue { row: u64 }
+    Toggle
+    Next
+    Previous
+    /// Dragging the seek bar. The sound moves when it is let go.
+    Seek { ratio: f32, done: bool }
+    Volume { ratio: f32, done: bool }
+    Balance { ratio: f32, done: bool }
+    Mute
+    Shuffle
+    Repeat
+    AddFolder
+    TypeFolder { text: str }
+    ConfirmFolder
+    CancelFolder
+    /// Asks before `RemoveFolder` takes a folder's songs out of the library.
+    AskRemove { path: str }
+    KeepFolder
+    RemoveFolder
+    Rescan
+    Paint { theme: str }
+    Setting { step: SettingStep }
+    Equalize { step: Tuning }
+    List { step: ListStep }
+    Online { step: OnlineStep }
+    Dismiss
+    /// Plays through the device with this name, or through the system's default.
+    Output { name: str }
+    /// Brings in the library of the first OwnPlayer. `main` reads it.
+    BringIn
+    Dance { style: Dance }
+    /// Shows what is next in place of the lyrics, or the lyrics again.
+    UpNext
+    /// Plays the song at this place in the queue.
+    Jump { at: u64 }
+    /// Anything on the sound map or in Similar songs.
+    Map { msg: MapMsg }
+}
+
+const DOUBLE_CLICK_NS: u64 = 450_000_000
+
+pub struct App {
+    pub tracks: Vec<ownplayer.track.Track> = []
+    pub folders: Vec<str> = []
+    pub player: ownplayer.player.Player = ownplayer.player.Player.new()
+    pub at: Place = Place { page: .Home }
+    pub back: Vec<Place> = []
+    pub ahead: Vec<Place> = []
+    pub tab: Tab = .General
+    pub sort: Sort = .Title
+    pub album_sort: AlbumSort = .Title
+    pub tiles: bool = true
+    pub query: str = ""
+    /// What the search found in the whole library, while its page shows.
+    pub found: ownplayer.search.Found = ownplayer.search.Found {}
+    /// The library in groups. Rebuilt whenever it changes.
+    pub artists: Vec<ownplayer.browse.Group> = []
+    pub albums: Vec<ownplayer.browse.Group> = []
+    pub genres: Vec<ownplayer.browse.Group> = []
+    pub years: Vec<ownplayer.browse.Group> = []
+    /// Indexes into `tracks`, in the order shown.
+    pub shown: Vec<u64> = []
+    /// On the queue page, each row's place in the queue; on a playlist, each row's place in it. They
+    /// differ from the row once a song leaves the library.
+    pub places: Vec<u64> = []
+    /// On a shelf, indexes into `albums` or `artists`, in the order shown.
+    pub cards: Vec<u64> = []
+    pub list: ui.VList = rows_of(0, 0.0, ROW_H)
+    pub selected: Option<u64> = .None
+    pub theme: ownplayer.themes.Theme = ownplayer.themes.find("")
+    pub w: f32 = 1280.0
+    pub h: f32 = 800.0
+    /// Files read and files to read, while a scan runs.
+    pub scanning: Option<(u64, u64)> = .None
+    pub error: Option<str> = .None
+    /// The path being typed, where there is no system folder dialog.
+    pub typing: Option<str> = .None
+    /// The folder that was asked to be removed.
+    pub leaving: Option<str> = .None
+    pub prefs: Prefs = Prefs {}
+    pub computer: Computer = Computer {}
+    /// What the settings asked whether to do away with, and how much there is of it.
+    pub doomed: Option<Doomed> = .None
+    pub kept: Kept = Kept {}
+    /// The folder that has the library, which `main` fills in, and whether to show it.
+    pub home: str = ""
+    pub reveal: bool = false
+    /// The page that was last written down for the next start.
+    left: Place = Place { page: .Home }
+    /// Where the seek bar is being held.
+    pub scrub: Option<f32> = .None
+    pub position_ms: u64 = 0
+    /// How loud each part of the loaded song is, from 0 to 1.
+    pub wave: Vec<f32> = []
+    pub presets: ownplayer.presets.Presets = ownplayer.presets.Presets {}
+    /// The name being typed for a new preset.
+    pub naming: Option<str> = .None
+    /// The time in seconds since 1970, as of the last tick.
+    pub now: u64 = 0
+    pub lists: Lists = Lists {}
+    pub glance: Glance = Glance {}
+    /// Ticks to go before an idle window slows down.
+    awake: u64 = AWAKE
+    pub online: Online = Online {}
+    /// The devices there are, looked up while they show, and the chosen one. "" is the system's default.
+    pub outputs: Vec<str> = []
+    pub output: str = ""
+    looked: u64 = 0
+    /// The databases of the first OwnPlayer on this computer, and what was brought in from them.
+    pub earlier: Vec<str> = []
+    pub brought: str = ""
+    pub dance: Dance = .Off
+    /// The visualizer to show when it is turned on again.
+    pub last_dance: Dance = .Halo
+    /// How strong each pitch is in what is heard, while the visualizer shows.
+    pub levels: Vec<f32> = []
+    pub next_open: bool = false
+    /// The dots of the opening screen.
+    pub ripples: ownplayer.ripples.Field = ownplayer.ripples.Field {}
+    pub covers: Covers = Covers {}
+    pub map: SoundMap = SoundMap {}
+    by_id: Map<str, u64> = Map.new()
+    /// For each track, the place of its album in `albums`.
+    on_album: Vec<u64> = []
+    last_pick: Option<(u64, u64)> = .None
+    /// Whether the listener chose the loading track, rather than the queue reaching it.
+    asked: bool = false
+    /// When the library was last put in order, so a long scan doesn't do it for every few files.
+    arranged: u64 = 0
+}
+
+/// Loads the library and the settings.
+pub fn App.open() -> App needs { sql.Db, ownplayer.output.AudioOut } fails { sql.Error } {
+    ownplayer.store.migrate()?
+    let a = App {}
+    a.tracks = ownplayer.store.tracks()?
+    a.folders = ownplayer.store.folders()?
+    a.tiles = ownplayer.store.setting("shelf")? != .Some("list")
+    a.player.volume = std.num.clamp(number("volume", 0.8)?, 0.0, 1.0)
+    a.player.balance = std.num.clamp(number("balance", 0.0)?, -1.0, 1.0)
+    a.presets = ownplayer.presets.load()?
+    a.output = ownplayer.store.setting("output")? ?? ""
+    ownplayer.output.AudioOut.choose(a.output)
+    a.last_dance = match dance_from(ownplayer.store.setting("visualizer")? ?? "") { .Off => .Halo, d => d }
+    a.player.equalizer = a.presets.now
+    a.lists.all = ownplayer.playlists.load()?
+    a.open_online()?
+    a.open_prefs()?
+    a.return_there()?
+    a.look()
+    a
+}
+
+priv fn number(key: str, otherwise: f32) -> f32 needs { sql.Db } fails { sql.Error } {
+    let n = (std.num.parse_f64(ownplayer.store.setting(key)? ?? "") ?? otherwise.to_f64()).to_f32()
+    if std.f32.is_finite(n) { n } else { otherwise }
+}
+
+/// The track with this id, if it is still in the library.
+pub fn App.track(a: App, id: str) -> Option<ownplayer.track.Track> {
+    match a.place_of(id) { .Some(i) => .Some(a.tracks[i].clone()), .None => .None }
+}
+
+/// Where the track with this id is in `tracks`.
+fn App.place_of(a: App, id: str) -> Option<u64> { (try a.by_id.get(id)).ok() }
+
+pub fn App.playing_id(a: App) -> Option<str> { a.player.queue.current() }
+
+/// How long the window goes on looking for finished work after the last action, in ticks.
+const AWAKE: u64 = 8
+
+/// Milliseconds until the next look at the player and at finished work. Every look draws the window, so an
+/// idle one hardly looks.
+pub fn App.tempo(a: App) -> i64 {
+    if a.is_flowing() || (a.is_opening() && !a.ripples.is_alone()) { 16 } else if a.is_opening() { 33 } else if a.is_dancing() { 30 } else if a.player.playing { 50 } else if a.awake > 0 || a.is_busy() || !a.covers.asked.is_empty() { 120 } else { 1_000 }
+}
+
+/// Whether a worker still has something to do.
+pub fn App.is_busy(a: App) -> bool { a.scanning is .Some(_) || a.player.loading is .Some(_) || a.map.is_busy() || a.online.is_busy() }

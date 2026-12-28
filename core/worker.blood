@@ -1,0 +1,99 @@
+/// Work that takes too long for the window's thread: getting a track ready and scanning folders. Each has
+/// its own channel, so a long scan never holds up the next song.
+namespace ownplayer.worker
+
+pub struct DecodeJob { pub id: str, pub path: str }
+
+pub struct ScanJob {
+    pub folders: Vec<str>
+    /// The library as stored: id, path, size. A file whose size hasn't changed isn't read again.
+    pub known: Vec<(str, str, u64)>
+}
+
+pub enum News {
+    Decoded { id: str, tape: ownplayer.tape.Tape }
+    /// How loud each part of the song is. It follows once the song can already be heard.
+    Wave { id: str, parts: Vec<f32> }
+    DecodeFailed { id: str, why: str }
+    /// `pictured` are the songs that come with a cover, in the file or beside it.
+    Tracks { tracks: Vec<ownplayer.track.Track>, pictured: Vec<str>, done: u64, total: u64 }
+    /// From the workers behind the sound map.
+    Sound { news: ownplayer.listen.News }
+    /// `unread` are the folders that could not be listed.
+    ScanEnded { found: u64, unread: Vec<str>, gone: ownplayer.scan.Reconciled }
+    Online { item: ownplayer.online.worker.Found }
+}
+
+/// Files read at once, and so how often a scan reports back.
+const BATCH: u64 = 24
+
+/// Runs until `jobs` closes. Only the newest waiting job matters: skipping past five songs decodes one.
+pub fn decoder(jobs: std.sync.Channel<DecodeJob>, news: std.sync.Channel<News>) needs { std.sys.Fs, ownplayer.media.Foreign } {
+    loop {
+        let .Ok(first) = try jobs.recv() else { return }
+        let job = first
+        while move jobs.try_recv() is .Ok(newer) { job = newer }
+        let path = ""
+        let sent = match move (try ownplayer.media.open(job.path)) {
+            .Ok(tape) => { path = tape.path.clone(); news.send(.Decoded { id: job.id.clone(), tape }) }
+            .Err(e) => news.send(.DecodeFailed { id: job.id.clone(), why: e.message() })
+        }
+        if sent is .Err(_) { return }
+        if !path.is_empty() { draw(job.id, path, jobs, news) }
+    }
+}
+
+/// Listens through the file at `path` for the picture of its loudness, unless another song is asked for.
+priv fn draw(id: str, path: str, jobs: std.sync.Channel<DecodeJob>, news: std.sync.Channel<News>) needs { std.sys.Fs } {
+    let .Ok(.Some(tape)) = move (try ownplayer.tape.open(path)) else { return }
+    let parts: Vec<f32> = []
+    for k in 0..ownplayer.waveform.PARTS {
+        if jobs.len() > 0 || jobs.is_closed() { return }
+        let .Ok(top) = try ownplayer.waveform.loudness(mut tape, k) else { return }
+        parts.push(top)
+    }
+    ownplayer.waveform.heights(mut parts)
+    let _ = news.send(.Wave { id: id.clone(), parts })
+}
+
+/// Runs until `jobs` closes. A job names every folder, so only the newest waiting one matters here too.
+pub fn scanner(jobs: std.sync.Channel<ScanJob>, news: std.sync.Channel<News>) needs { std.sys.Fs, std.tasks.Tasks, ownplayer.media.Foreign } {
+    loop {
+        let .Ok(first) = try jobs.recv() else { return }
+        let job = first
+        while move jobs.try_recv() is .Ok(newer) { job = newer }
+        scan(job, jobs, news)
+    }
+}
+
+priv fn scan(job: ScanJob, jobs: std.sync.Channel<ScanJob>, news: std.sync.Channel<News>) needs { std.sys.Fs, std.tasks.Tasks, ownplayer.media.Foreign } {
+    let sizes: Map<str, u64> = Map.new()
+    let rows: Vec<(str, str)> = []
+    for k in job.known {
+        let _ = sizes.insert(k.1.clone(), k.2)
+        rows.push((k.0.clone(), k.1.clone()))
+    }
+    let found = ownplayer.scan.discover(job.folders)
+    let fresh: Vec<str> = []
+    for path in found.files {
+        let size = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok()
+        if size is .Some(st) && (try sizes.get(path)).ok() == .Some(st.len) { continue }
+        fresh.push(path.clone())
+    }
+    let done: u64 = 0
+    while done < fresh.len() {
+        if jobs.is_closed() { return }
+        let end = std.num.min(done + BATCH, fresh.len())
+        let read = std.tasks.par_map(fresh.view_of()[done..end], |path: str| -> Option<(ownplayer.track.Track, bool)> {
+            let .Some(t) = ownplayer.scan.read_track(path) else { return .None }
+            .Some((t, ownplayer.extras.has_picture(path)))
+        })
+        done = end
+        let tracks: Vec<ownplayer.track.Track> = []
+        let pictured: Vec<str> = []
+        for t in move read { if move t is .Some(it) { if it.1 { pictured.push(it.0.id.clone()) }; tracks.push(it.0.clone()) } }
+        if news.send(.Tracks { tracks, pictured, done, total: fresh.len() }) is .Err(_) { return }
+    }
+    let gone = ownplayer.scan.reconcile(rows, found, job.folders)
+    let _ = news.send(.ScanEnded { found: found.files.len(), unread: found.unread.clone(), gone })
+}

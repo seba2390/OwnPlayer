@@ -1,0 +1,15 @@
+/// NOT NATIVE: trackpad pinches on macOS, from AppKit through native/pinch.c. Other systems report none.
+/// Replace with an input event of Blood's `ui` when it has one. Only `main` names this layer.
+namespace ownplayer.pinch
+
+extern service Native {
+    fn take_pinch(mut at: [f32]) -> f32 = "op_pinch_take"
+}
+
+pub layer Pinch.System: Pinch needs { Native } {
+    fn take() -> Option<Pinched> {
+        let at: [f32; 2] = [0.0, 0.0]
+        let by = Native.take_pinch(mut at)
+        if by == 1.0 { .None } else { .Some(Pinched { by, x: at[0], y: at[1] }) }
+    }
+}

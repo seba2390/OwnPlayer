@@ -1,0 +1,28 @@
+/// NOT NATIVE: the computer's language and dark mode. A Mac answers from CoreFoundation through native/system.c, a
+/// Linux desktop through `gsettings`, a separate program. Replace with Blood's `ui` when it tells the appearance.
+/// Only `main` names this layer.
+namespace ownplayer.system
+
+extern service Native {
+    fn is_dark() -> i32 = "op_system_dark"
+    fn write_language(mut into: [u8]) -> u64 = "op_system_language"
+}
+
+pub layer System.Computer: System needs { Native, std.sys.Env, std.sys.Process } {
+    fn language() -> str {
+        if !(std.os.target() is .MacOs) {
+            return first_named([std.sys.Env.var(name) ?? "" for name in ["LC_ALL", "LC_MESSAGES", "LANG"]])
+        }
+        let room: Vec<u8> = Vec.filled(64, 0u8)
+        let n = std.num.min(Native.write_language(mut room), room.len())
+        std.text.from_utf8_lossy(room[0..n])
+    }
+    fn dark() -> Option<bool> {
+        if std.os.target() is .MacOs { return .Some(Native.is_dark() == 1) }
+        let cmd = std.sys.command("gsettings")
+        for a in ["get", "org.gnome.desktop.interface", "color-scheme"] { std.sys.arg(mut cmd, a) }
+        cmd.timeout_ns = 1_000_000_000
+        let out: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+        match out { .Some(o) => is_dark_scheme(o.stdout), .None => .None }
+    }
+}

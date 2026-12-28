@@ -1,0 +1,184 @@
+/// Who a song is by. Splits credits such as "A, B & C feat. D" into artists, and gives each one name
+/// however the files spell it.
+namespace ownplayer.online.artists
+
+/// One artist of the library.
+@derive(Eq, Show)
+pub struct Artist {
+    /// The name in lowercase, which is what the library's tables are keyed by.
+    pub id: str
+    pub name: str
+    /// Names to look up online, best first. The first is `name`.
+    pub lookups: Vec<str>
+}
+
+/// Names that hold a separator but are one artist.
+const WHOLE: [str; 6] = [
+    "Grover Washington, Jr.", "The Last Artful, Dodgr", "Angus & Julia Stone", "Earth, Wind & Fire", "Tyler, The Creator", "Iron & Wine"
+]
+
+/// One artist per entry: the name to show, other spellings in files, and other names to look up.
+/// Separate several with "|".
+const ALIASES: [(str, str, str); 9] = [
+    ("Anderson.Paak", "", "Anderson .Paak")
+    ("GoldFord", "", "")
+    ("Hans Philip", "Hans Phillip", "")
+    ("KIDD", "", "Kidd (Danish rapper)")
+    ("Peter A.G.", "", "Peter A.G. Nielsen")
+    ("The Teskey Brothers", "Teskey Brothers", "")
+    ("The Last Artful, Dodgr", "The Last Artful|Dodgr", "")
+    ("The Philharmonik", "", "")
+    ("Victoria Monét", "Victoria Monet", "")
+]
+
+/// Who to look up for a song's credit. "Simon & Garfunkel" is one act, and "Elton John & Dua Lipa" is
+/// two artists. The names don't tell which, so a joint credit is one act unless its first artist is
+/// among `leads`. Otherwise "Brindle & Voss" would be given the photo of someone called Brindle.
+pub fn act(credit: str, leads: Set<str>) -> Option<Artist> {
+    let all = named(split(credit))
+    if all.is_empty() { return .None }
+    if leads.contains(all[0].id) { return .Some(all[0].clone()) }
+    let joint = named([hosts(credit)])
+    if joint.is_empty() { .None } else { .Some(joint[0].clone()) }
+}
+
+/// The artists who come first in more than one of the credits, or stand alone in one.
+pub fn leads(credits: [str]) -> Set<str> {
+    let out: Set<str> = Set.new()
+    let seen: Map<str, str> = Map.new()
+    for c in credits {
+        let all = named(split(c))
+        let joint = named([hosts(c)])
+        if all.is_empty() || joint.is_empty() { continue }
+        let (first, whole) = (all[0].id.clone(), joint[0].id.clone())
+        let before = (try seen.get(first)).ok() ?? whole
+        if first == whole || before != whole { let _ = out.insert(first.clone()) }
+        let _ = seen.insert(first, whole)
+    }
+    out
+}
+
+/// A credit without what follows a ";", which only ever separates names.
+priv fn hosts(credit: str) -> str { without_guests(credit.split(";")[0]) }
+
+/// The credit without the guests: "A (feat. B)" and "A ft. B" are "A".
+pub fn without_guests(credit: str) -> str {
+    let a = clean(credit)
+    let low = std.text.ascii_lower_str(a)
+    let end = a.len()
+    for w in ["(feat", "[feat", "(ft", "[ft", " feat. ", " feat ", " ft. ", " ft ", " featuring "] {
+        if (try low.find(w)) is .Ok(i) && i > 0 && i < end { end = i }
+    }
+    a[0..end].trim()
+}
+
+priv fn named(names: [str]) -> Vec<Artist> {
+    let out: Vec<Artist> = []
+    for raw in names {
+        let name = raw.clone()
+        let lookups: Vec<str> = []
+        for e in ALIASES {
+            if id_of(e.0) == id_of(raw) || is_one_of(raw, e.1) {
+                name = e.0.clone()
+                lookups = e.2.split("|")
+            }
+        }
+        let id = id_of(name)
+        if id.is_empty() || id == "unknown artist" || id == "various artists" || id == "va" { continue }
+        let all: Vec<str> = [name.clone()]
+        for l in lookups { ownplayer.online.text.add_unique(mut all, l) }
+        out.push(Artist { id, name, lookups: all })
+    }
+    out
+}
+
+priv fn is_one_of(name: str, list: str) -> bool {
+    for s in list.split("|") { if !s.is_empty() && id_of(s) == id_of(name) { return true } }
+    false
+}
+
+/// A name as it is shown: joined accents, plain dashes, single spaces, no space before punctuation.
+pub fn clean(name: str) -> str {
+    let out = ""
+    for c in ownplayer.online.letters.compose(name).chars() {
+        if c == '_' { out.push(" ") } else if c >= 0x2010 && c <= 0x2015 { out.push("-") } else { out.push_char(c) }
+    }
+    let tight = ""
+    for w in out.split_whitespace() {
+        let first = w.byte(0)
+        let joins = first == '.' || first == ',' || first == '!' || first == '?' || first == ':' || first == ';'
+        if !tight.is_empty() && !joins { tight.push(" ") }
+        tight.push(w)
+    }
+    tight
+}
+
+pub fn id_of(name: str) -> str { std.text.lower(clean(name)) }
+
+/// The names in a credit, in order.
+pub fn split(credit: str) -> Vec<str> {
+    let s = plain_features(clean(credit))
+    let out: Vec<str> = []
+    let part = ""
+    let i: u64 = 0
+    while i < s.len() {
+        if whole_at(s, i) is .Some(n) {
+            part.push(s[i..i + n])
+            i += n
+            let rest = s[i..s.len()].clone()
+            if std.text.lower(rest).starts_with(" with ") { put(mut out, mut part); i += 6 }
+            continue
+        }
+        let gap = separator_at(s, i)
+        if gap > 0 { put(mut out, mut part); i += gap; continue }
+        let n = s.decode_char(i).len
+        part.push(s[i..i + n])
+        i += n
+    }
+    put(mut out, mut part)
+    out
+}
+
+priv fn put(mut out: Vec<str>, mut part: str) {
+    ownplayer.online.text.add_unique(mut out, clean(part))
+    part.clear()
+}
+
+/// The length of a name from `WHOLE` that starts at `i`.
+priv fn whole_at(s: str, i: u64) -> Option<u64> {
+    if i > 0 && ownplayer.online.text.is_wordy(s.decode_char(s.char_start_before(i)).c) { return .None }
+    for w in WHOLE {
+        if i + w.len() <= s.len() && s.is_char_boundary(i + w.len()) && s[i..i + w.len()].clone().eq_ignore_ascii_case(w) { return .Some(w.len()) }
+    }
+    .None
+}
+
+/// How many bytes from `i` separate two names, or 0. `s` has single spaces.
+priv fn separator_at(s: str, i: u64) -> u64 {
+    let b = s.byte(i)
+    if b == ';' || b == ',' { return 1 }
+    if b != ' ' { return 0 }
+    let low = std.text.lower(s[i..std.num.min(s.floor_char_boundary(i + 12), s.len())].clone())
+    for w in [" & ", " feat. ", " feat ", " ft. ", " ft ", " featuring "] { if low.starts_with(w) { return w.len() } }
+    0
+}
+
+/// Turns "Song (feat. X)" into "Song feat. X".
+priv fn plain_features(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    let closing = false
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '(' || b == '[' {
+            let rest = std.text.lower(s[i + 1..s.len()].clone()).trim_start()
+            for w in ["feat. ", "feat ", "ft. ", "ft ", "featuring "] { if rest.starts_with(w) { closing = true } }
+            if closing { out.push(" "); i += 1; continue }
+        }
+        if closing && (b == ')' || b == ']') { closing = false; out.push(" "); i += 1; continue }
+        let n = s.decode_char(i).len
+        out.push(s[i..i + n])
+        i += n
+    }
+    clean(out)
+}

@@ -1,0 +1,25 @@
+namespace ownplayer.online.bio
+
+test "markup, footnotes and the link at the end go" {
+    assert short("<b>Low</b> were an American band.[1][23] Formed in Duluth &amp; loved. <a href=\"x\">Read more on Last.fm</a>. Text is available")
+        == "Low were an American band. Formed in Duluth & loved."
+}
+
+test "the stop of a short form ends no sentence" {
+    let start = "Simon & Garfunkel were an American duo whose hits, sung by many and known by nearly all, include three U.S. number ones"
+    assert fit("$start by J. Cole and St. Vincent. ${"More words follow. ".repeat(3)}", 160, 300) == "$start by J. Cole and St. Vincent."
+    assert fit("$start and ${"more ".repeat(60)}", 122, 122).ends_with("ones…")
+}
+
+test "brackets close up around what is left" { assert short("Paak ( PACK) is ( ) a singer.") == "Paak (PACK) is a singer." }
+
+test "a long text ends at a sentence, else at a word" {
+    let sentence = "This sentence has exactly as many words as it needs to be one that is long enough. "
+    let long = short("$sentence$sentence$sentence$sentence$sentence")
+    assert long.ends_with("enough.")
+    assert long.char_count() <= 280
+    let slow = short("Someone ${"and someone else ".repeat(20)}made it. $sentence$sentence")
+    assert slow.ends_with("made it.") && slow.char_count() > 280
+    let endless = "word ".repeat(100)
+    assert short(endless).ends_with("word…")
+}

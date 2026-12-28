@@ -1,0 +1,177 @@
+/// What was found online, and the details changed by hand. Kept in tables of their own, so a scan that
+/// rewrites `tracks` never touches them, and they outlive a disk that is unplugged for a while.
+namespace ownplayer.online.store
+
+pub const SCHEMA: str = """
+CREATE TABLE song_lyrics (track_id TEXT PRIMARY KEY, words TEXT NOT NULL, timed TEXT NOT NULL);
+CREATE TABLE song_gaps (track_id TEXT PRIMARY KEY, genre TEXT NOT NULL, year INTEGER NOT NULL);
+CREATE TABLE song_edits (track_id TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (track_id, field));
+CREATE TABLE pictures (key TEXT PRIMARY KEY, url TEXT NOT NULL, image BLOB NOT NULL, found_at INTEGER NOT NULL);
+CREATE TABLE artist_bios (artist_id TEXT PRIMARY KEY, text TEXT NOT NULL, page TEXT NOT NULL);
+CREATE TABLE artist_profiles (artist_id TEXT PRIMARY KEY, profile TEXT NOT NULL, stale_at INTEGER NOT NULL);
+CREATE TABLE lookups (kind TEXT NOT NULL, key TEXT NOT NULL, again_at INTEGER NOT NULL, PRIMARY KEY (kind, key));
+"""
+
+// Pictures are filed under what they show.
+
+pub fn album_key(a: ownplayer.online.albums.Album) -> str { "album:${a.key()}" }
+pub fn artist_key(id: str) -> str { "artist:$id" }
+
+pub fn picture(key: str) -> Option<Vec<u8>> needs { sql.Db } fails { sql.Error } { sql"SELECT image FROM pictures WHERE key = $key".scalar_opt<Vec<u8>>()? }
+
+pub fn save_picture(key: str, url: str, image: Vec<u8>, now: u64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO pictures(key, url, image, found_at) VALUES($key, $url, $image, $now) ON CONFLICT(key) DO UPDATE SET url = excluded.url, image = excluded.image, found_at = excluded.found_at".exec()?
+}
+
+/// The keys of every stored picture.
+pub fn pictures() -> Set<str> needs { sql.Db } fails { sql.Error } { keys(sql"SELECT key FROM pictures".query_as<KeyRow>()?) }
+
+@derive(sql.Row)
+priv struct KeyRow { key: str }
+
+priv fn keys(rows: [KeyRow]) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for r in rows { let _ = out.insert(r.key.clone()) }
+    out
+}
+
+// Lyrics
+
+@derive(sql.Row)
+priv struct WordsRow { words: str, timed: str }
+
+pub fn lyrics(track: str) -> Option<ownplayer.online.lyrics.Words> needs { sql.Db } fails { sql.Error } {
+    let row = sql"SELECT words, timed FROM song_lyrics WHERE track_id = $track".query_opt<WordsRow>()?
+    match row { .Some(r) => .Some(ownplayer.online.lyrics.Words { plain: r.words.clone(), synced: r.timed.clone() }), .None => .None }
+}
+
+pub fn save_lyrics(track: str, w: ownplayer.online.lyrics.Words) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO song_lyrics(track_id, words, timed) VALUES($track, ${w.plain}, ${w.synced}) ON CONFLICT(track_id) DO UPDATE SET words = excluded.words, timed = excluded.timed".exec()?
+}
+
+/// The songs that have lyrics.
+pub fn with_lyrics() -> Set<str> needs { sql.Db } fails { sql.Error } { keys(sql"SELECT track_id AS key FROM song_lyrics".query_as<KeyRow>()?) }
+
+// Genres and years for songs whose files don't say
+
+@derive(sql.Row)
+priv struct GapRow { track_id: str, genre: str, year: u64 }
+
+pub fn gaps() -> Map<str, (str, u64)> needs { sql.Db } fails { sql.Error } {
+    let out: Map<str, (str, u64)> = Map.new()
+    for r in move sql"SELECT track_id, genre, year FROM song_gaps".query_as<GapRow>()? { let _ = out.insert(r.track_id, (r.genre, r.year)) }
+    out
+}
+
+pub fn save_gaps(found: [(str, str, u64)]) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        for f in found {
+            let _ = tx.exec(sql"INSERT INTO song_gaps(track_id, genre, year) VALUES(${f.0}, ${f.1}, ${f.2}) ON CONFLICT(track_id) DO UPDATE SET genre = excluded.genre, year = excluded.year")?
+        }
+    }?
+}
+
+// Details changed by hand
+
+@derive(sql.Row)
+priv struct EditRow { track_id: str, field: str, value: str }
+
+pub fn edits() -> Map<str, ownplayer.edits.Edits> needs { sql.Db } fails { sql.Error } {
+    let out: Map<str, ownplayer.edits.Edits> = Map.new()
+    for r in sql"SELECT track_id, field, value FROM song_edits".query_as<EditRow>()? {
+        let .Some(f) = ownplayer.edits.from_key(r.field) else { continue }
+        let e = (try out.get(r.track_id)).ok() ?? ownplayer.edits.Edits {}
+        e.set(f, r.value)
+        let _ = out.insert(r.track_id.clone(), e)
+    }
+    out
+}
+
+/// Makes `e` the song's whole set of changes. An empty set brings back what the file says.
+pub fn save_edits(track: str, e: ownplayer.edits.Edits) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        let _ = tx.exec(sql"DELETE FROM song_edits WHERE track_id = $track")?
+        for v in e.values { let _ = tx.exec(sql"INSERT INTO song_edits(track_id, field, value) VALUES($track, ${v.0.key()}, ${v.1})")? }
+    }?
+}
+
+// Artists
+
+@derive(sql.Row)
+priv struct BioRow { text: str, page: str }
+
+pub fn bio(artist: str) -> Option<ownplayer.online.gather.Bio> needs { sql.Db } fails { sql.Error } {
+    match sql"SELECT text, page FROM artist_bios WHERE artist_id = $artist".query_opt<BioRow>()? {
+        .Some(r) => .Some(ownplayer.online.gather.Bio { text: r.text.clone(), page: r.page.clone() }), .None => .None
+    }
+}
+
+pub fn save_bio(artist: str, b: ownplayer.online.gather.Bio) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO artist_bios(artist_id, text, page) VALUES($artist, ${b.text}, ${b.page}) ON CONFLICT(artist_id) DO UPDATE SET text = excluded.text, page = excluded.page".exec()?
+}
+
+pub fn with_bio() -> Set<str> needs { sql.Db } fails { sql.Error } { keys(sql"SELECT artist_id AS key FROM artist_bios".query_as<KeyRow>()?) }
+
+@derive(sql.Row)
+priv struct ProfileRow { profile: str, stale_at: u64 }
+
+/// A stored profile, and whether it is time to ask again. One written by another version that can't be
+/// read is as good as none.
+pub fn profile(artist: str, now: u64) -> Option<(ownplayer.online.profile.Profile, bool)> needs { sql.Db } fails { sql.Error } {
+    let .Some(r) = sql"SELECT profile, stale_at FROM artist_profiles WHERE artist_id = $artist".query_opt<ProfileRow>()? else { return .None }
+    match try std.json.decode<ownplayer.online.profile.Profile>(r.profile) { .Ok(p) => .Some((p, r.stale_at <= now)), .Err(_) => .None }
+}
+
+const DAY: u64 = 86_400
+
+/// A full profile keeps for a month, one with gaps for a week, one that was cut short for an hour.
+pub fn save_profile(p: ownplayer.online.profile.Profile, cut_short: bool, now: u64) needs { sql.Db } fails { sql.Error } {
+    let stale = now + (if cut_short { 3_600u64 } else if p.is_complete() { 30 * DAY } else { 7 * DAY })
+    let text = std.json.encode(p)
+    let _ = sql"INSERT INTO artist_profiles(artist_id, profile, stale_at) VALUES(${p.id}, $text, $stale) ON CONFLICT(artist_id) DO UPDATE SET profile = excluded.profile, stale_at = excluded.stale_at".exec()?
+}
+
+/// The artists whose profile is fresh.
+pub fn with_profile(now: u64) -> Set<str> needs { sql.Db } fails { sql.Error } { keys(sql"SELECT artist_id AS key FROM artist_profiles WHERE stale_at > $now".query_as<KeyRow>()?) }
+
+/// The songs whose lyrics have a time for every word, which is written `<00:12.340>`.
+pub fn with_word_times() -> Set<str> needs { sql.Db } fails { sql.Error } { keys(sql"SELECT track_id AS key FROM song_lyrics WHERE timed LIKE '%<__:__.%'".query_as<KeyRow>()?) }
+
+// What was looked for and not found
+
+/// How long to leave it before looking again.
+const MISSED: u64 = 30 * DAY
+
+pub fn miss(kind: str, key: str, now: u64) needs { sql.Db } fails { sql.Error } {
+    let again = now + MISSED
+    let _ = sql"INSERT INTO lookups(kind, key, again_at) VALUES($kind, $key, $again) ON CONFLICT(kind, key) DO UPDATE SET again_at = excluded.again_at".exec()?
+}
+
+/// What isn't worth looking for yet.
+pub fn missed(kind: str, now: u64) -> Set<str> needs { sql.Db } fails { sql.Error } { keys(sql"SELECT key FROM lookups WHERE kind = $kind AND again_at > $now".query_as<KeyRow>()?) }
+
+/// Forgets every miss, for looking again on request.
+pub fn forget_misses() needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM lookups".exec()? }
+
+// Making room
+
+@derive(sql.Row)
+priv struct Weight { bytes: u64 }
+
+/// How many bytes the pictures take, and the lyrics, biographies and profiles.
+pub fn weight() -> (u64, u64) needs { sql.Db } fails { sql.Error } {
+    let pictures = sql"SELECT COALESCE(SUM(length(image)), 0) AS bytes FROM pictures".query_one<Weight>()?.bytes
+    let words = sql"SELECT COALESCE(SUM(length(words) + length(timed)), 0) AS bytes FROM song_lyrics".query_one<Weight>()?.bytes
+    let bios = sql"SELECT COALESCE(SUM(length(text)), 0) AS bytes FROM artist_bios".query_one<Weight>()?.bytes
+    let profiles = sql"SELECT COALESCE(SUM(length(profile)), 0) AS bytes FROM artist_profiles".query_one<Weight>()?.bytes
+    (pictures, words + bios + profiles)
+}
+
+pub fn clear_pictures() needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM pictures".exec()? }
+
+/// Forgets lyrics, biographies and profiles. What the listener typed is among the edits and stays.
+pub fn clear_texts() needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM song_lyrics".exec()?
+    let _ = sql"DELETE FROM artist_bios".exec()?
+    let _ = sql"DELETE FROM artist_profiles".exec()?
+}

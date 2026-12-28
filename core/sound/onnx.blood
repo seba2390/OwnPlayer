@@ -1,0 +1,104 @@
+/// Reads the stored numbers out of an ONNX model file. It knows only the few protobuf fields that hold
+/// them, not the operations: the network that uses them is written out in Blood, in core/clmr.blood.
+namespace ownplayer.onnx
+
+@derive(Copy, Eq, Show)
+pub struct Damaged { pub at: u64 }
+
+pub struct Tensor { pub name: str, pub dims: Vec<u64>, pub values: Vec<f32> }
+
+/// Field numbers from onnx.proto.
+const MODEL_GRAPH: u64 = 7
+const GRAPH_INITIALIZER: u64 = 5
+const TENSOR_DIMS: u64 = 1
+const TENSOR_TYPE: u64 = 2
+const TENSOR_NAME: u64 = 8
+const TENSOR_RAW: u64 = 9
+const FLOAT: u64 = 1
+
+/// One protobuf field: a number, or the span of its bytes.
+@derive(Copy)
+priv struct Field { number: u64, value: u64, from: u64, to: u64 }
+
+/// Every stored float tensor, in file order.
+pub fn tensors(file: [u8]) -> Vec<Tensor> fails { Damaged } {
+    let out: Vec<Tensor> = []
+    let at: u64 = 0
+    while at < file.len() {
+        let f = field(file, mut at, file.len())?
+        if f.number != MODEL_GRAPH { continue }
+        let inner = f.from
+        while inner < f.to {
+            let g = field(file, mut inner, f.to)?
+            if g.number != GRAPH_INITIALIZER { continue }
+            if tensor(file, g.from, g.to)? is .Some(t) { out.push(move t) }
+        }
+    }
+    out
+}
+
+priv fn tensor(file: [u8], from: u64, to: u64) -> Option<Tensor> fails { Damaged } {
+    let t = Tensor { name: "", dims: [], values: [] }
+    let kind: u64 = 0
+    let at = from
+    while at < to {
+        let f = field(file, mut at, to)?
+        if f.number == TENSOR_DIMS {
+            // Written one by one or packed together, depending on the exporter.
+            if f.to == f.from { t.dims.push(f.value) }
+            let p = f.from
+            while p < f.to { t.dims.push(varint(file, mut p, f.to)?) }
+        } else if f.number == TENSOR_TYPE {
+            kind = f.value
+        } else if f.number == TENSOR_NAME {
+            t.name = std.text.from_utf8_slice(file[f.from..f.to]) ?? ""
+        } else if f.number == TENSOR_RAW {
+            t.values = floats(file[f.from..f.to])
+        }
+    }
+    if kind == FLOAT { .Some(move t) } else { .None }
+}
+
+/// Little-endian 32-bit floats. Bytes left over at the end are ignored.
+pub fn floats(b: [u8]) -> Vec<f32> {
+    let n = b.len() / 4
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let k = i * 4
+        let bits = b[k].to_u32() | (b[k + 1].to_u32() << 8) | (b[k + 2].to_u32() << 16) | (b[k + 3].to_u32() << 24)
+        out.push(std.f32.from_bits(bits))
+    }
+    out
+}
+
+priv fn field(b: [u8], mut at: u64, end: u64) -> Field fails { Damaged } {
+    let start = at
+    let key = varint(b, mut at, end)?
+    let f = Field { number: key >> 3, value: 0, from: at, to: at }
+    let wire = key & 7
+    if wire == 0 {
+        f.value = varint(b, mut at, end)?
+        f.from = at
+        f.to = at
+        return f
+    }
+    let len = match wire { 1 => 8, 2 => varint(b, mut at, end)?, 5 => 4, _ => fail Damaged { at: start } }
+    if len > end - at { fail Damaged { at: start } }
+    f.from = at
+    f.to = at + len
+    at += len
+    f
+}
+
+priv fn varint(b: [u8], mut at: u64, end: u64) -> u64 fails { Damaged } {
+    let out: u64 = 0
+    let shift: u64 = 0
+    while at < end && shift < 63 {
+        let byte = b[at].to_u64()
+        at += 1
+        out |= (byte & 127) << shift
+        if byte < 128 { return out }
+        shift += 7
+    }
+    fail Damaged { at }
+}

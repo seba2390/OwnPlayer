@@ -1,0 +1,72 @@
+/// Short biographies out of what the sources send.
+namespace ownplayer.online.bio
+
+const LONGEST: u64 = 280
+const SHORTEST: u64 = 90
+/// A sentence that goes on past `LONGEST` may finish within this many.
+const STRETCH: u64 = 480
+
+/// A few whole sentences of at most 280 characters, without markup, footnote numbers or "read more" links.
+pub fn short(raw: str) -> str {
+    let s = tidy(raw)
+    let low = std.text.lower(s)
+    for end in ["read more on last.fm", "(read more"] {
+        if low.len() == s.len() && (try low.find_from(end, 0)) is .Ok(i) { s = s[0..i].trim() }
+    }
+    fit(s, LONGEST, STRETCH)
+}
+
+/// Whole sentences of `s` within `most` characters. When that leaves too little, a sentence may finish
+/// within `stretch`, and else the text ends at a word with "…".
+pub fn fit(s: str, most: u64, stretch: u64) -> str {
+    if s.char_count() <= most { return s.clone() }
+    let cut = ownplayer.online.text.first(s, most)
+    let end: u64 = 0
+    while sentence_end(cut, end) is .Some(i) { end = i }
+    if cut[0..end].char_count() >= SHORTEST { return cut[0..end].clone() }
+    let more = ownplayer.online.text.first(s, stretch)
+    if sentence_end(more, std.num.max(end, cut.len() - 1)) is .Some(i) { return more[0..i].clone() }
+    if more.len() == s.len() { return s.clone() }
+    let word = (try cut.rfind(" ")).ok() ?? cut.len()
+    "${cut[0..word].trim_end()}…"
+}
+
+const SHORT_FORMS: str = "mr|mrs|ms|dr|st|jr|sr|feat|ft|vs|no|vol|ca|approx"
+
+/// Where the first sentence that ends after `from` ends, just past its full stop. The stops in "U.S. tour",
+/// "J. Cole" and "St. Vincent" end nothing.
+priv fn sentence_end(s: str, from: u64) -> Option<u64> {
+    let at = from
+    while (try s.find_from(". ", at)) is .Ok(i) {
+        at = i + 1
+        let word = std.text.lower(s[(if (try s[0..i].rfind(" ")) is .Ok(gap) { gap + 1 } else { 0 })..i].clone())
+        if word.char_count() == 1 || word.contains(".") { continue }
+        let short_form = false
+        for f in SHORT_FORMS.split("|") { if word == f { short_form = true } }
+        if !short_form { return .Some(at) }
+    }
+    .None
+}
+
+/// The text without HTML tags and footnote numbers, on one line.
+pub fn tidy(raw: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < raw.len() {
+        let b = raw.byte(i)
+        if b == '<' && (try raw.find_from(">", i)) is .Ok(end) { out.push(" "); i = end + 1; continue }
+        if b == '[' && footnote(raw, i) is .Some(end) { i = end; continue }
+        let n = raw.decode_char(i).len
+        out.push(raw[i..i + n])
+        i += n
+    }
+    // Taking out how a name is pronounced leaves its brackets behind.
+    ownplayer.online.text.squeeze(ownplayer.online.text.unescape(out)).replace("( ", "(").replace(" )", ")").replace("() ", "")
+}
+
+/// Where "[12]" ends when one starts at `i`.
+priv fn footnote(s: str, i: u64) -> Option<u64> {
+    let j = i + 1
+    while j < s.len() && s.byte(j) >= '0' && s.byte(j) <= '9' { j += 1 }
+    if j > i + 1 && j < s.len() && s.byte(j) == ']' { .Some(j + 1) } else { .None }
+}

@@ -1,0 +1,131 @@
+/// The play queue. Playing a track from a
+/// list queues that whole list, the first manual add replaces it with an explicit queue, and moving
+/// on removes the finished track. It remembers those, so "previous" goes back to them.
+namespace ownplayer.queue
+
+@derive(Copy, Eq, Show)
+pub enum Repeat { Off, All, One }
+
+/// Track ids in play order, and which one is current.
+@derive(Eq, Show)
+pub struct Queue {
+    pub ids: Vec<str> = []
+    pub at: Option<u64> = .None
+    pub explicit: bool = false
+    pub repeat: Repeat = .Off
+    pub shuffle: bool = false
+    /// Tracks that were moved on from, the latest last.
+    past: Vec<str> = []
+}
+
+/// How many finished tracks "previous" can go back to.
+const PAST: u64 = 100
+
+/// What the player should do after a queue change.
+@derive(Copy, Eq, Show)
+pub enum Step {
+    /// Load and play the current track from its start.
+    Play
+    /// Keep the current track and go back to its start.
+    Rewind
+    /// Nothing is left to play.
+    Stop
+    Keep
+}
+
+/// Past this point, "previous" restarts the track instead of leaving it.
+pub const RESTART_AFTER_MS: u64 = 3000
+
+pub fn Queue.current(q: Queue) -> Option<str> {
+    let .Some(i) = q.at else { return .None }
+    q.ids.get_cloned(i)
+}
+
+pub fn Queue.play_from(mut q: Queue, ids: Vec<str>, index: u64) -> Step {
+    if index >= ids.len() { return .Keep }
+    q.ids = ids.clone()
+    q.at = .Some(index)
+    q.explicit = false
+    q.past = []
+    .Play
+}
+
+pub fn Queue.add(mut q: Queue, id: str) {
+    if !q.explicit {
+        let kept: Vec<str> = []
+        if q.current() is .Some(cur) { kept.push(cur) }
+        let same = kept.len() == 1 && kept[0] == id
+        q.at = if kept.is_empty() { .None } else { .Some(0) }
+        q.ids = move kept
+        q.explicit = true
+        if same { return }
+    }
+    q.ids.push(id.clone())
+    if q.at is .None { q.at = .Some(0) }
+}
+
+pub fn Queue.remove(mut q: Queue, index: u64) -> Step {
+    if index >= q.ids.len() { return .Keep }
+    let _ = q.ids.remove(index) ?? ""
+    let cur = q.at.unwrap_or(0)
+    if q.ids.is_empty() {
+        q.at = .None
+        q.explicit = false
+        .Stop
+    } else if index < cur {
+        q.at = .Some(cur - 1)
+        .Keep
+    } else if index == cur {
+        q.at = .Some(std.num.min(cur, q.ids.len() - 1))
+        .Play
+    } else { .Keep }
+}
+
+pub fn Queue.previous(mut q: Queue, position_ms: u64) -> Step {
+    let .Some(i) = q.at else { return .Keep }
+    if position_ms > RESTART_AFTER_MS { return .Rewind }
+    if move (try q.past.pop()) is .Ok(id) { let _ = try q.ids.insert(i, id); return .Play }
+    if i > 0 { q.at = .Some(i - 1); return .Play }
+    if q.repeat is .All { q.at = .Some(q.ids.len() - 1); return .Play }
+    .Rewind
+}
+
+/// Drops the current track and moves to the one after it. `roll` picks the track when shuffling.
+pub fn Queue.next(mut q: Queue, roll: u64) -> Step {
+    if q.ids.is_empty() { return .Stop }
+    let i = q.at.unwrap_or(0)
+    if q.ids.get_cloned(i) is .Some(id) { q.past.push(id) }
+    if q.past.len() > PAST { let _ = try q.past.remove(0) }
+    q.step_past(i, roll)
+}
+
+/// Drops the track at `i` and moves to the one after it.
+priv fn Queue.step_past(mut q: Queue, i: u64, roll: u64) -> Step {
+    let _ = q.ids.remove(i) ?? ""
+    let left = q.ids.len()
+    if left == 0 {
+        q.at = .None
+        q.explicit = false
+        return .Stop
+    }
+    q.at = .Some(if q.shuffle && left > 1 { roll % left } else if i >= left { 0 } else { i })
+    .Play
+}
+
+/// The current track played to its end. One replays the track, and All puts it back at the end of the queue.
+pub fn Queue.finished(mut q: Queue, roll: u64) -> Step {
+    match q.repeat {
+        .One => if q.at is .Some(_) { .Play } else { .Stop }
+        .All => {
+            let .Some(id) = q.current() else { return .Stop }
+            if q.ids.len() == 1 { return .Play }
+            q.ids.push(id)
+            q.step_past(q.at ?? 0, roll)
+        }
+        .Off => q.next(roll)
+    }
+}
+
+pub fn Queue.cycle_repeat(mut q: Queue) {
+    q.repeat = match q.repeat { .Off => .All, .All => .One, .One => .Off }
+}

@@ -1,0 +1,82 @@
+/// `--measure`: how long the slow parts take on this machine, with the library as it is. Changes nothing.
+namespace ownplayer
+
+/// The time since `from`, for reading.
+priv fn since(from: u64) -> str needs { std.sys.Clock } {
+    ms(std.sys.Clock.now() - from)
+}
+
+priv fn ms(ns: u64) -> str { "${std.f64.round(ns.to_f64() / 10_000.0) / 100.0} ms" }
+
+/// `folder` is read anew, without keeping anything. `began` is when the library started to open.
+fn measure(app: ownplayer.app.App, folder: Option<str>, began: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, ownplayer.media.Foreign, ownplayer.output.AudioOut } {
+    say("Opening a library of ${app.tracks.len()} songs: ${since(began)}")
+    for q in ["a", "love", "the blue", "zzzz"] {
+        let from = std.sys.Clock.now()
+        let songs = ownplayer.search.find(app.tracks, app.artists, app.albums, q).songs.len()
+        say("Searching for \"$q\", $songs songs shown: ${since(from)}")
+    }
+    let .Some(dir) = folder else { try_songs(app.tracks); return 0 }
+    let from = std.sys.Clock.now()
+    let files = ownplayer.scan.discover([dir.clone()]).files
+    say("Finding ${files.len()} files: ${since(from)}")
+    let from_tags = std.sys.Clock.now()
+    let read = std.tasks.par_map(files.view_of(), |path: str| -> Option<ownplayer.track.Track> { ownplayer.scan.read_track(path) })
+    let songs: Vec<ownplayer.track.Track> = []
+    for t in move read { if move t is .Some(track) { songs.push(track) } }
+    say("Reading the tags of ${songs.len()} songs: ${since(from_tags)}")
+    try_songs(songs)
+    0
+}
+
+/// How long the first song of each format takes from pressing play to being heard, and how long jumps in it take.
+priv fn try_songs(songs: [ownplayer.track.Track]) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, ownplayer.media.Foreign, ownplayer.output.AudioOut } {
+    let seen: Set<str> = Set.new()
+    for t in songs {
+        // Anything shorter says little.
+        if t.duration_ms < 45_000 || !seen.insert(t.format.clone()) { continue }
+        for turn in ["first", "second"] {
+            try { try_song(t, turn)? } catch {
+                ownplayer.media.Error.Unreadable { detail } => { say("${t.format}: $detail"); break }
+                ownplayer.media.Error.Unsupported { detail } => { say("${t.format}: $detail"); break }
+                ownplayer.output.Error.NoDevice | ownplayer.output.Error.Failed { .. } => { say("No sound output, so songs weren't tried. --silent does without."); return }
+            }
+        }
+    }
+}
+
+priv fn try_song(t: ownplayer.track.Track, turn: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, ownplayer.media.Foreign, ownplayer.output.AudioOut } fails { ownplayer.media.Error, ownplayer.output.Error } {
+    let p = ownplayer.player.Player.new()
+    p.volume = 0.0
+    let _ = p.queue.play_from([t.id.clone()], 0)
+    p.loading = .Some(t.id.clone())
+    // The first opening of the sound card isn't the song's doing.
+    ownplayer.output.AudioOut.open(44_100)?
+    let from = std.sys.Clock.now()
+    let song = ownplayer.media.open(t.path)?
+    let _ = p.loaded(t.id, move song)?
+    say("${t.format}, ${ownplayer.track.format_duration(t.duration_ms)} long, $turn time: heard after ${since(from)}")
+    if turn == "first" { return }
+    let line = "  jumps:"
+    for place in [("at once to the middle", 0.5f64), ("near the end", 0.95), ("back", 0.1)] {
+        let start = std.sys.Clock.now()
+        p.seek((p.duration_ms().to_f64() * place.1).to_u64())?
+        line.push(" ${place.0} ${since(start)},")
+        std.sys.Clock.sleep(std.time.millis(200))
+        let _ = p.pump()
+    }
+    let worst: u64 = 0
+    let began = std.sys.Clock.now()
+    for k in 0..JUMPS {
+        let start = std.sys.Clock.now()
+        // All over the song, in no order.
+        p.seek(p.duration_ms() * (k * 37 % JUMPS) / JUMPS)?
+        worst = std.num.max(worst, std.sys.Clock.now() - start)
+    }
+    let all = std.sys.Clock.now() - began
+    say("$line $JUMPS in a row ${ms(all / JUMPS)} each and ${ms(worst)} at worst")
+    ownplayer.output.AudioOut.close()
+}
+
+/// Quick jumps in a row.
+const JUMPS: u64 = 50

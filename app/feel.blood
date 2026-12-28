@@ -1,0 +1,79 @@
+/// How everything that can be clicked answers the pointer: gently when it comes and goes, at once when it presses.
+namespace ownplayer.app
+
+/// How much of a picture is cut away while the pointer is on its card.
+const ZOOM: f32 = 0.05
+/// How strong a card with a picture is drawn while it is pressed.
+const HELD: f32 = 0.82
+/// How wide the line around such a picture is.
+const RING: f32 = 2.5
+
+/// From 0 to 1 while the pointer is on the element `key`, which is about to be opened in this place.
+fn lit(mut v: ui.View<Msg>, key: str) -> f32 {
+    let on = v.hover_within(v.scope_id().child(key))
+    v.spring(key, if on { 1.0 } else { 0.0 }, motion.SWIFT)
+}
+
+/// A line just inside the edge of a card with a picture, which comes as `over` goes from 0 to 1. The card is a stack.
+fn ring(mut v: ui.View<Msg>, color: ui.Color, radius: f32, over: f32) {
+    if over == 0.0 { return }
+    let line = v.style(ui.Style { radius, border_w: RING, border: .Some(color.with_alpha(0.8 * over)) })
+    v.row("ring", ui.Box { w: .Fill, h: .Fill, style: line }) { mut v => v.decorative() }
+}
+
+/// The look `s` of the element `key`, which takes on some of the theme's accent under the pointer and more of it while
+/// it is pressed. What is filled with the accent already goes towards the colour of its writing.
+fn feel(mut v: ui.View<Msg>, key: str, t: ownplayer.themes.Theme, s: ui.Style) -> ui.StyleId {
+    let g = lit(mut v, key)
+    felt(mut v, g, t, s)
+}
+
+/// `feel` for the row numbered `r` of a list.
+fn feel_row(mut v: ui.View<Msg>, r: u64, t: ownplayer.themes.Theme, s: ui.Style) -> ui.StyleId {
+    let on = v.hover_within(v.scope_id().index(r))
+    let g = v.spring("${r}", if on { 1.0 } else { 0.0 }, motion.SWIFT)
+    felt(mut v, g, t, s)
+}
+
+priv fn felt(mut v: ui.View<Msg>, g: f32, t: ownplayer.themes.Theme, s: ui.Style) -> ui.StyleId {
+    let rest = s.bg ?? ui.Color.clear()
+    let accent = ownplayer.themes.ink(t.accent)
+    if same(rest, accent) {
+        let ink = ownplayer.themes.ink(t.on_accent)
+        return v.style(ui.Style { bg: .Some(ui.Color.over_srgb(rest, ink, 0.12 * g)), pressed_bg: .Some(ui.Color.over_srgb(rest, ink, 0.2)), ..s })
+    }
+    let (over, held) = tints(t.dark, same(rest, ownplayer.themes.ink(t.selected)))
+    let edge: Option<ui.Color> = if s.border is .Some(line) { .Some(ui.Color.mix_srgb(line, accent, 0.55 * g)) } else { .None }
+    v.style(ui.Style { bg: .Some(tinted(t, rest, over * g)), pressed_bg: .Some(tinted(t, rest, held)), border: edge, ..s })
+}
+
+/// How much of the accent lies over something under the pointer, and while it is pressed. What is chosen has its
+/// colour already and takes less.
+pub fn tints(dark: bool, chosen: bool) -> (f32, f32) {
+    match (dark, chosen) { (false, false) => (0.1, 0.18), (false, true) => (0.05, 0.1), (true, false) => (0.14, 0.22), (true, true) => (0.07, 0.12) }
+}
+
+/// `rest` with some `accent` on it. Where nothing is filled, whatever lies below shows through.
+priv fn tinted(t: ownplayer.themes.Theme, rest: ui.Color, by: f32) -> ui.Color {
+    let accent = ownplayer.themes.ink(t.accent)
+    if rest.a > 0.0 { return ui.Color.over_srgb(rest, accent, by) }
+    // The screen lays see-through colours over each other by their light, so the accent itself would come out
+    // stronger and in another tone than on a filled ground. This is the thinnest colour that gives exactly the
+    // same on the page.
+    let page = ownplayer.themes.ink(t.page)
+    let goal = ui.Color.over_srgb(page, accent, by)
+    let share = std.num.max(std.num.max(needed(page.r, goal.r), needed(page.g, goal.g)), needed(page.b, goal.b))
+    if share <= 0.0 { return ui.Color.clear() }
+    ui.Color { r: page.r + (goal.r - page.r) / share, g: page.g + (goal.g - page.g) / share, b: page.b + (goal.b - page.b) / share, a: share }
+}
+
+/// How much of the strongest possible colour it takes to bring one channel from `from` to `to`.
+priv fn needed(from: f32, to: f32) -> f32 {
+    let limit: f32 = if to > from { 1.0 } else { 0.0 }
+    if to == from { 0.0 } else { (to - from) / (limit - from) }
+}
+
+priv fn same(a: ui.Color, b: ui.Color) -> bool { a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a }
+
+/// The colour of writing or a line that goes from `rest` to `over` under the pointer.
+fn ink_between(rest: u32, over: u32, g: f32) -> ui.Color { ui.Color.mix_srgb(ownplayer.themes.ink(rest), ownplayer.themes.ink(over), g) }

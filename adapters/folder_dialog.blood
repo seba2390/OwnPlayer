@@ -1,0 +1,21 @@
+/// NOT NATIVE: the system folder dialog through Blood's `ui.desktop`, which is Objective-C on macOS and C++
+/// on Windows. It has no Linux dialog in Blood 0.0.25, so Linux answers `Unsupported`.
+/// Replace with a folder browser drawn with `ui`.
+namespace ownplayer.folders
+
+pub layer FolderPicker.Dialog: FolderPicker needs { ui.desktop.Host } {
+    fn pick(title: str, button: str) -> Option<str> fails { Error } {
+        let opts = ui.desktop.OpenFileOptions {
+            title: .Some(title.clone()), prompt: .Some(button.clone())
+            can_choose_files: false, can_choose_directories: true
+        }
+        let picked = try { ui.desktop.open_files(opts)? } catch {
+            ui.desktop.Error.Unsupported => fail .Unsupported
+            _e => fail .Failed
+        }
+        match picked {
+            .Some(paths) => if paths.is_empty() { .None } else { .Some(paths[0].clone()) }
+            .None => .None
+        }
+    }
+}

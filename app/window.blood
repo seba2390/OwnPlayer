@@ -1,0 +1,106 @@
+/// The window: the side panel, the page and the playback bar.
+namespace ownplayer.app
+
+pub fn draw(a: App, mut v: ui.View<Msg>) {
+    let t: view ownplayer.themes.Theme = a.theme
+    keys(a, mut v)
+    v.stack("root", ui.Box.fill()) { mut v =>
+        if a.at.page is .Player { player_page(a, t, mut v); popup(a, t, mut v); similar_songs(a, t, mut v); return }
+        if a.is_opening() {
+            opening(a, t, mut v)
+            v.col("content", ui.Box { w: .Fill, h: .Hug }) { mut v => notice(a, t, mut v) }
+            popup(a, t, mut v)
+            return
+        }
+        let page = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.page)) })
+        v.col("window", ui.Box { w: .Fill, h: .Fill, style: page }) { mut v =>
+            v.row("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                sidebar(a, t, mut v)
+                v.col("content", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    notice(a, t, mut v)
+                    pass_strip(a, t, mut v)
+                    contents(a, t, mut v)
+                }
+            }
+            playback(a, t, mut v)
+        }
+        popup(a, t, mut v)
+        similar_songs(a, t, mut v)
+        what_to_look_up(a, t, mut v)
+    }
+}
+
+priv fn contents(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    match a.at.page {
+        .Home => home(a, t, mut v)
+        .Found => found(a, t, mut v)
+        .Explore => explore(a, t, mut v)
+        .Story => story(a, t, mut v)
+        .Map => map_page(a, t, mut v)
+        .Info => info(a, t, mut v)
+        .Settings => settings(a, t, mut v)
+        _ => if a.at.is_shelf() { shelf(a, t, mut v) } else { table(a, t, mut v) }
+    }
+}
+
+priv fn keys(a: App, mut v: ui.View<Msg>) {
+    v.key(.Space, ui.Mods {}, .Toggle)
+    if a.at.page is .Map { map_keys(mut v) } else {
+        v.key(.Up, ui.Mods {}, .Move { by: -1 })
+        v.key(.Down, ui.Mods {}, .Move { by: 1 })
+        v.key(.PageUp, ui.Mods {}, .Move { by: -10 })
+        v.key(.PageDown, ui.Mods {}, .Move { by: 10 })
+        v.key(.Enter, ui.Mods {}, .PlaySelected)
+    }
+    // `cmd` is Ctrl everywhere but on a Mac.
+    let main = ui.Mods { cmd: true }
+    v.key(.Char { ch: 0x66 }, main, .FocusSearch)
+    v.key(.Char { ch: 0x5b }, main, .Back)
+    v.key(.Char { ch: 0x5d }, main, .Forward)
+    // Keyboards that have no key for the brackets, such as the Danish, go back and forward with these.
+    v.key(.Left, ui.Mods { opt: true }, .Back)
+    v.key(.Right, ui.Mods { opt: true }, .Forward)
+    v.key(.Char { ch: 0x2c }, main, .Show { page: .Settings })
+    v.key(.Right, main, .Next)
+    v.key(.Left, main, .Previous)
+}
+
+/// Where the search box is, so a shortcut can move the caret there.
+pub fn search_id() -> ui.Id { ui.key("root").child("window").child("main").child("side").child("search") }
+
+/// Where the typed folder path is.
+pub fn App.folder_id(a: App) -> ui.Id {
+    let page = if a.is_opening() { ui.key("root") } else { ui.key("root").child("window").child("main") }
+    page.child("content").child("notice").child("folder")
+}
+
+/// The line above a page: a folder to type in, or what went wrong.
+priv fn notice(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.bar)), pad: ui.Insets { left: if a.is_opening() { std.num.max(PAD, corner_w() + 10.0) } else { PAD }, top: 0.0, right: PAD, bottom: 0.0 } })
+    let row = ui.Box { h: .Fixed { pt: NOTICE_H }, gap: 10.0, align: .Center, style: st }
+    if a.typing is .Some(path) {
+        v.row("notice", row) { mut v =>
+            field(mut v, "folder", t.tr("Path of your music folder"), path, .Fill, t, |move text: str| -> Msg { .TypeFolder { text } })
+            v.on_key(.Enter, ui.Mods {}, .ConfirmFolder)
+            v.on_key(.Escape, ui.Mods {}, .CancelFolder)
+            filled_button(mut v, "confirm", t.tr("Add"), t, .ConfirmFolder)
+            plain_button(mut v, "cancel", t.tr("Cancel"), t, .CancelFolder)
+        }
+    } else if a.error is .Some(text) {
+        v.row("notice", row) { mut v =>
+            words(mut v, "text", text, .Fill, 13.5, ui.FACE_MEDIUM, t.error)
+            icon_button(mut v, "close", t.tr("Dismiss"), .Close, 14.0, t.soft, t, .Dismiss)
+        }
+    }
+}
+
+/// A page's title, the line under it, and what `extra` puts at its right.
+fn title_row(mut v: ui.View<Msg>, title: str, under: str, t: ownplayer.themes.Theme, extra: |mut ui.View<Msg>| -> ()) {
+    v.row("title_row", ui.Box { h: .Fixed { pt: TITLE_H }, gap: 10.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 18.0 }, align: .Center }) { mut v =>
+        v.col("titles", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            words(mut v, "title", title, .Fill, 32.0, ui.FACE_BOLD, t.text)
+            words(mut v, "under", under, .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+        }
+        extra(mut v)
+    }
+}

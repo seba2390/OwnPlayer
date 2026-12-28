@@ -1,0 +1,46 @@
+namespace ownplayer.waveform
+
+/// The heights for a song that has `level` as its loudness from 0 at the start to 1 at the end, clipped at `limit`.
+fn picture(level: |f32| -> f32, limit: f32) -> Vec<f32> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let samples: Vec<f32> = []
+    for i in 0..(PARTS * 200) {
+        let loud = level(i.to_f32() / (PARTS * 200).to_f32())
+        samples.push(std.num.clamp(loud * std.f32.sin(i.to_f32() * 0.9), -limit, limit))
+    }
+    let t = ownplayer.wav.tape("/a.wav", 1000, samples)?
+    let parts: Vec<f32> = []
+    for k in 0..PARTS { parts.push(loudness(mut t, k)?) }
+    heights(mut parts)
+    parts
+}
+
+test "loud and quiet places differ, a pause is flat, and fewer bars take the average" {
+    provide { std.sys.MemFs } {
+        let p = picture(|at: f32| -> f32 { if at < 0.25 { 0.05 } else if at < 0.5 { 0.0 } else if at < 0.75 { 0.2 } else { 0.8 } }, 1.0)?
+        assert p.len() == PARTS && p[20] < 0.25 && p[20] > 0.1 && p[90] == 0.0 && p[150] > 0.35 && p[150] < 0.75 && p[220] > 0.85
+        assert bars(p, 4)[3] > 0.85 && bars(p, 2)[0] < 0.2 && bars(p, 500).len() == 500 && bars([], 2) == [0.0f32, 0.0]
+    }
+}
+
+test "a song pressed up to its limit still shows where it rises" {
+    provide { std.sys.MemFs } {
+        // Every part reaches the limit, so the highest sample is the same all through.
+        let p = picture(|at: f32| -> f32 { if at < 0.5 { 0.72 } else { 2.0 } }, 0.7)?
+        assert p[60] < 0.5 && p[180] > 0.7
+    }
+}
+
+test "an even song is drawn even, and silence has no bars" {
+    provide { std.sys.MemFs } {
+        let p = picture(|_at: f32| -> f32 { 0.5 }, 1.0)?
+        for k in 2..PARTS { assert std.f32.abs(p[k] - p[k - 1]) < 0.1 && p[k] > 0.8 }
+        assert picture(|_at: f32| -> f32 { 0.0 }, 1.0)?[0] == 0.0
+    }
+}
+
+test "small changes in the middle show, though the song starts and ends in near silence" {
+    provide { std.sys.MemFs } {
+        let p = picture(|at: f32| -> f32 { if at < 0.15 || at > 0.85 { 0.01 } else if at < 0.5 { 0.5 } else { 0.62 } }, 1.0)?
+        assert p[60] < 0.8 && p[160] > p[60] + 0.1 && p[10] < 0.3
+    }
+}

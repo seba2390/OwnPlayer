@@ -34,7 +34,7 @@ pub fn App.picture_times(mut a: App) -> PictureTimes needs { std.sys.Clock } {
         }
         slowest = std.num.max(slowest, quickest(turns))
     }
-    let first = TOP_OF_SONGS
+    let first = top_of_songs()
     let hover = a.hover_time(mut w, 700.0, first, first + ROW_H)
     PictureTimes { hover, side_hover: a.hover_time(mut w, 100.0, 206.0, 244.0), page: slowest }
 }
@@ -52,8 +52,8 @@ priv fn App.hover_time(mut a: App, mut w: ui.Scene<Msg>, x: f32, one: f32, other
     quickest(turns)
 }
 
-/// Inside the first row of All songs.
-const TOP_OF_SONGS: f32 = 180.0
+/// Inside the first row of All songs, under the line at the top, which is higher on a Mac.
+fn top_of_songs() -> f32 { head_h() + 156.0 }
 
 fn quickest(turns: [u64]) -> u64 {
     let best = std.u64.MAX

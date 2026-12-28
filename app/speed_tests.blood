@@ -147,7 +147,7 @@ test "the places the measuring points at are a song and a line of the side panel
         let shell = ui.FakeShell {}
         for _ in 0..90 { let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw) }
         let last = w.hovered()
-        for (x, y) in [(700.0f32, TOP_OF_SONGS), (700.0, TOP_OF_SONGS + ROW_H), (100.0, 206.0), (100.0, 244.0)] {
+        for (x, y) in [(700.0f32, top_of_songs()), (700.0, top_of_songs() + ROW_H), (100.0, 206.0), (100.0, 244.0)] {
             w.input_with(mut r.app, .Move { x, y }, draw, act)
             let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
             assert !w.hovered().is_none() && w.hovered() != last && !w.wants_frame()

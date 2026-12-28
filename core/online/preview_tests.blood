@@ -1,0 +1,30 @@
+namespace ownplayer.online.preview
+
+const SONGS: str = r#"{"data":[
+ {"id":1,"title":"Du ligner din mor (Karaoke)","preview":"https://c.net/1.mp3","artist":{"name":"Karaoke Band"}},
+ {"id":2,"title":"Du ligner din mor (feat. Lukas Graham)","preview":"","artist":{"name":"Benjamin Hav"}},
+ {"id":3,"title":"Du ligner din mor","preview":"https://c.net/3.mp3","artist":{"name":"Benjamin Hav"}}]}"#
+
+test "a clip is by the right artist, whoever is a guest" {
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([("https://api.deezer.com/search", 200, SONGS)]) } {
+        assert find(.Song { artist: "Benjamin Hav", title: "Du ligner din mor (feat. Lukas Graham)" })? is .Some(c) && c.sound == "https://c.net/3.mp3"
+        assert find(.Song { artist: "Benjamin Hav", title: "Another" })? is .None
+        assert find(.Song { artist: "Somebody", title: "Du ligner din mor" })? is .None
+    }
+}
+
+test "an album gives its first song that has one" {
+    let albums = r#"{"data":[{"id":7,"title":"Blue","artist":{"name":"Someone"}},{"id":8,"title":"Blue (Deluxe)","artist":{"name":"Joni Mitchell"}}]}"#
+    let songs = r#"{"data":[{"title":"All I Want","preview":"","artist":{"name":"Joni Mitchell"}},{"title":"My Old Man","preview":"https://c.net/m.mp3","artist":{"name":"Joni Mitchell"}}]}"#
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([("https://api.deezer.com/search/album", 200, albums), ("https://api.deezer.com/album/8/tracks", 200, songs)]) } {
+        assert find(.Album { artist: "Joni Mitchell", title: "Blue" })? is .Some(c) && c.title == "My Old Man"
+        assert find(.Album { artist: "Joni Mitchell", title: "Hejira" })? is .None
+    }
+}
+
+test "a busy site is no answer" {
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([("https://api.deezer.com/track/5", 200, r#"{"error":{"code":4,"message":"Quota limit exceeded"}}"#), ("https://api.deezer.com/track/6", 200, r#"{"error":{"code":800,"message":"no data"}}"#)]) } {
+        assert (try find(.Track { id: "5" })) is .Err(_)
+        assert find(.Track { id: "6" })? is .None
+    }
+}

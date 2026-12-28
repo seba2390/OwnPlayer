@@ -15,7 +15,10 @@ pub fn App.on(
     a.awake = if msg is .Tick { a.awake.saturating_sub(1) } else { AWAKE }
     // Whatever else is done, the menu is done with.
     if a.menu is .Some(_) && !(msg is .Tick || msg is .Menu { .. }) { a.menu = .None }
-    try { a.act(move msg, decode, scan, news)?; a.attend()? } catch {
+    let quiets = is_louder(msg)
+    // A jump goes on with the song, and the others say themselves what is to play.
+    let goes_on = msg is .Seek { .. } | .Equalize { .. } | .Output { .. } | .Device { .. }
+    try { if quiets && !(a.preview.state is .Nothing) { a.end_preview(goes_on)? }; a.act(move msg, decode, scan, news)?; a.attend()? } catch {
         ownplayer.output.Error.NoDevice => { a.player.lose_output(); a.say(a.theme.tr("No sound output was found.")) }
         ownplayer.output.Error.Failed { code } => { a.player.lose_output(); a.say(a.theme.put("The sound output stopped working (code {1}).", ["$code"])) }
         e => a.say(a.theme.put("The library could not be saved: {1}", ["$e"]))
@@ -39,6 +42,8 @@ priv fn App.act(
                 a.follow(step, false, decode)?
             }
             a.position_ms = a.player.heard_ms()
+            a.tend_preview()?
+            if a.meter.look(a.playing_id(), a.player.playing, std.sys.Clock.now(), seconds()) is .Some(heard) { ownplayer.listening.save(heard)? }
             a.listen()
             if a.is_opening() && !a.prefs.calm { a.ripples.tick(std.sys.Clock.now() / 1_000_000, a.w, a.h) }
             a.now = seconds()
@@ -183,6 +188,7 @@ priv fn App.act(
         .Map { msg: on_map } => a.on_map(move on_map, decode)?
         .Menu { step } => a.on_menu(move step)
         .Edit { step } => a.on_edit(move step)?
+        .Preview { step } => a.on_preview(move step)?
     }
 }
 
@@ -192,7 +198,10 @@ priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.
         .Online { item: found } => a.hear_online(move found)?
         .Sound { news } => a.hear_map(move news)?
         .Timing { news } => a.hear_timing(move news)?
+        .Preview { key, tape, lost } => a.hear_preview(key, move tape, lost)?
         .Decoded { id, tape } => {
+            // The queue only moves on by itself while its own song sounds.
+            if a.player.loading == .Some(id.clone()) && !(a.preview.state is .Nothing) { a.end_preview(false)? }
             if a.player.loading == .Some(id.clone()) { let level = a.level_of(id); a.player.start_at(level) }
             if a.player.loaded(id, move tape)? {
                 a.error = .None

@@ -2,7 +2,7 @@
 /// `{1}` and `{2}` are where values go, and may change places.
 namespace ownplayer.words.danish
 
-pub const TEXTS: [(str, str); 667] = [
+pub const TEXTS: [(str, str); 671] = [
     ("A Chinese streaming service that knows much music from everywhere.", "En kinesisk streamingtjeneste, der kender meget musik fra hele verden.")
     ("A few lines about each artist", "Et par linjer om hver kunstner")
     ("A few lines about each artist.", "Et par linjer om hver kunstner.")
@@ -276,6 +276,7 @@ pub const TEXTS: [(str, str); 667] = [
     ("No genre", "Ingen genre")
     ("No music files were found there.", "Der blev ikke fundet nogen musikfiler der.")
     ("No playlists yet", "Ingen playlister endnu")
+    ("No preview to be had", "Der findes ingen smagsprøve")
     ("No similar songs yet", "Ingen lignende sange endnu")
     ("No song fits the rules", "Ingen sang passer til reglerne")
     ("No song says what year it is from.", "Ingen sang fortæller, hvilket år den er fra.")
@@ -342,6 +343,7 @@ pub const TEXTS: [(str, str); 667] = [
     ("Pick up where you left off", "Fortsæt, hvor du slap")
     ("Pictures", "Billeder")
     ("Play", "Afspil")
+    ("Play a preview", "Afspil en smagsprøve")
     ("Play a song, or add one with the queue button at the end of its row.", "Afspil en sang, eller tilføj en med køknappen for enden af dens række.")
     ("Play on", "Afspil på")
     ("Play or pause", "Afspil eller pause")
@@ -463,6 +465,7 @@ pub const TEXTS: [(str, str); 667] = [
     ("Start over", "Begynd forfra")
     ("Stop", "Stop")
     ("Stop looking things up", "Stop med at slå op")
+    ("Stop the preview", "Stop smagsprøven")
     ("Stopped before the end", "Stoppet før tid")
     ("Stopping…", "Stopper…")
     ("Suggested for you", "Forslag til dig")
@@ -486,6 +489,7 @@ pub const TEXTS: [(str, str); 667] = [
     ("The library could not be saved: {1}", "Biblioteket kunne ikke gemmes: {1}")
     ("The lyrics sources can't be reached right now.", "Kilderne til sangtekster kan ikke nås lige nu.")
     ("The map is arranged once your music folder has been read", "Kortet ordnes, når din musikmappe er læst")
+    ("The preview can't be played right now.", "Smagsprøven kan ikke afspilles lige nu.")
     ("The queue is empty", "Køen er tom")
     ("The singing is hard to make out here, so only the lines that were clearly heard light up.", "Sangen er svær at høre her, så kun de linjer, der blev hørt tydeligt, fremhæves.")
     ("The singing is hard to make out, or these are the words of another version. Other lyrics may work better.", "Sangen er svær at høre, eller ordene er fra en anden version. En anden tekst virker måske bedre.")

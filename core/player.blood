@@ -44,6 +44,8 @@ pub struct Player {
     priv held: Vec<f32> = []
     priv held_from: u64 = 0
     priv rate: u32 = 0
+    /// Whether something else has the device for a while. The song then stays where it is.
+    priv resting: bool = false
     /// The next frame to queue, and the frame the device's count started from.
     priv next: u64 = 0
     priv base: u64 = 0
@@ -118,7 +120,7 @@ pub fn Player.lose_output(mut p: Player) {
 
 /// Tops up the device. Returns true once the track has played to its end, or breaks off with `trouble`.
 pub fn Player.pump(mut p: Player) -> bool needs { ownplayer.output.AudioOut, std.sys.Fs } {
-    if !p.ready { return false }
+    if !p.ready || p.resting { return false }
     p.glide()
     let total = p.frames()
     if !p.feed(if p.tuning { p.ahead(TUNING_LEAD_MS) } else { total }) { return true }
@@ -186,7 +188,7 @@ pub fn Player.equalize(mut p: Player, s: ownplayer.equalizer.Settings) needs { o
 priv fn Player.frames(p: Player) -> u64 { p.tape.frames }
 
 priv fn Player.at_frame(p: Player) -> u64 needs { ownplayer.output.AudioOut } {
-    if !p.ready { 0 } else { std.num.min(p.base + ownplayer.output.AudioOut.played(), p.frames()) }
+    if !p.ready { 0 } else if p.resting { p.base } else { std.num.min(p.base + ownplayer.output.AudioOut.played(), p.frames()) }
 }
 
 pub fn Player.position_ms(p: Player) -> u64 needs { ownplayer.output.AudioOut } {
@@ -199,6 +201,26 @@ pub fn Player.heard_ms(p: Player) -> u64 needs { ownplayer.output.AudioOut } {
     if p.rate == 0 || !p.ready { return 0 }
     let from = p.base * 1000 / p.rate.to_u64()
     std.num.max(p.position_ms().saturating_sub(ownplayer.output.AudioOut.delay_ms()), from)
+}
+
+/// Pauses and leaves the device to someone else. Returns whether it was playing.
+pub fn Player.rest(mut p: Player) -> bool needs { ownplayer.output.AudioOut, std.sys.Fs } {
+    if p.resting { return false }
+    let was = p.playing
+    if p.ready { let at = p.at_frame(); p.go_to(at) }
+    p.playing = false
+    p.resting = true
+    was
+}
+
+/// Takes the device back after `rest`, and goes on where the song was if `play` says so.
+pub fn Player.wake(mut p: Player, play: bool) needs { ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
+    if !p.resting { return }
+    // With no song, the next one opens the device afresh.
+    if !p.ready { p.resting = false; p.rate = 0; return }
+    p.playing = play
+    p.reopen()?
+    p.resting = false
 }
 
 /// Moves the sound to the device that is chosen now, going on where it was.

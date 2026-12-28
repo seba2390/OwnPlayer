@@ -1,0 +1,73 @@
+namespace ownplayer.app
+
+service Room {
+    /// Plays all that is queued.
+    fn wait()
+}
+
+/// A device on which nothing sounds until the test waits for it.
+layer Hall: Room, ownplayer.output.AudioOut {
+    let queued: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let gone: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn wait() { gone.store(queued.load(.Relaxed), .Relaxed) }
+    fn open(_rate: u32) fails { ownplayer.output.Error } { queued.store(0, .Relaxed); gone.store(0, .Relaxed) }
+    fn write(samples: [f32]) -> u64 { let _ = queued.fetch_add(samples.len() / 2, .Relaxed); samples.len() / 2 }
+    fn played() -> u64 { gone.load(.Relaxed) }
+    fn delay_ms() -> u64 { 0 }
+    fn set_mix(_mix: ownplayer.output.Mix) {}
+    fn set_running(_running: bool) fails { ownplayer.output.Error } {}
+    fn flush() fails { ownplayer.output.Error } { queued.store(0, .Relaxed); gone.store(0, .Relaxed) }
+    fn outputs() -> Vec<ownplayer.output.Output> { [] }
+    fn current() -> str { "" }
+    fn choose(_name: str) {}
+    fn lost() -> bool { false }
+    fn moved() -> bool { false }
+    fn settle() {}
+    fn close() {}
+}
+
+fn clip() -> ownplayer.online.preview.Of { .Song { artist: "Cy", title: "Dew" } }
+
+fn Rig.clip_comes(mut r: Rig, of: ownplayer.online.preview.Of) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } fails { std.sys.IoError } {
+    let tape = ownplayer.wav.tape("/clip.wav", 1000, Vec.filled(400, 0.1f32))?
+    let _ = r.news.send(.Preview { key: of.key(), tape: .Some(move tape), lost: false })
+}
+
+test "a preview pauses the song and hands back to it, and counts for nothing" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Hall, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.PlayRow { row: 0 })
+        let _ = r.decode_next()
+        let plays = r.app.tracks[0].play_count
+        r.send(.Preview { step: .Play { of: clip() } })
+        assert r.app.hearing(clip()) is .Fetching
+        assert r.app.preview.ask.len() == 1
+        assert r.app.player.playing
+        r.clip_comes(clip())?
+        r.send(.Tick)
+        assert r.app.hearing(clip()) is .Playing && !r.app.player.playing
+        Room.wait()
+        r.send(.Tick)
+        assert r.app.hearing(clip()) is .Nothing && r.app.player.playing && r.app.player.queue.ids.len() == 3
+        assert r.app.tracks[0].play_count == plays
+    } }
+}
+
+test "music that is asked for ends a preview, and one that comes too late is dropped" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Hall, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.Preview { step: .Play { of: clip() } })
+        r.send(.PlayRow { row: 1 })
+        assert r.app.hearing(clip()) is .Nothing
+        r.clip_comes(clip())?
+        assert r.decode_next() == "Birch.flac"
+        assert r.app.player.playing && r.app.preview.state is .Nothing
+        // There is none of this one, and it says so from then on.
+        r.send(.Preview { step: .Play { of: clip() } })
+        let _ = r.news.send(.Preview { key: clip().key(), tape: .None, lost: false })
+        r.send(.Tick)
+        assert r.app.preview.state is .Nothing && r.app.preview.silent.contains(clip().key())
+    } }
+}

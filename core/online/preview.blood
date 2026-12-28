@@ -1,0 +1,115 @@
+/// Half a minute of a song that isn't in the library, from Deezer. A site is only told the names of the artist
+/// and the song or album, or the number Deezer itself gave a song.
+namespace ownplayer.online.preview
+
+/// What is to be heard.
+@derive(Eq, Show)
+pub enum Of {
+    Song { artist: str, title: str }
+    /// The first song of an album that has a clip.
+    Album { artist: str, title: str }
+    /// A song by its number at Deezer.
+    Track { id: str }
+}
+
+/// Tells one from another, and names it where only one can play.
+pub fn Of.key(o: Of) -> str {
+    match o { .Song { artist, title } => "song:${ownplayer.online.text.key(artist)}:${ownplayer.online.text.key(title)}", .Album { artist, title } => "album:${ownplayer.online.text.key(artist)}:${ownplayer.online.text.key(title)}", .Track { id } => "track:$id" }
+}
+
+/// The address of a clip works for a quarter of an hour, so it is asked for when it is to be played.
+@derive(Eq, Show)
+pub struct Clip { pub sound: str, pub artist: str, pub title: str }
+
+const API: str = "https://api.deezer.com"
+
+pub fn find(o: Of) -> Option<Clip> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    match o {
+        .Track { id } => {
+            let n = ask("$API/track/$id")?
+            clip(n.root(), "")
+        }
+        .Song { artist, title } => {
+            let n = ask(ownplayer.online.text.url("$API/search", [("q", "$artist ${ownplayer.online.artists.without_guests(title)}"), ("limit", "10")]))?
+            choose(n.root(), artist, title)
+        }
+        .Album { artist, title } => {
+            let n = ask(ownplayer.online.text.url("$API/search/album", [("q", "$artist $title"), ("limit", "10")]))?
+            let id = album_in(n.root(), artist, title)
+            if id.is_empty() { return .None }
+            let songs = ask("$API/album/$id/tracks?limit=20")?
+            let r = songs.root()
+            for i in 0..ownplayer.online.json.count(r, "data") { if clip(r, "data.$i.") is .Some(c) { return .Some(c) } }
+            .None
+        }
+    }
+}
+
+priv fn ask(url: str) -> std.json.Doc needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let doc = ownplayer.online.web.json(url)?
+    ownplayer.online.deezer.check(doc.root())?
+    doc
+}
+
+/// The song at `at`, if there is a clip of it.
+priv fn clip(n: std.json.DocNode, at: str) -> Option<Clip> {
+    let sound = ownplayer.online.json.text(n, "${at}preview")
+    if !sound.starts_with("https://") { return .None }
+    .Some(Clip { sound, artist: ownplayer.online.json.text(n, "${at}artist.name"), title: ownplayer.online.json.text(n, "${at}title") })
+}
+
+priv fn is_by(n: std.json.DocNode, at: str, artist: str) -> bool {
+    let (want, has) = (ownplayer.online.text.key(artist), ownplayer.online.text.key(ownplayer.online.json.text(n, "$at.artist.name")))
+    // A credit may name more people than the site does.
+    ownplayer.online.text.is_same_artist(want, has) || ownplayer.online.artists.split(artist).any({ one => ownplayer.online.text.key(one) == has })
+}
+
+/// How a title reads without its guests and what stands in brackets after it.
+fn plain(title: str) -> str { ownplayer.online.text.key(ownplayer.online.text.without_qualifier(ownplayer.online.artists.without_guests(title))) }
+
+priv fn choose(n: std.json.DocNode, artist: str, title: str) -> Option<Clip> {
+    let want = plain(title)
+    for i in 0..ownplayer.online.json.count(n, "data") {
+        if !is_by(n, "data.$i", artist) || plain(ownplayer.online.json.text(n, "data.$i.title")) != want { continue }
+        if clip(n, "data.$i.") is .Some(c) { return .Some(c) }
+    }
+    .None
+}
+
+priv fn album_in(n: std.json.DocNode, artist: str, title: str) -> str {
+    let want = plain(title)
+    for i in 0..ownplayer.online.json.count(n, "data") {
+        if is_by(n, "data.$i", artist) && plain(ownplayer.online.json.text(n, "data.$i.title")) == want { return ownplayer.online.json.text(n, "data.$i.id") }
+    }
+    ""
+}
+
+/// The most a clip may weigh. Half a minute is half a megabyte.
+const MOST_BYTES: u64 = 4_000_000
+
+/// Fetches a clip into `folder` and gets it ready to play. It takes the place of the one before.
+pub fn fetch(o: Of, folder: str) -> Option<(Clip, ownplayer.tape.Tape)> needs { ownplayer.online.web.Web, std.sys.Clock, std.sys.Fs, ownplayer.media.Foreign } fails { ownplayer.online.web.Unreachable, ownplayer.media.Error } {
+    let .Some(c) = find(o)? else { return .None }
+    let got = ownplayer.online.web.Web.get(ownplayer.online.web.Ask { url: c.sound.clone(), timeout_ms: 15_000, urgent: true })?
+    if got.status != 200 || got.body.is_empty() || got.body.len() > MOST_BYTES { return .None }
+    let path = std.path.join(folder, "preview.mp3")
+    try { std.sys.Fs.make_dir_all(folder)?; std.sys.Fs.write(path, got.body)? } catch { e => fail ownplayer.media.Error.Unreadable { detail: "$e" } }
+    let tape = ownplayer.media.open(path)?
+    .Some((c, move tape))
+}
+
+/// Runs until `jobs` closes. Only the newest job matters.
+pub fn worker(jobs: std.sync.Channel<Of>, folder: str, news: std.sync.Channel<ownplayer.worker.News>) needs { ownplayer.online.web.Web, std.sys.Clock, std.sys.Fs, ownplayer.media.Foreign } {
+    loop {
+        let .Ok(first) = try jobs.recv() else { return }
+        let of = first
+        while move jobs.try_recv() is .Ok(newer) { of = newer }
+        let lost = false
+        let tape: Option<ownplayer.tape.Tape> = .None
+        try { if move fetch(of, folder)? is .Some(got) { let (_, t) = move got; tape = .Some(move t) } } catch {
+            ownplayer.online.web.Unreachable { .. } => lost = true
+            ownplayer.media.Error.Unreadable { .. } | ownplayer.media.Error.Unsupported { .. } => lost = true
+        }
+        if news.send(.Preview { key: of.key(), tape, lost }) is .Err(_) { return }
+    }
+}

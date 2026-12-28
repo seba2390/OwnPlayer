@@ -1,0 +1,63 @@
+/// What was listened to, when, and for how long. The library only counts how often a song was started. This
+/// stays in the library on this computer and is never sent anywhere.
+namespace ownplayer.listening
+
+pub const SCHEMA: str = """
+CREATE TABLE listening (track_id TEXT NOT NULL, at INTEGER NOT NULL, heard_ms INTEGER NOT NULL, PRIMARY KEY (track_id, at));
+CREATE INDEX listening_at ON listening(at);
+"""
+
+/// A stretch of listening to one song, begun `at`, in seconds since 1970.
+@derive(Eq, Show, sql.Row)
+pub struct Spell { pub track_id: str, pub at: u64, pub heard_ms: u64 }
+
+/// How often a spell that goes on is written down, in milliseconds.
+const KEEP_EVERY_MS: u64 = 15_000
+/// The most that can pass between two looks at the player. A computer that slept wasn't listening.
+const MOST_NS: u64 = 3_000_000_000
+
+/// Measures how long each song is really heard. Pauses and jumps don't count.
+pub struct Meter {
+    spell: Option<Spell> = .None
+    /// When it last looked, and what it has heard that isn't in the spell yet.
+    last: u64 = 0
+    rest_ns: u64 = 0
+    kept_ms: u64 = 0
+}
+
+/// Looks at the player: the `song` it is on, and whether that sounds. `now` is the steady clock, `at` the time
+/// of day. Returns a spell that is to be written down.
+pub fn Meter.look(mut m: Meter, song: Option<str>, sounds: bool, now: u64, at: u64) -> Option<Spell> {
+    let gone = std.num.min(now.saturating_sub(m.last), MOST_NS)
+    m.last = now
+    if m.spell is .Some(s) && song != .Some(s.track_id.clone()) {
+        let out = if s.heard_ms > m.kept_ms { Option<Spell>.Some(s.clone()) } else { Option<Spell>.None }
+        m.spell = .None
+        m.rest_ns = 0
+        m.kept_ms = 0
+        if out is .Some(_) { return out }
+    }
+    if !sounds { return .None }
+    let .Some(id) = song else { return .None }
+    let s = if m.spell is .Some(had) { had.clone() } else { Spell { track_id: id.clone(), at, heard_ms: 0 } }
+    // The first look at a song says nothing about how long it has been on.
+    if m.spell is .Some(_) { m.rest_ns += gone }
+    s.heard_ms += m.rest_ns / 1_000_000
+    m.rest_ns = m.rest_ns % 1_000_000
+    m.spell = .Some(s.clone())
+    if s.heard_ms < m.kept_ms + KEEP_EVERY_MS { return .None }
+    m.kept_ms = s.heard_ms
+    .Some(s)
+}
+
+pub fn save(s: Spell) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO listening(track_id, at, heard_ms) VALUES(${s.track_id}, ${s.at}, ${s.heard_ms}) ON CONFLICT(track_id, at) DO UPDATE SET heard_ms = excluded.heard_ms".exec()?
+}
+
+/// Everything heard since a time, the oldest first.
+pub fn since(at: u64) -> Vec<Spell> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT track_id, at, heard_ms FROM listening WHERE at >= $at ORDER BY at".query_as<Spell>()?
+}
+
+/// Forgets what is older than a time.
+pub fn forget_before(at: u64) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM listening WHERE at < $at".exec()? }

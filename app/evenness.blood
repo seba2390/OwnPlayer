@@ -53,7 +53,7 @@ fn App.level_of(a: App, id: str) -> f32 {
 }
 
 /// What most songs here need. It does for a song that isn't measured yet, so that it doesn't stand out.
-priv fn App.usual_gain(a: App, boost: f64) -> f64 {
+fn App.usual_gain(a: App, boost: f64) -> f64 {
     let all: Vec<f64> = []
     for t in a.tracks { if (try a.evenness.known.get(t.id)) is .Ok(l) { all.push(l.gain_db(boost)) } }
     if all.is_empty() { return 0.0 }

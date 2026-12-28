@@ -246,3 +246,40 @@ test "a song starts at its level, and goes to another without a jump" {
         assert Card.left() == 0.0
     }
 }
+
+test "a song rests while another has the device, and goes on from there" {
+    provide { FakeCard, std.sys.MemFs } {
+        let p = Player {}
+        let step = p.queue.play_from(ids(["a"]), 0)
+        let _ = p.follow(step)?
+        let _ = p.loaded("a", tone(1000, 5000)?)?
+        Card.advance(700)
+        assert p.rest() && !p.playing && !p.rest()
+        let other = Player { loading: .Some("x") }
+        let _ = other.loaded("x", tone(500, 900)?)?
+        Card.advance(900)
+        // What the device counts now isn't this song's.
+        assert !p.pump() && p.position_ms() == 700
+        p.wake(true)?
+        Card.advance(200)
+        assert p.playing && p.position_ms() == 900 && Card.opened() == [1000, 500, 1000]
+        // One that was paused stays paused.
+        let _ = p.toggle()?
+        assert !p.rest()
+        p.wake(false)?
+        Card.advance(500)
+        assert !p.playing && p.position_ms() == 900
+    }
+}
+
+test "with no song loaded, the next one opens the device afresh" {
+    provide { FakeCard, std.sys.MemFs } {
+        let p = Player {}
+        assert !p.rest()
+        p.wake(true)?
+        assert !p.playing
+        let step = p.queue.play_from(ids(["a"]), 0)
+        let _ = p.follow(step)?
+        assert p.loaded("a", tone(1000, 10)?)? && Card.opened() == [1000]
+    }
+}

@@ -57,6 +57,7 @@ priv fn Devices.look(mut d: Devices) needs { std.sys.Clock, ownplayer.output.Aud
 fn App.watch_outputs(mut a: App) needs { std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
     let (lost, moved) = (ownplayer.output.AudioOut.lost(), ownplayer.output.AudioOut.moved())
     if lost || moved {
+        if !(a.preview.state is .Nothing) { a.end_preview(false)? }
         let was = if a.devices.active() is .Some(o) { o.name } else { "" }
         a.devices.look()
         if a.player.playing && !was.is_empty() && a.devices.find(was) is .None {

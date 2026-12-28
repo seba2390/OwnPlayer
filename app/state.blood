@@ -111,6 +111,8 @@ pub enum Msg {
     /// The three dots beside a song or an album, and what they open.
     Menu { step: MenuStep }
     Edit { step: EditStep }
+    /// Half a minute of a song that isn't in the library.
+    Preview { step: PreviewStep }
 }
 
 const DOUBLE_CLICK_NS: u64 = 450_000_000
@@ -209,6 +211,8 @@ pub struct App {
     pub menu: Option<Menu> = .None
     pub pointed: Pointed = Pointed {}
     pub editor: Editor = Editor {}
+    pub preview: Preview = Preview {}
+    meter: ownplayer.listening.Meter = ownplayer.listening.Meter {}
     by_id: Map<str, u64> = Map.new()
     /// For each track, the place of its album in `albums`.
     on_album: Vec<u64> = []
@@ -264,8 +268,8 @@ const AWAKE: u64 = 8
 /// Milliseconds until the next look at the player and at finished work. Every look draws the window, so an
 /// idle one hardly looks.
 pub fn App.tempo(a: App) -> i64 {
-    if a.is_starting() || a.is_flowing() || a.is_dancing() || a.is_shimmering() || (a.is_opening() && !a.ripples.is_alone()) { 16 } else if a.is_opening() { 33 } else if a.player.playing { 50 } else if a.awake > 0 || a.is_busy() || a.timing.fetching is .Some(_) || !a.covers.asked.is_empty() { 120 } else { 1_000 }
+    if a.is_starting() || a.is_flowing() || a.is_dancing() || a.is_shimmering() || (a.is_opening() && !a.ripples.is_alone()) { 16 } else if a.is_opening() { 33 } else if a.player.playing || a.preview.state is .Playing { 50 } else if a.awake > 0 || a.is_busy() || a.timing.fetching is .Some(_) || !a.covers.asked.is_empty() { 120 } else { 1_000 }
 }
 
 /// Whether a worker still has something to do.
-pub fn App.is_busy(a: App) -> bool { a.scanning is .Some(_) || a.player.loading is .Some(_) || a.map.is_busy() || a.online.is_busy() || !a.story.covering.is_empty() }
+pub fn App.is_busy(a: App) -> bool { a.scanning is .Some(_) || a.player.loading is .Some(_) || a.map.is_busy() || a.online.is_busy() || !a.story.covering.is_empty() || a.preview.state is .Fetching }

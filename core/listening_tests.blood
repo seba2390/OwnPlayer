@@ -1,0 +1,38 @@
+namespace ownplayer.listening
+
+const S: u64 = 1_000_000_000
+
+test "only what sounds is counted, and each song by itself" {
+    let m = Meter {}
+    let a = Option<str>.Some("a")
+    assert m.look(a, true, 100 * S, 5_000) is .None
+    for k in 1..=10u64 { assert m.look(a, true, (100 + k) * S, 5_000 + k) is .None }
+    // A pause, and a jump while it lasts.
+    assert m.look(a, false, 150 * S, 5_050) is .None
+    assert m.look(a, true, 151 * S, 5_051) is .None
+    let said = m.look(Option<str>.Some("b"), true, 152 * S, 5_052)
+    assert said is .Some(x) && x.track_id == "a" && x.at == 5_000 && x.heard_ms == 11_000
+}
+
+test "a long song is written down as it goes" {
+    let m = Meter {}
+    let kept: Vec<u64> = []
+    for k in 0..=40u64 { if m.look(Option<str>.Some("a"), true, k * S, 9_000 + k) is .Some(x) { assert x.at == 9_000; kept.push(x.heard_ms) } }
+    assert kept == [15_000, 30_000]
+    // Asleep for an hour, it heard next to nothing.
+    let _ = m.look(Option<str>.Some("a"), true, 3_640 * S, 12_640)
+    assert m.look(Option<str>.None, false, 3_641 * S, 12_641) is .Some(x) && x.heard_ms == 43_000
+}
+
+test "it is kept by the time it began" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        save(Spell { track_id: "a", at: 100, heard_ms: 15_000 })?
+        save(Spell { track_id: "a", at: 100, heard_ms: 30_000 })?
+        save(Spell { track_id: "b", at: 400, heard_ms: 7_000 })?
+        assert since(0)?.len() == 2 && since(0)?[0].heard_ms == 30_000
+        assert since(200)? == [Spell { track_id: "b", at: 400, heard_ms: 7_000 }]
+        forget_before(200)?
+        assert since(0)?.len() == 1
+    }
+}

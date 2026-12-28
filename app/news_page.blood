@@ -1,0 +1,9 @@
+/// New music by the artists in the library.
+namespace ownplayer.app
+
+fn news_page(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: a.top(), right: PAD, bottom: 0.0 } }) { mut v =>
+        title_row(mut v, t.tr("Artist news"), t.tr("New music by the artists in your library"), t) { mut v => v.spacer("none", .Fixed { pt: 0.0 }, .Fixed { pt: 1.0 }) }
+        message(mut v, t.tr("Nothing here yet"), "", t)
+    }
+}

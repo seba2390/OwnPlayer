@@ -1,0 +1,36 @@
+namespace ownplayer.app
+
+test "what there is to discover stays in sight under the playlists, however many there are and however low the window is" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        for i in 0..30u64 { let _ = ownplayer.playlists.create("List $i")? }
+        let r = rig()?
+        defer r.close()
+        let side = ui.key("root").child("window").child("main").child("side")
+        let shell = ui.FakeShell {}
+        for size in [(960.0f32, 620.0f32), (1280.0, 800.0), (1600.0, 1000.0)] {
+            r.send(.Resize { w: size.0, h: size.1 })
+            let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+            for _ in 0..3u64 { w.invalidate(); let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw) }
+            let .Some(lists) = w.rect_of(side.child(if size.1 < 850.0 { "both" } else { "lists" })) else { assert false; return }
+            let .Some(news) = w.rect_of(side.child("news")) else { assert false; return }
+            let .Some(suggested) = w.rect_of(side.child("suggested")) else { assert false; return }
+            let .Some(foot) = w.rect_of(side.child("foot")) else { assert false; return }
+            // Some of the playlists are in sight as well.
+            assert lists.h >= 160.0 && news.y >= lists.y + lists.h
+            assert suggested.y >= news.y + news.h && foot.y >= suggested.y + suggested.h && foot.y + foot.h <= size.1 - BAR_H
+        }
+    } }
+}
+
+test "the pages for discovering open, and are there again the next time" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.Setting { step: .LastPage { on: true } })
+        for page in [Page.News, .Suggested] {
+            r.send(.Show { page })
+            assert r.app.at.page == page && App.open()?.at.page == page
+        }
+    } }
+}

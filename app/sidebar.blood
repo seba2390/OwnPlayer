@@ -11,10 +11,12 @@ fn sidebar(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         field(mut v, "search", t.tr("Search your music"), a.query, .Fill, t, |move text: str| -> Msg { .Search { text } })
         v.spacer("after_search", .Fill, .Fixed { pt: 6.0 })
         // In a low window the pages and the playlists scroll together, so that the playlists aren't squeezed out.
-        if a.h < 760.0 { scroller(a, mut v, "both", ui.Box { w: .Fill, h: .Fill, gap: if a.h < LOW { 1.0 } else { 2.0 } }, 0.0, false) { mut v => pages(a, t, mut v); lists(a, t, mut v) } } else {
+        // What there is to discover stays in sight under them.
+        if a.h < 850.0 { scroller(a, mut v, "both", ui.Box { w: .Fill, h: .Fill, gap: if a.h < LOW { 1.0 } else { 2.0 } }, 0.0, false) { mut v => pages(a, t, mut v); lists(a, t, mut v) } } else {
             pages(a, t, mut v)
             scroller(a, mut v, "lists", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }, 0.0, false) { mut v => lists(a, t, mut v) }
         }
+        discover(a, t, mut v)
         v.row("foot", ui.Box { h: .Fixed { pt: 42.0 }, gap: 8.0 }) { mut v =>
             let add = feel(mut v, "add", t, ui.Style {
                 corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.page))
@@ -61,6 +63,17 @@ priv fn lists(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     if a.lists.all.is_empty() {
         v.row("none", ui.Box { h: .Fixed { pt: 30.0 }, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => words(mut v, "text", t.tr("No playlists yet"), .Fill, 13.0, ui.FACE_REGULAR, t.soft) }
     }
+}
+
+/// Music that isn't in the library.
+priv fn discover(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let high: f32 = if a.h < LOW { 33.0 } else { 36.0 }
+    v.row("discover_title", ui.Box { h: .Fixed { pt: 32.0 }, align: .Center, pad: ui.Insets { left: 10.0, top: 6.0, right: 2.0, bottom: 0.0 } }) { mut v =>
+        words(mut v, "text", t.tr("Discover"), .Fill, 13.0, ui.FACE_SEMIBOLD, t.soft)
+    }
+    nav(mut v, high, "news", t.tr("Artist news"), .News, "", a.at.page is .News, t, .Show { page: .News })
+    nav(mut v, high, "suggested", t.tr("Suggested for you"), .Sparkle, "", a.at.page is .Suggested, t, .Show { page: .Suggested })
+    v.spacer("after_discover", .Fill, .Fixed { pt: 8.0 })
 }
 
 /// The side panel's first line. On a Mac the window's buttons sit in the corner above it.

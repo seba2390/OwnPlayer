@@ -2,7 +2,7 @@
 /// `{1}` and `{2}` are where values go, and may change places.
 namespace ownplayer.words.danish
 
-pub const TEXTS: [(str, str); 659] = [
+pub const TEXTS: [(str, str); 665] = [
     ("A Chinese streaming service that knows much music from everywhere.", "En kinesisk streamingtjeneste, der kender meget musik fra hele verden.")
     ("A few lines about each artist", "Et par linjer om hver kunstner")
     ("A few lines about each artist.", "Et par linjer om hver kunstner.")
@@ -40,6 +40,7 @@ pub const TEXTS: [(str, str); 659] = [
     ("Artist biographies", "Kunstnerbiografier")
     ("Artist biography", "Kunstnerbiografi")
     ("Artist details", "Om kunstneren")
+    ("Artist news", "Nyt fra kunstnere")
     ("Artist photos", "Kunstnerfotos")
     ("Artists", "Kunstnere")
     ("Asking MusicBrainz", "Spørger MusicBrainz")
@@ -111,6 +112,7 @@ pub const TEXTS: [(str, str); 659] = [
     ("Disbanded", "Opløst")
     ("Disc number", "Disk")
     ("Discography", "Diskografi")
+    ("Discover", "Opdag")
     ("Dismiss", "Luk")
     ("Do the words fit the singing?", "Passer ordene til sangen?")
     ("Done", "Færdig")
@@ -251,6 +253,7 @@ pub const TEXTS: [(str, str); 659] = [
     ("Move down", "Flyt ned")
     ("Move up", "Flyt op")
     ("Music folders", "Musikmapper")
+    ("Music you don't have, picked by what you listen to", "Musik, du ikke har, valgt ud fra det, du lytter til")
     ("MusicBrainz artist", "MusicBrainz-kunstner")
     ("MusicBrainz can't be reached right now.", "MusicBrainz kan ikke nås lige nu.")
     ("MusicBrainz has nothing like it.", "MusicBrainz har ikke noget, der ligner.")
@@ -260,6 +263,7 @@ pub const TEXTS: [(str, str); 659] = [
     ("Name of the playlist", "Playlistens navn")
     ("Name of the profile", "Profilens navn")
     ("New in your library", "Nyt i dit bibliotek")
+    ("New music by the artists in your library", "Ny musik fra kunstnerne i dit bibliotek")
     ("New playlist", "Ny playliste")
     ("Newest first", "Nyeste først")
     ("Next", "Næste")
@@ -290,6 +294,7 @@ pub const TEXTS: [(str, str); 659] = [
     ("Nothing has \"{1}\" in its title, artist or album.", "Ingen har \"{1}\" i titel, kunstner eller album.")
     ("Nothing here any more", "Her er ikke mere")
     ("Nothing here has \"{1}\" in its title, artist or album.", "Intet her har \"{1}\" i titel, kunstner eller album.")
+    ("Nothing here yet", "Her er ikke noget endnu")
     ("Nothing in your library is like \"{1}\".", "Intet i dit bibliotek ligner \"{1}\".")
     ("Nothing is missing", "Intet mangler")
     ("Nothing matches", "Intet passer")
@@ -459,6 +464,7 @@ pub const TEXTS: [(str, str); 659] = [
     ("Stop looking things up", "Stop med at slå op")
     ("Stopped before the end", "Stoppet før tid")
     ("Stopping…", "Stopper…")
+    ("Suggested for you", "Forslag til dig")
     ("Switch to dark mode", "Skift til mørk tilstand")
     ("Switch to light mode", "Skift til lys tilstand")
     ("System", "System")

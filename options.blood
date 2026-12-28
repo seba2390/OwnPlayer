@@ -8,7 +8,8 @@ OwnPlayer, a local music player.
   ownplayer --folder DIR    add DIR to the library first
   ownplayer --theme KEY     start with a theme: mistral, midnight, fjord, vinyl, orchard, plum, contrast,
                             paper, glacier, oxblood
-  ownplayer --page NAME     start on a page: home, songs, artists, albums, explore, map, favorites, queue, settings
+  ownplayer --page NAME     start on a page: home, songs, artists, albums, explore, map, favorites, queue, news,
+                            suggested, settings
   ownplayer --bring-in      bring the library of the first OwnPlayer in, without a window
   ownplayer --measure       print how long the slow parts take here; with --folder DIR, reading DIR too
   ownplayer --play FILE     play one file without a window
@@ -76,6 +77,8 @@ fn page(name: str) -> ownplayer.app.Page fails { BadArgument } {
         "favorites" => .Favorites
         "queue" => .Queue
         "settings" => .Settings
+        "news" => .News
+        "suggested" => .Suggested
         _ => fail BadArgument {}
     }
 }

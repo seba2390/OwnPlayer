@@ -2,7 +2,7 @@
 namespace ownplayer.app
 
 @derive(Copy, Eq, Show)
-pub enum Page { Home, Found, Songs, Artists, Albums, Explore, Map, Favorites, Added, Played, Queue, Genre, Year, Playlist, Most, Gaps, Story, Info, Settings, Player }
+pub enum Page { Home, Found, Songs, Artists, Albums, Explore, Map, Favorites, Added, Played, Queue, Genre, Year, Playlist, Most, Gaps, Story, Info, Settings, Player, News, Suggested }
 
 /// A page, and what is open on it: an artist, album, genre, year or playlist by its key.
 @derive(Eq, Show)
@@ -18,7 +18,7 @@ pub struct Place {
 /// Whether it shows a table of songs.
 pub fn Place.is_table(p: Place) -> bool {
     match p.page {
-        .Home | .Found | .Explore | .Map | .Story | .Info | .Settings | .Player => false
+        .Home | .Found | .Explore | .Map | .Story | .Info | .Settings | .Player | .News | .Suggested => false
         .Artists | .Albums => !p.open.is_empty()
         _ => true
     }

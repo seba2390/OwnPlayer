@@ -252,9 +252,10 @@ fn App.weigh(mut a: App) needs { sql.Db } fails { sql.Error } {
 // Starting where the listener left off
 
 /// The pages one can come back to, by the names they are stored under.
-const RETURNS: [(Page, str); 13] = [
+const RETURNS: [(Page, str); 15] = [
     (.Home, "home"), (.Songs, "songs"), (.Artists, "artists"), (.Albums, "albums"), (.Explore, "explore"), (.Map, "map"), (.Favorites, "favorites")
     (.Added, "added"), (.Played, "played"), (.Genre, "genre"), (.Year, "year"), (.Playlist, "playlist"), (.Most, "most")
+    (.News, "news"), (.Suggested, "suggested")
 ]
 
 /// Notes the page that is open, unless it is one that would make no sense the next time.

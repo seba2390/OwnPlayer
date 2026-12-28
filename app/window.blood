@@ -50,6 +50,8 @@ priv fn contents(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         .Map => map_page(a, t, mut v)
         .Info => info(a, t, mut v)
         .Settings => settings(a, t, mut v)
+        .News => news_page(a, t, mut v)
+        .Suggested => suggested_page(a, t, mut v)
         _ => if a.at.is_shelf() { shelf(a, t, mut v) } else { table(a, t, mut v) }
     }
 }

@@ -49,6 +49,7 @@ fn App.frame_covers(mut a: App) {
     a.covers.drawn = Vec.zeroed_atomic_u32(a.albums.len() + a.artists.len() + a.tracks.len() + a.genres.len() + RELEASES + STORED)
     // They say which of the library's albums they are.
     a.story.forget()
+    a.news.stale = true
 }
 
 /// The picture of a song's album. Songs that name no album each have their own.

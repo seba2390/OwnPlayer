@@ -237,6 +237,7 @@ priv fn App.start_over(mut a: App) needs { sql.Db, std.sys.Clock, ownplayer.outp
     a.open_prefs()?
     a.map.listening = false
     a.forget_online_choice()?
+    a.forget_news_choice()?
     a.forget_suggestions_choice()?
     a.forget_timing_choice()?
     a.devices.chosen = ""

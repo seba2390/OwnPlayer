@@ -1,0 +1,104 @@
+namespace ownplayer.online.news
+
+priv fn wanted(name: str, albums: [str], songs: [str]) -> Wanted {
+    let a = ownplayer.online.artists.Artist { id: ownplayer.online.artists.id_of(name), name: name.clone(), lookups: [name.clone()] }
+    Wanted { artist: a, works: ownplayer.online.ids.Works { albums: [x.clone() for x in albums], songs: [x.clone() for x in songs] } }
+}
+
+priv fn found(key: str, title: str, date: str) -> Item {
+    Item { artist: "nova", by: "Nova", release: ownplayer.online.profile.Release { key: key.clone(), title: title.clone(), date: date.clone(), kind: "Album", page: "", cover: "" } }
+}
+
+test "days are written as dates" {
+    assert date_of(0) == "1970-01-01" && date_of(day_of(1_798_500_000)) == "2026-12-28"
+    assert date_of(19_782) == "2024-02-29" && date_of(19_783) == "2024-03-01"
+}
+
+test "the list is read in stretches that leave no day out" {
+    let all = spans(20_000, true)
+    assert all[0].ahead && all[0].days == DAYS
+    let next: u64 = 20_000
+    for s in all[1..] { assert s.day <= next && s.day + 1 >= next; next = s.day - s.days }
+    assert next <= 20_000 - DAYS + 1 && spans(20_000, false).len() == 2
+}
+
+test "of several namesakes the one who released what the library has is meant" {
+    let pages: Vec<(str, u64, str)> = [
+        ("https://api.deezer.com/artist/1/albums", 200, "{\"data\":[{\"id\":10,\"title\":\"Elsewhere\",\"release_date\":\"2026-12-01\",\"record_type\":\"album\",\"link\":\"https://www.deezer.com/album/10\"}]}")
+        ("https://api.deezer.com/artist/2/albums", 200, "{\"data\":[{\"id\":20,\"title\":\"First Light\",\"release_date\":\"2019-01-01\",\"record_type\":\"album\",\"link\":\"https://www.deezer.com/album/20\"},{\"id\":21,\"title\":\"Second Light\",\"release_date\":\"2026-12-20\",\"record_type\":\"single\",\"link\":\"https://www.deezer.com/album/21\"}]}")
+        ("https://api.deezer.com/search/artist", 200, "{\"data\":[{\"id\":1,\"name\":\"Nova\",\"nb_fan\":90000},{\"id\":2,\"name\":\"Nova\",\"nb_fan\":12},{\"id\":3,\"name\":\"Nova Twins\",\"nb_fan\":5}]}")
+    ]
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages) } {
+        let w = wanted("Nova", [ownplayer.online.discography.title_key("First Light")], [])
+        let m = from_deezer(w)?
+        assert m.id == "2" && [r.title.clone() for r in m.releases] == ["First Light", "Second Light"]
+        assert from_deezer(wanted("Nova", ["nothing alike"], []))?.id == ""
+    }
+}
+
+test "the list gives what is by the artists, also as guests, and nothing without a day" {
+    let list = "{\"payload\":{\"releases\":[
+        {\"artist_credit_name\":\"Someone feat. Nova\",\"artist_mbids\":[\"m1\",\"m2\"],\"release_date\":\"2027-01-05\",\"release_group_mbid\":\"g1\",\"release_group_primary_type\":\"Single\",\"release_mbid\":\"r1\",\"release_name\":\"Together\",\"caa_id\":7,\"caa_release_mbid\":\"r1\"},
+        {\"artist_credit_name\":\"Nova\",\"artist_mbids\":[\"m2\"],\"release_date\":\"2027-02\",\"release_group_mbid\":\"g2\",\"release_name\":\"Some Day\"},
+        {\"artist_credit_name\":\"Stranger\",\"artist_mbids\":[\"m9\"],\"release_date\":\"2027-01-06\",\"release_group_mbid\":\"g3\",\"release_name\":\"Other\"}]}}"
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([("https://api.listenbrainz.org/", 200, list)]) } {
+        let hits = read_list(Span { day: 20_000, days: 90, ahead: true }, [wanted("Nova", [], [])], [])?
+        assert hits.len() == 1 && hits[0].mbids == ["m1", "m2"] && hits[0].item.release.key == "musicbrainz:g1"
+        assert hits[0].item.release.cover == "https://coverartarchive.org/release/r1/7-500.jpg" && hits[0].item.release.kind == "Single"
+    }
+}
+
+test "what Deezer has takes the place of the same from the list, and stays found when it was" {
+    let all: Vec<Item> = []
+    let (new, none) = merge(mut all, [found("musicbrainz:a", "Second Light", "2027-01-05")], 100)
+    assert new.len() == 1 && none.is_empty()
+    let (changed, gone) = merge(mut all, [found("deezer:21", "Second Light", "2027-01-05")], 200)
+    assert changed.len() == 1 && gone == ["musicbrainz:a"] && all.len() == 1 && all[0].found == 100
+    assert merge(mut all, [found("musicbrainz:a", "Second Light", "2027-01-05")], 300).0.is_empty()
+    assert merge(mut all, [found("deezer:21", "Second Light", "2027-01-05")], 300).0.is_empty()
+    // A picture stays when a site has none.
+    let drawn = found("deezer:21", "Second Light", "2027-01-05")
+    drawn.release.cover = "https://coverartarchive.org/a.jpg"
+    assert merge(mut all, [drawn], 400).0.len() == 1
+    assert merge(mut all, [found("deezer:21", "Second Light", "2027-01-05")], 500).0.is_empty()
+}
+
+test "who is meant on the list follows from what Deezer has, and a busy MusicBrainz leaves the rest open" {
+    let one = "{\"artist_credit_name\":\"Nova\",\"artist_mbids\":[\"m2\"],\"release_group_primary_type\":\"Album\",\"release_date\":\"2027-01-05\""
+    let list = "{\"payload\":{\"releases\":[$one,\"release_group_mbid\":\"g1\",\"release_name\":\"Second Light\"},$one,\"release_group_mbid\":\"g2\",\"release_name\":\"Third Light\"},{\"artist_credit_name\":\"Nova\",\"artist_mbids\":[\"m7\"],\"release_date\":\"2027-01-05\",\"release_group_mbid\":\"g3\",\"release_name\":\"By Another\"}]}}"
+    let pages: Vec<(str, u64, str)> = [
+        ("https://api.deezer.com/artist/2/albums", 200, "{\"data\":[{\"id\":21,\"title\":\"Second Light\",\"release_date\":\"2026-12-20\",\"record_type\":\"album\",\"link\":\"https://www.deezer.com/album/21\"}]}")
+        ("https://api.listenbrainz.org/", 200, list)
+        ("https://musicbrainz.org/", 503, "")
+    ]
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages) } {
+        let jobs = std.sync.Channel.new<Job>(0)
+        let news = std.sync.Channel.new<ownplayer.worker.News>(0)
+        let w = wanted("Nova", [], [])
+        w.deezer = .Some("2")
+        assert check([w], [], 20_815, false, jobs, news)
+        let last: Option<(Vec<str>, bool)> = .None
+        let ids: Vec<str> = []
+        news.close()
+        loop {
+            let .Ok(said) = try news.recv() else { break }
+            match move said {
+                .Releases { item: .List { items, sure } } => last = .Some(([i.release.title.clone() for i in items], sure))
+                .Releases { item: .Ids { all } } => for k in all { if k.fits { ids.push(k.id.clone()) } }
+                _ => {}
+            }
+        }
+        assert last == .Some((["Third Light"], false)) && ids == ["m2"]
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move news)
+    }
+}
+
+test "a release that two artists of the library made together is there once" {
+    let long = found("deezer:5", "Flower in a Storm (feat. Nova, Ann) [From a Film]", "2026-10-15")
+    let short = found("musicbrainz:5", "Flower In A Storm", "2026-10-15")
+    short.artist = "ann"
+    assert is_same(long, short) && name_key("Ørken (feat. Nova)") == name_key("Ørken")
+    short.release.date = "2026-10-16"
+    assert !is_same(long, short)
+}

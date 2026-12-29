@@ -1,0 +1,336 @@
+/// New and coming releases by the artists in the library. Deezer is asked about each artist. ListenBrainz has a list
+/// of what everyone releases, also of what is still to come, which is gone through here, so that nobody is told who
+/// is in the library.
+namespace ownplayer.online.news
+
+pub const SCHEMA: str = """
+CREATE TABLE artist_news (key TEXT PRIMARY KEY, artist_id TEXT NOT NULL, artist TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL, date TEXT NOT NULL, page TEXT NOT NULL, cover TEXT NOT NULL, found_at INTEGER NOT NULL);
+"""
+
+/// How long a release is news, in days, which is also how far ahead ListenBrainz looks.
+pub const DAYS: u64 = 90
+
+/// A release, whose artist it is in the library, and who it is by as its cover says.
+@derive(Eq, Show)
+pub struct Item {
+    pub artist: str
+    pub by: str
+    pub release: ownplayer.online.profile.Release
+    /// When it was first seen, in seconds since 1970.
+    pub found: u64 = 0
+}
+
+/// Someone whose releases are wanted.
+pub struct Wanted {
+    pub artist: ownplayer.online.artists.Artist
+    /// Whether Deezer is to be asked. The list is gone through for everyone.
+    pub ask: bool = true
+    pub works: ownplayer.online.ids.Works
+    /// The one on Deezer, or "" when nobody there is. `.None` when nobody looked yet.
+    pub deezer: Option<str> = .None
+}
+
+/// A cover to fetch: the name it is kept under, what it is of, and the address its source gave.
+@derive(Eq, Show)
+pub struct Sleeve { pub key: str, pub album: ownplayer.online.albums.Album, pub known: str }
+
+pub enum Job {
+    /// Looks for releases since `DAYS` before `today`. The list is read as far back only when `whole`.
+    Check { artists: Vec<Wanted>, known: Vec<ownplayer.online.ids.Known>, today: u64, whole: bool }
+    Covers { all: Vec<Sleeve> }
+    /// Only makes the worker leave what it is doing, as every job does.
+    Halt
+}
+
+pub enum Found {
+    Ids { all: Vec<ownplayer.online.ids.Known> }
+    /// The artist was asked about, and has these.
+    Artist { id: str, items: Vec<Item> }
+    /// The list was read, and had these besides. `sure` is false when some of it didn't come, or MusicBrainz was too
+    /// busy to say who some of the others are by.
+    List { items: Vec<Item>, sure: bool }
+    /// `.None` when there is no picture. Nothing is told of one that couldn't be asked for.
+    Cover { key: str, picture: Option<ownplayer.online.gather.Photo> }
+    /// The covers that were asked for are through.
+    Rested
+    /// `reached` is false when nobody could be asked.
+    Ended { reached: bool }
+}
+
+priv fn tell(news: std.sync.Channel<ownplayer.worker.News>, move f: Found) { let _ = news.send(.Releases { item: f }) }
+
+/// Runs until `jobs` closes.
+pub fn worker(jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Clock, ownplayer.online.web.Web } {
+    provide { ownplayer.online.web.Web.Idle } { work(jobs, news) }
+}
+
+priv fn work(jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Clock, ownplayer.online.web.Web } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        match move job {
+            .Halt => {}
+            .Covers { all } => {
+                for s in all {
+                    if is_wanted_elsewhere(jobs, news) { break }
+                    match try ownplayer.online.albums.small_cover(s.album, s.known) {
+                        .Ok(c) => tell(news, .Cover { key: s.key.clone(), picture: if c is .Some(it) { .Some(ownplayer.online.gather.Photo { data: it.data.clone(), url: it.url.clone() }) } else { .None } })
+                        .Err(_) => {}
+                    }
+                }
+                tell(news, .Rested)
+            }
+            .Check { artists, known, today, whole } => { let reached = check(artists, known, today, whole, jobs, news); tell(news, .Ended { reached }) }
+        }
+    }
+}
+
+priv fn is_wanted_elsewhere(jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) -> bool { jobs.len() > 0 || jobs.is_closed() || news.is_closed() }
+
+/// Artists in a row that couldn't be asked about before the rest is left for another time.
+const PATIENCE: u64 = 5
+
+priv fn check(artists: [Wanted], known: [ownplayer.online.ids.Known], today: u64, whole: bool, jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) -> bool needs { std.sys.Clock, ownplayer.online.web.Web } {
+    let since = date_of(today - DAYS)
+    let reached = false
+    let failed: u64 = 0
+    // What each artist has on Deezer by now, by title, so that the list only adds to it.
+    let had: Vec<Set<str>> = [Set.new() for _ in artists]
+    // What Deezer has no picture of yet, which is often so before the day.
+    let bare: Vec<Item> = []
+    for i in 0..artists.len() {
+        if failed >= PATIENCE { break }
+        if is_wanted_elsewhere(jobs, news) { return reached }
+        let w: view Wanted = artists[i]
+        if !w.ask { continue }
+        match try from_deezer(w) {
+            .Ok(m) => {
+                reached = true
+                failed = 0
+                if w.deezer is .None { tell(news, .Ids { all: [ownplayer.online.ids.Known { artist: w.artist.id.clone(), site: .Deezer, id: m.id.clone(), fits: !m.id.is_empty() }] }) }
+                for r in m.releases { let _ = had[i].insert(name_key(r.title)) }
+                let fresh = [Item { artist: w.artist.id.clone(), by: w.artist.name.clone(), release: r.clone() } for r in m.releases if is_whole(r.date) && !(r.date.cmp(since) is .Less)]
+                for f in fresh { if f.release.cover.is_empty() { bare.push(f.clone()) } }
+                tell(news, .Artist { id: w.artist.id.clone(), items: once(fresh) })
+            }
+            .Err(_) => failed += 1
+        }
+    }
+    let hits: Vec<Hit> = []
+    let all_known = true
+    let read = false
+    for s in spans(today, whole) {
+        if is_wanted_elsewhere(jobs, news) { return reached }
+        // A part that doesn't come leaves the others, and all of it is read again before long.
+        match try read_list(s, artists, known) { .Ok(some) => { read = true; for h in some { hits.push(h.clone()) } }, .Err(_) => all_known = false }
+    }
+    if !read { return reached }
+    let sure: Vec<Item> = []
+    // By artist and MusicBrainz id, whether that is who is meant.
+    let fits: Map<str, bool> = Map.new()
+    for k in known { if k.site is .MusicBrainz { let _ = fits.insert("${k.artist}\n${k.id}", k.fits) } }
+    // Whoever released by themselves what the artist has on Deezer is that artist, so nobody has to be asked.
+    let learnt: Vec<ownplayer.online.ids.Known> = []
+    for h in hits {
+        if h.mbids.len() != 1 || !had[h.at].contains(name_key(h.item.release.title)) { continue }
+        let name = "${h.item.artist}\n${h.mbids[0]}"
+        if (try fits.get(name)) == .Ok(true) { continue }
+        let _ = fits.insert(name, true)
+        learnt.push(ownplayer.online.ids.Known { artist: h.item.artist.clone(), site: .MusicBrainz, id: h.mbids[0].clone(), fits: true })
+    }
+    if !learnt.is_empty() { tell(news, .Ids { all: learnt }) }
+    for h in hits {
+        if is_wanted_elsewhere(jobs, news) { return reached }
+        if had[h.at].contains(name_key(h.item.release.title)) {
+            if !h.item.release.cover.is_empty() && bare.find_index({ b => is_same(b, h.item) }) is .Some(at) { let it = bare[at].clone(); it.release.cover = h.item.release.cover.clone(); sure.push(it) }
+            continue
+        }
+        let yes = h.mbids.any({ mbid => (try fits.get("${h.item.artist}\n$mbid")) == .Ok(true) })
+        for mbid in h.mbids {
+            if yes { break }
+            let name = "${h.item.artist}\n$mbid"
+            if fits.contains(name) { continue }
+            let .Ok(is) = try ownplayer.online.ids.is_on_musicbrainz(mbid, artists[h.at].works) else { all_known = false; continue }
+            let _ = fits.insert(name, is)
+            tell(news, .Ids { all: [ownplayer.online.ids.Known { artist: h.item.artist.clone(), site: .MusicBrainz, id: mbid.clone(), fits: is }] })
+            yes = is
+        }
+        if yes { sure.push(h.item.clone()) }
+    }
+    tell(news, .List { items: once(sure), sure: all_known })
+    true
+}
+
+priv fn from_deezer(w: Wanted) -> ownplayer.online.ids.Match needs { std.sys.Clock, ownplayer.online.web.Web } fails { ownplayer.online.web.Unreachable } {
+    match w.deezer {
+        .Some(id) => ownplayer.online.ids.Match { id: id.clone(), releases: if id.is_empty() { [] } else { ownplayer.online.deezer.albums(id)? } }
+        .None => ownplayer.online.ids.on_deezer(w.artist, w.works)? ?? ownplayer.online.ids.Match { id: "", releases: [] }
+    }
+}
+
+/// One release per title, as there are often several editions, and the plainest of them.
+fn once(all: [Item]) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for i in all {
+        match out.find_index({ o => is_same(o, i) }) {
+            .Some(at) => if i.release.title.char_count() < out[at].release.title.char_count() { out[at] = i.clone() }
+            .None => out.push(i.clone())
+        }
+    }
+    out
+}
+
+/// Whether two are the same release, whichever site they came from. Two artists of the library may be on it together,
+/// and then the day tells.
+pub fn is_same(a: Item, b: Item) -> bool {
+    a.release.key == b.release.key || ((a.artist == b.artist || a.release.date == b.release.date) && name_key(a.release.title) == name_key(b.release.title))
+}
+
+/// What a release is compared by. Only some sites name the guests in the title.
+fn name_key(title: str) -> str {
+    let low = std.text.lower(title)
+    for g in ["(feat", "[feat", "(ft.", "[ft.", "(with ", "[with "] { if (try low.find(g)) is .Ok(i) && i > 0 && i <= title.len() && low.len() == title.len() { return ownplayer.online.discography.title_key(title[0..i]) } }
+    ownplayer.online.discography.title_key(title)
+}
+
+// The list of what everyone releases
+
+/// Something on the list that may be by the artist at `at`, if one of the ids is theirs.
+@derive(Eq, Show)
+struct Hit { at: u64, mbids: Vec<str>, item: Item }
+
+/// A stretch of the list: the days before `day` or after it.
+@derive(Copy, Eq, Show)
+struct Span { day: u64, days: u64, ahead: bool }
+
+/// Days to ask for at once. Three weeks of a busy autumn come to 6 MB, and `web` takes 8.
+const STRETCH: u64 = 14
+
+/// What comes, and what came lately, or all that is still news.
+fn spans(today: u64, whole: bool) -> Vec<Span> {
+    let out: Vec<Span> = [Span { day: today, days: DAYS, ahead: true }]
+    let back: u64 = 0
+    while back < (if whole { DAYS } else { STRETCH }) { out.push(Span { day: today - back, days: std.num.min(STRETCH, DAYS - back), ahead: false }); back += STRETCH + 1 }
+    out
+}
+
+const LIST_MS: u64 = 60_000
+
+fn Span.url(s: Span) -> str { "https://api.listenbrainz.org/1/explore/fresh-releases/?release_date=${date_of(s.day)}&days=${s.days}&past=${!s.ahead}&future=${s.ahead}" }
+
+fn read_list(s: Span, artists: [Wanted], known: [ownplayer.online.ids.Known]) -> Vec<Hit> needs { std.sys.Clock, ownplayer.online.web.Web } fails { ownplayer.online.web.Unreachable } {
+    let doc = ownplayer.online.web.json_of(ownplayer.online.web.Ask { url: s.url(), timeout_ms: LIST_MS })?
+    let places: Map<str, u64> = Map.new()
+    for i in 0..artists.len() { for name in artists[i].artist.lookups { let _ = places.insert(ownplayer.online.artists.id_of(name), i) }; let _ = places.insert(artists[i].artist.id.clone(), i) }
+    let numbers: Map<str, u64> = Map.new()
+    for k in known { if k.site is .MusicBrainz && k.fits && (try places.get(k.artist)) is .Ok(i) { let _ = numbers.insert(k.id.clone(), i) } }
+    let out: Vec<Hit> = []
+    let .Some(payload) = doc.root().get("payload") else { return out }
+    let .Some(list) = payload.get("releases") else { return out }
+    for i in 0..list.len() {
+        let .Some(n) = list.at(i) else { continue }
+        let by = ownplayer.online.json.text(n, "artist_credit_name")
+        let mbids: Vec<str> = []
+        for k in 0..ownplayer.online.json.count(n, "artist_mbids") { mbids.push(ownplayer.online.json.text(n, "artist_mbids.$k")) }
+        let whose: Vec<(u64, Vec<str>)> = []
+        for id in mbids { if (try numbers.get(id)) is .Ok(at) { whose.push((at, [id.clone()])) } }
+        for id in ownplayer.people.names(by) { if (try places.get(id)) is .Ok(at) && !whose.any({ w => w.0 == at }) { whose.push((at, mbids.clone())) } }
+        if whose.is_empty() { continue }
+        let release = release_of(n)
+        if release.title.is_empty() || !is_whole(release.date) { continue }
+        for w in whose { out.push(Hit { at: w.0, mbids: w.1.clone(), item: Item { artist: artists[w.0].artist.id.clone(), by: by.clone(), release: release.clone() } }) }
+    }
+    out
+}
+
+priv fn release_of(n: std.json.DocNode) -> ownplayer.online.profile.Release {
+    let id = ownplayer.online.json.text(n, "release_group_mbid")
+    let picture = ownplayer.online.json.text(n, "caa_id")
+    let first = ownplayer.online.json.text(n, "release_group_primary_type")
+    let second = ownplayer.online.json.text(n, "release_group_secondary_type")
+    ownplayer.online.profile.Release {
+        key: "musicbrainz:$id", title: ownplayer.online.json.text(n, "release_name"), kind: ownplayer.online.musicbrainz.kind_of(first, second)
+        date: ownplayer.online.json.text(n, "release_date"), page: "https://musicbrainz.org/release-group/$id"
+        cover: if picture.is_empty() { "" } else { "https://coverartarchive.org/release/${ownplayer.online.json.text(n, "caa_release_mbid")}/$picture-500.jpg" }
+    }
+}
+
+// Days, counted from the start of 1970
+
+pub fn day_of(seconds: u64) -> u64 { seconds / 86_400 }
+
+/// "2026-12-28". After Howard Hinnant's `civil_from_days`, which counts years from March.
+pub fn date_of(day: u64) -> str {
+    let z = day + 719_468
+    let era = z / 146_097
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let y = yoe + era * 400 + (if m <= 2 { 1u64 } else { 0 })
+    "$y-${two(m)}-${two(d)}"
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Whether a date says the day. ISO dates that do can be compared as texts.
+pub fn is_whole(date: str) -> bool { date.len() == 10 && date.byte(4) == '-' && date.byte(7) == '-' }
+
+// What is kept
+
+@derive(sql.Row)
+priv struct Row { key: str, artist_id: str, artist: str, title: str, kind: str, date: str, page: str, cover: str, found_at: u64 }
+
+/// Everything that is still news.
+pub fn load() -> Vec<Item> needs { sql.Db } fails { sql.Error } {
+    [
+        Item { artist: r.artist_id.clone(), by: r.artist.clone(), found: r.found_at, release: ownplayer.online.profile.Release { key: r.key.clone(), title: r.title.clone(), kind: r.kind.clone(), date: r.date.clone(), page: r.page.clone(), cover: r.cover.clone() } }
+        for r in sql"SELECT key, artist_id, artist, title, kind, date, page, cover, found_at FROM artist_news".query_as<Row>()?
+    ]
+}
+
+pub fn save(all: [Item]) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        for i in all {
+            let r: view ownplayer.online.profile.Release = i.release
+            let _ = tx.exec(sql"INSERT INTO artist_news(key, artist_id, artist, title, kind, date, page, cover, found_at) VALUES(${r.key}, ${i.artist}, ${i.by}, ${r.title}, ${r.kind}, ${r.date}, ${r.page}, ${r.cover}, ${i.found}) ON CONFLICT(key) DO UPDATE SET artist_id = excluded.artist_id, artist = excluded.artist, title = excluded.title, kind = excluded.kind, date = excluded.date, page = excluded.page, cover = excluded.cover")?
+        }
+    }?
+}
+
+/// Lets go of releases, with their covers.
+pub fn drop(keys: [str]) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        for k in keys {
+            let _ = tx.exec(sql"DELETE FROM artist_news WHERE key = $k")?
+            let _ = tx.exec(sql"DELETE FROM pictures WHERE key = ${cover_key(k)}")?
+        }
+    }?
+}
+
+/// The name a release's cover is kept under.
+pub fn cover_key(key: str) -> str { "news:$key" }
+
+/// Puts what was found among what there is. Returns what is new or has changed, and the keys of what made way for it:
+/// a release that Deezer has by now, with a page to listen on, takes the place of the one from the list.
+pub fn merge(mut all: Vec<Item>, found: [Item], now: u64) -> (Vec<Item>, Vec<str>) {
+    let changed: Vec<Item> = []
+    let gone: Vec<str> = []
+    for f in found {
+        let new = f.clone()
+        new.found = now
+        if all.find_index({ o => is_same(o, f) }) is .Some(at) {
+            if !is_deezer(f) && is_deezer(all[at]) { continue }
+            new.found = all[at].found
+            if new.release.cover.is_empty() { new.release.cover = all[at].release.cover.clone() }
+            if all[at] == new { continue }
+            if all[at].release.key != new.release.key { gone.push(all[at].release.key.clone()) }
+            all[at] = new.clone()
+        } else { all.push(new.clone()) }
+        changed.push(new)
+    }
+    (changed, gone)
+}
+
+priv fn is_deezer(i: Item) -> bool { i.release.key.starts_with("deezer:") }

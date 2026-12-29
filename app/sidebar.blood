@@ -70,7 +70,7 @@ priv fn discover(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     v.row("discover_title", ui.Box { h: .Fixed { pt: 32.0 }, align: .Center, pad: ui.Insets { left: 10.0, top: 6.0, right: 2.0, bottom: 0.0 } }) { mut v =>
         words(mut v, "text", t.tr("Discover"), .Fill, 13.0, ui.FACE_SEMIBOLD, t.soft)
     }
-    nav(mut v, high, "news", t.tr("Artist news"), .News, "", a.at.page is .News, t, .Show { page: .News })
+    nav(mut v, high, "news", t.tr("Artist news"), .News, "", a.at.page is .News, t, .Show { page: .News }, a.news.unseen > 0)
     nav(mut v, high, "suggested", t.tr("Suggested for you"), .Sparkle, "", a.at.page is .Suggested, t, .Show { page: .Suggested })
     v.spacer("after_discover", .Fill, .Fixed { pt: 8.0 })
 }
@@ -100,16 +100,20 @@ priv fn brand(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-/// A line that opens a page, with a short `note` at its end.
-fn nav(mut v: ui.View<Msg>, high: f32, key: str, label: str, mark: Icon, note: str, on: bool, t: ownplayer.themes.Theme, move msg: Msg) {
+/// A line that opens a page, with a short `note` or a `dot` at its end. The dot says that there is something new.
+priv fn nav(mut v: ui.View<Msg>, high: f32, key: str, label: str, mark: Icon, note: str, on: bool, t: ownplayer.themes.Theme, move msg: Msg, dot: bool = false) {
     let st = line_style(key, on, t, mut v)
     let ink = if on { t.accent_text } else { t.text }
     v.row(key, ui.Box { h: .Fixed { pt: high }, gap: 12.0, align: .Center, style: st }) { mut v =>
         v.on_click(move msg)
-        v.describe(if on { ui.SELECTED } else { 0 }, note)
+        v.describe(if on { ui.SELECTED } else { 0 }, if dot { t.tr("New") } else { note.clone() })
         icon(mut v, "mark", mark, 18.0, ownplayer.themes.ink(ink))
         words(mut v, "label", label, .Fill, 14.0, if on { ui.FACE_BOLD } else { ui.FACE_MEDIUM }, ink)
         if !note.is_empty() { words(mut v, "note", note, .Hug, 13.0, ui.FACE_REGULAR, t.soft) }
+        if dot {
+            let st = v.style(ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.accent)) })
+            v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: st })
+        }
     }
 }
 

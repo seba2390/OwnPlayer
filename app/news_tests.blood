@@ -1,0 +1,66 @@
+namespace ownplayer.app
+
+/// 28 December 2026.
+const THEN: u64 = 1_798_500_000
+
+priv fn item(title: str, date: str, kind: str) -> ownplayer.online.news.Item {
+    ownplayer.online.news.Item { artist: "ann", by: "Ann", release: ownplayer.online.profile.Release { key: "deezer:$title", title: title.clone(), date: date.clone(), kind: kind.clone(), page: "https://example.org/$title", cover: "" } }
+}
+
+priv fn hear_news_of(mut r: Rig, move item: ownplayer.online.news.Found) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
+    let _ = r.news.send(.Releases { item: move item })
+    r.send(.Tick)
+    r.app.now = THEN
+}
+
+test "releases are out or coming, the newest and the next first, with a dot until the page was open" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.now = THEN
+        hear_news_of(mut r, .Artist { id: "ann", items: [item("Old", "2026-10-20", "Album"), item("Latest", "2026-12-27", "Single"), item("Far", "2027-03-01", "Album"), item("Soon", "2027-01-02", "EP"), item("Gone", "2026-01-02", "EP")] })
+        r.app.lay_news()
+        let n: view NewsView = r.app.news
+        assert [c.item.release.title.clone() for c in n.out] == ["Latest", "Old"]
+        assert [c.item.release.title.clone() for c in n.coming] == ["Soon", "Far"]
+        assert n.unseen == 2
+        assert r.app.stretch("2026-12-27") == "This past week" && r.app.stretch("2026-10-20") == "Earlier"
+        assert r.app.stretch("2027-01-02") == "In the next week" && r.app.stretch("2027-03-01") == "Later"
+        r.send(.Show { page: .News })
+        assert r.app.news.unseen == 0
+        // Another start knows them, and that they were seen.
+        let again = App.open()?
+        assert again.news.items.len() == 5 && again.news.seen == r.app.news.seen
+        for size in [(960.0f32, 620.0f32), (1600.0, 1000.0)] {
+            r.send(.Resize { w: size.0, h: size.1 })
+            let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+            let shell = ui.FakeShell {}
+            for part in [NewsPart.Out, .Coming] {
+                r.send(.News { step: .Part { to: part } })
+                w.invalidate()
+                let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+            }
+        }
+    } }
+}
+
+test "nobody is asked before online look-ups were chosen, nor when news is off" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.now = THEN
+        r.app.news.checked = true
+        r.app.tend_news()?
+        assert !r.app.news.checking
+        r.send(.News { step: .Switch { on: true } })
+        r.app.tend_news()?
+        assert r.app.news.checking && r.app.news.whole
+        let jobs = r.app.news.take_jobs()
+        assert jobs.len() == 1 && jobs[0] is .Check { .. }
+        r.send(.News { step: .Switch { on: false } })
+        assert r.app.news.take_jobs()[0] is .Halt
+        hear_news_of(mut r, .Ended { reached: true })
+        r.app.tend_news()?
+        assert !r.app.news.checking && App.open()?.has_news_on() == false
+    } }
+}

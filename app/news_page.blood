@@ -1,9 +1,123 @@
-/// New music by the artists in the library.
+/// The page with new music by the artists in the library.
 namespace ownplayer.app
 
+const NEWS_GAP: f32 = 20.0
+const NEWS_W: f32 = 176.0
+/// Covers before the rest is asked for.
+const NEWS_FEW: u64 = 60
+
 fn news_page(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: a.top(), right: PAD, bottom: 0.0 } }) { mut v =>
-        title_row(mut v, t.tr("Artist news"), t.tr("New music by the artists in your library"), t) { mut v => v.spacer("none", .Fixed { pt: 0.0 }, .Fixed { pt: 1.0 }) }
-        message(mut v, t.tr("Nothing here yet"), "", t)
+    scroller(a, mut v, "page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: a.top(), right: PAD, bottom: PAD } }, BAR_INSIDE, false) { mut v =>
+        let on = a.has_news_on()
+        title_row(mut v, t.tr("Artist news"), a.news_note(), t) { mut v =>
+            if on && !a.news.checking && !a.tracks.is_empty() { pill(mut v, "check", t.tr("Check now"), .Some(.Restore), false, 42.0, t, .News { step: .Check }) }
+        }
+        if !on { calm(mut v, t.tr("Hear when your artists release something"), t.tr("OwnPlayer can look every day at Deezer and ListenBrainz. Only names are sent, never what you play."), t) { mut v => pill(mut v, "on", t.tr("Turn on"), .None, true, 42.0, t, .News { step: .Switch { on: true } }) }; return }
+        v.row("parts", ui.Box { h: .Fixed { pt: 38.0 }, gap: 4.0 }) { mut v =>
+            choice(mut v, "out", "${t.tr("Out now")}  ${a.news.out.len()}", a.news.part is .Out, t, .News { step: .Part { to: .Out } }, 38.0, 16.0)
+            choice(mut v, "coming", "${t.tr("Coming up")}  ${a.news.coming.len()}", a.news.part is .Coming, t, .News { step: .Part { to: .Coming } }, 38.0, 16.0)
+        }
+        let cards: view Vec<NewsCard> = if a.news.part is .Out { a.news.out } else { a.news.coming }
+        if cards.is_empty() {
+            if a.news.checking { calm(mut v, t.tr("Looking for new releases"), t.tr("They show up here as they are found."), t) { mut v => spinner(mut v, "busy", 22.0, t) } }
+            else if a.news.part is .Out { calm(mut v, t.tr("Nothing new right now"), t.tr("What your artists released in the last three months shows up here."), t) { mut v => v.spacer("none", .Fill, .Fixed { pt: 1.0 }) } }
+            else { calm(mut v, t.tr("Nothing announced right now"), t.tr("Many releases are only announced a few weeks ahead."), t) { mut v => v.spacer("none", .Fill, .Fixed { pt: 1.0 }) } }
+            return
+        }
+        let shown = if a.news.all { cards.len() } else { std.num.min(cards.len(), NEWS_FEW) }
+        let across = std.num.max(((a.page_w() + NEWS_GAP) / (NEWS_W + NEWS_GAP)).to_u64(), 2)
+        let w = (a.page_w() - NEWS_GAP * (across - 1).to_f32()) / across.to_f32()
+        let at: u64 = 0
+        while at < shown {
+            let name = a.stretch(cards[at].item.release.date)
+            let end = at
+            while end < shown && a.stretch(cards[end].item.release.date) == name { end += 1 }
+            v.row("over $name", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: 24.0, right: 0.0, bottom: 12.0 } }) { mut v => section(mut v, "title", t.tr(name), t) }
+            let row = at
+            while row < end {
+                v.row_ix(row, ui.Box { w: .Fill, h: .Hug, gap: NEWS_GAP, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 18.0 } }) { mut v =>
+                    for i in row..std.num.min(row + across, end) { news_card(a, cards[i], w, t, mut v) }
+                }
+                row += across
+            }
+            at = end
+        }
+        if cards.len() > NEWS_FEW {
+            v.row("rest", ui.Box { h: .Fixed { pt: 38.0 } }) { mut v => plain_button(mut v, "all", if a.news.all { t.tr("Show fewer") } else { t.put("Show all {1}", [t.number(cards.len())]) }, t, .News { step: .All { on: !a.news.all } }) }
+        }
     }
+}
+
+/// The line under the page's title.
+priv fn App.news_note(a: App) -> str {
+    let t: view ownplayer.themes.Theme = a.theme
+    if !a.has_news_on() { return t.tr("Off") }
+    if a.news.checking { return if a.news.asked < a.news.of { t.put("Asked about {1} of {2}", [t.number(a.news.asked), t.count(a.news.of, "artist")]) } else { t.tr("Going through the list of coming releases") } }
+    if !a.news.reached { return t.tr("The sources can't be reached right now. OwnPlayer tries again in an hour.") }
+    t.tr("New music by the artists in your library")
+}
+
+/// What there is to say when there is nothing to show, with something under it.
+priv fn calm(mut v: ui.View<Msg>, big: str, small: str, t: ownplayer.themes.Theme, under: |mut ui.View<Msg>| -> ()) {
+    v.col("calm", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 120.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let b = v.style(ui.Style { font: ui.Font.aligned(20.0, ui.FACE_BOLD, .Center), color: .Some(ownplayer.themes.ink(t.text)) })
+        v.text("big", big, b)
+        let s = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_REGULAR, .Center), color: .Some(ownplayer.themes.ink(t.soft)) })
+        v.text("small", small, s)
+        v.spacer("space", .Fill, .Fixed { pt: 8.0 })
+        v.row("under", ui.Box { w: .Hug, h: .Fixed { pt: 42.0 } }) { mut v => under(mut v) }
+    }
+}
+
+/// Which stretch of time a date is in, seen from today.
+fn App.stretch(a: App, date: str) -> str {
+    let today = ownplayer.online.news.day_of(a.now)
+    if !is_by(date, today) { return if is_by(date, today + 7) { "In the next week" } else if is_by(date, today + 31) { "In the next month" } else { "Later" } }
+    if !is_by(date, today - 7) { "This past week" } else if !is_by(date, today - 31) { "This past month" } else { "Earlier" }
+}
+
+priv fn is_by(date: str, day: u64) -> bool { !(date.cmp(ownplayer.online.news.date_of(day)) is .Greater) }
+
+/// A release as its cover over its name, who it is by, and what it is and when it came out.
+priv fn news_card(a: App, c: NewsCard, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let r: view ownplayer.online.profile.Release = c.item.release
+    let over = lit(mut v, r.key)
+    let st = v.style(ui.Style { radius: 14.0, bg: .Some(ui.Color.clear()), pressed_opacity: .Some(HELD) })
+    v.col(r.key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 1.0, style: st }) { mut v =>
+        v.on_click(if c.song is .Some(i) { a.to_album(i) } else { .Online { step: .Visit { url: r.page.clone() } } })
+        v.stack("art", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: w } }) { mut v =>
+            framed(mut v, "cover", a.stored_picture(ownplayer.online.news.cover_key(r.key)), sleeve(r.title), w, 14.0, over, a.theme)
+            if c.fresh { badge(mut v, t) }
+            if c.song is .None && a.news.part is .Out { sample(a, mut v, c, w, t) }
+        }
+        v.spacer("space", .Fill, .Fixed { pt: 8.0 })
+        words(mut v, "name", r.title, .Fill, 15.0, ui.FACE_BOLD, t.text)
+        link(mut v, "by", c.item.by, w, 14.0, ui.FACE_REGULAR, t.soft, t, .Open { page: .Artists, key: a.artists[c.artist].key.clone() })
+        words(mut v, "when", if c.song is .Some(_) { t.tr("In your library") } else { "${t.tr(r.kind)} · ${day_and_month(r.date, t)}" }, .Fill, 13.0, ui.FACE_REGULAR, if c.song is .Some(_) { t.accent_text } else { t.soft })
+    }
+}
+
+/// The button in the cover's lower corner that plays half a minute of the release.
+priv fn sample(a: App, mut v: ui.View<Msg>, c: NewsCard, w: f32, t: ownplayer.themes.Theme) {
+    v.col("sample", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: w }, pad: ui.Insets.all(10.0) }) { mut v =>
+        v.spacer("over", .Fill, .Fill)
+        v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 } }) { mut v =>
+            v.spacer("before", .Fill, .Fixed { pt: 1.0 })
+            preview_button(a, mut v, "preview", 40.0, t, ownplayer.online.preview.Of.Album { artist: c.item.by.clone(), title: c.item.release.title.clone() })
+        }
+    }
+}
+
+/// Says that a release came since the last visit.
+priv fn badge(mut v: ui.View<Msg>, t: ownplayer.themes.Theme) {
+    v.row("corner", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(8.0) }) { mut v =>
+        let st = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.accent)), pad: ui.Insets.xy(9.0, 0.0) })
+        v.row("new", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, style: st }) { mut v => words(mut v, "text", t.tr("New"), .Hug, 12.0, ui.FACE_BOLD, t.on_accent) }
+    }
+}
+
+/// "2026-12-27" as "27 December". The heading over it says enough about the year.
+priv fn day_and_month(date: str, t: ownplayer.themes.Theme) -> str {
+    let long = ownplayer.online.profile.show_date(date, t.tongue)
+    if long.ends_with(" ${date[0..4]}") { long[0..long.len() - 5].clone() } else { long }
 }

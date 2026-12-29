@@ -1,0 +1,283 @@
+/// Artist news: when to look for releases, what is known of them, and which are new to the listener.
+namespace ownplayer.app
+
+@derive(Copy, Eq, Show)
+pub enum NewsPart { Out, Coming }
+
+@derive(Copy, Eq, Show)
+pub enum NewsStep {
+    Switch { on: bool }
+    /// Looks right away.
+    Check
+    Part { to: NewsPart }
+    All { on: bool }
+}
+
+/// A release as the page shows it. `artist` is a place in `App.artists`, and `song` one in the library that is on it.
+pub struct NewsCard {
+    pub item: ownplayer.online.news.Item
+    pub artist: u64
+    pub song: Option<u64> = .None
+    /// Whether it came since the listener was last here.
+    pub fresh: bool = false
+}
+
+pub struct NewsView {
+    /// What the listener chose, if ever.
+    switched: Option<bool> = .None
+    items: Vec<ownplayer.online.news.Item> = []
+    /// What is out, the newest first, and what is coming, the next first.
+    pub out: Vec<NewsCard> = []
+    pub coming: Vec<NewsCard> = []
+    pub part: NewsPart = .Out
+    pub all: bool = false
+    /// Releases that came out since the page was last open.
+    pub unseen: u64 = 0
+    /// Whether the cards have to be laid out again, and the day they were laid out for.
+    pub stale: bool = true
+    day: u64 = 0
+    pub checking: bool = false
+    /// Whether that goes as far back as news does, and how many artists were asked about, of how many.
+    whole: bool = false
+    pub asked: u64 = 0
+    pub of: u64 = 0
+    /// Whether somebody answered the last time.
+    pub reached: bool = true
+    pub checked: bool = false
+    /// When to see whether anyone is due, in seconds since 1970.
+    pub next_at: u64 = 0
+    /// When the page was last open, before now and now.
+    seen: u64 = 0
+    since: u64 = 0
+    open: bool = false
+    fetching: bool = false
+    jobs: Vec<ownplayer.online.news.Job> = []
+}
+
+const NEWS_ON: str = "online.news"
+const NEWS_SEEN: str = "news.seen"
+const HOUR_S: u64 = 3_600
+/// A little less than a day and a week, so that the time of day doesn't creep.
+const DAILY_S: u64 = 20 * HOUR_S
+const WEEKLY_S: u64 = 164 * HOUR_S
+/// Until the list is gone through again when it wasn't clear who some of it is by.
+const UNSURE_S: u64 = 4 * HOUR_S
+/// Lets the window, and what the listener does first, go ahead.
+const SETTLE_S: u64 = 15
+
+/// Whether a worker is still at it.
+pub fn NewsView.is_busy(n: NewsView) -> bool { n.checking || n.fetching }
+
+pub fn NewsView.take_jobs(mut n: NewsView) -> Vec<ownplayer.online.news.Job> { std.mem.take(mut n.jobs) }
+
+/// Without a choice of its own, news goes with the rest of what is looked up.
+fn App.has_news_on(a: App) -> bool { a.news.switched ?? (a.online.chosen && a.online.on != [false; 7]) }
+
+fn App.open_news(mut a: App) needs { sql.Db } fails { sql.Error } {
+    a.news.switched = match ownplayer.store.setting(NEWS_ON)? { .Some(s) => .Some(s == "on"), .None => .None }
+    a.news.seen = std.num.parse_u64(ownplayer.store.setting(NEWS_SEEN)? ?? "") ?? 0
+    a.news.items = ownplayer.online.news.load()?
+}
+
+fn App.switch_news(mut a: App, on: bool) needs { sql.Db } fails { sql.Error } {
+    ownplayer.store.set_setting(NEWS_ON, if on { "on" } else { "off" })?
+    a.news.switched = .Some(on)
+    a.news.next_at = 0
+    a.news.stale = true
+    if !on && a.news.is_busy() { a.news.jobs.push(.Halt) }
+}
+
+fn App.forget_news_choice(mut a: App) needs { sql.Db } fails { sql.Error } {
+    ownplayer.store.forget_setting(NEWS_ON)?
+    a.news.switched = .None
+    a.news.stale = true
+}
+
+fn App.do_news(mut a: App, step: NewsStep) needs { sql.Db } fails { sql.Error } {
+    match step {
+        .Switch { on } => a.switch_news(on)?
+        .Check => {
+            ownplayer.online.store.forget_missed("news")?
+            ownplayer.online.store.forget_missed("news.list")?
+            a.news.next_at = 0
+        }
+        .Part { to } => { a.news.part = to; a.news.all = false }
+        .All { on } => a.news.all = on
+    }
+}
+
+/// What the library has by the artist of `g`.
+priv fn App.works_of(a: App, g: ownplayer.browse.Group) -> ownplayer.online.ids.Works {
+    let w = ownplayer.online.ids.Works {}
+    let seen: Set<u64> = Set.new()
+    for i in g.songs {
+        w.songs.push(ownplayer.online.discography.title_key(a.tracks[i].title))
+        let at = a.on_album[i]
+        if seen.insert(at) && a.albums[at].title != ownplayer.track.UNKNOWN_ALBUM { w.albums.push(ownplayer.online.discography.title_key(a.albums[at].title)) }
+    }
+    w
+}
+
+/// Starts looking when somebody is due. Runs with every tick, and mostly has nothing to do.
+fn App.tend_news(mut a: App) needs { sql.Db } fails { sql.Error } {
+    if a.news.day != ownplayer.online.news.day_of(a.now) { a.news.stale = true }
+    if a.now < a.news.next_at || a.now < CLOCK_SET || a.news.checking || a.scanning is .Some(_) || a.tracks.is_empty() || !a.has_news_on() { return }
+    if a.news.next_at == 0 && !a.news.checked { a.news.next_at = a.now + SETTLE_S; a.news.checked = true; return }
+    a.news.next_at = a.now + HOUR_S
+    let asked = ownplayer.online.store.missed("news", a.now)?
+    let lists = ownplayer.online.store.missed("news.list", a.now)?
+    let known = ownplayer.online.ids.known(a.now)?
+    let on_deezer: Map<str, str> = Map.new()
+    for k in known { if k.site is .Deezer { let _ = on_deezer.insert(k.artist.clone(), k.id.clone()) } }
+    let artists: Vec<ownplayer.online.news.Wanted> = []
+    let seen: Set<str> = Set.new()
+    let due: u64 = 0
+    let new = false
+    for g in a.artists {
+        let .Some(x) = a.lead(g.title) else { continue }
+        if !seen.insert(x.id.clone()) { continue }
+        let ask = !asked.contains(x.id)
+        let deezer = (try on_deezer.get(x.id)).ok()
+        if ask { due += 1; new = new || deezer is .None }
+        artists.push(ownplayer.online.news.Wanted { artist: x, ask, works: a.works_of(g), deezer })
+    }
+    if due == 0 && lists.contains("lately") { return }
+    a.news.whole = new || !lists.contains("whole")
+    a.news.checking = true
+    a.news.asked = 0
+    a.news.of = due
+    a.news.jobs.push(.Check { artists, known, today: ownplayer.online.news.day_of(a.now), whole: a.news.whole })
+}
+
+/// Keeps what the worker found.
+fn App.hear_news(mut a: App, move found: ownplayer.online.news.Found) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = seconds()
+    match move found {
+        .Ended { reached } => {
+            a.news.checking = false
+            a.news.reached = reached
+            a.ask_news_covers(now)?
+            return
+        }
+        .Rested => { a.news.fetching = false; return }
+        .Ids { all } => ownplayer.online.ids.save(all, now)?
+        .Artist { id, items } => {
+            a.news.asked += 1
+            a.keep_news(items, now)?
+            ownplayer.online.store.leave("news", id, now + DAILY_S)?
+        }
+        .List { items, sure } => {
+            a.keep_news(items, now)?
+            ownplayer.online.store.leave("news.list", "lately", now + (if sure { DAILY_S } else { UNSURE_S }))?
+            if a.news.whole { ownplayer.online.store.leave("news.list", "whole", now + (if sure { WEEKLY_S } else { UNSURE_S }))? }
+        }
+        .Cover { key, picture } => match picture {
+            .Some(p) => {
+                ownplayer.online.store.save_picture(key, p.url, p.data, now)?
+                let _ = a.online.pictures.insert(key.clone())
+                a.picture_came(key)
+            }
+            .None => ownplayer.online.store.miss_partly("news.cover", key, now)?
+        }
+    }
+}
+
+priv fn App.keep_news(mut a: App, items: [ownplayer.online.news.Item], now: u64) needs { sql.Db } fails { sql.Error } {
+    if items.is_empty() { return }
+    let (changed, gone) = ownplayer.online.news.merge(mut a.news.items, items, now)
+    ownplayer.online.news.drop(gone)?
+    ownplayer.online.news.save(changed)?
+    // It may have a picture by now.
+    for c in changed { if !c.release.cover.is_empty() { ownplayer.online.store.forget_miss("news.cover", ownplayer.online.news.cover_key(c.release.key))? } }
+    a.news.stale = a.news.stale || !changed.is_empty()
+}
+
+/// Asks for the covers that are missing, and lets go of what is no longer news.
+priv fn App.ask_news_covers(mut a: App, now: u64) needs { sql.Db } fails { sql.Error } {
+    if !a.has_news_on() { return }
+    let first = ownplayer.online.news.date_of(ownplayer.online.news.day_of(now) - ownplayer.online.news.DAYS)
+    let old: Vec<str> = [i.release.key.clone() for i in a.news.items if i.release.date.cmp(first) is .Less]
+    if !old.is_empty() {
+        ownplayer.online.news.drop(old)?
+        for k in old { let _ = a.online.pictures.remove(ownplayer.online.news.cover_key(k)) }
+        a.news.items.retain(|i: ownplayer.online.news.Item| -> bool { !old.contains(i.release.key) })
+        a.news.stale = true
+    }
+    if a.news.stale { a.lay_news() }
+    let missed = ownplayer.online.store.missed("news.cover", now)?
+    let want: Vec<ownplayer.online.news.Sleeve> = []
+    for part in [a.news.out.view_of(), a.news.coming.view_of()] {
+        for c in part {
+            let r: view ownplayer.online.profile.Release = c.item.release
+            let key = ownplayer.online.news.cover_key(r.key)
+            if a.online.pictures.contains(key) || missed.contains(key) { continue }
+            // Deezer gives the small one. The size is part of the address.
+            want.push(ownplayer.online.news.Sleeve { key, album: ownplayer.online.albums.Album { artist: c.item.by.clone(), name: ownplayer.online.first.plain(r.title) }, known: r.cover.replace("/250x250-", "/500x500-") })
+        }
+    }
+    if want.is_empty() { return }
+    a.news.fetching = true
+    a.news.jobs.push(.Covers { all: want })
+}
+
+/// Lays the cards out when something changed, and notes that the page was seen. Runs after every action.
+fn App.attend_news(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let open = a.at.page is .News
+    if open && !a.news.open { a.news.since = a.news.seen; a.news.stale = true; a.news.all = false }
+    let shut = !open && a.news.open
+    a.news.open = open
+    // The day isn't known before the first tick.
+    if a.now == 0 { return }
+    if a.news.stale { a.lay_news() }
+    if (open && a.news.unseen > 0) || shut {
+        a.news.seen = seconds()
+        ownplayer.store.set_setting(NEWS_SEEN, "${a.news.seen}")?
+        a.news.unseen = 0
+    }
+}
+
+/// Puts the releases in order, leaving out those whose artist is gone from the library, and albums it has that only
+/// came out again.
+fn App.lay_news(mut a: App) {
+    a.news.stale = false
+    a.news.day = ownplayer.online.news.day_of(a.now)
+    let (out, coming): (Vec<NewsCard>, Vec<NewsCard>) = ([], [])
+    let unseen: u64 = 0
+    let today = ownplayer.online.news.date_of(a.news.day)
+    let first = ownplayer.online.news.date_of(a.news.day - ownplayer.online.news.DAYS)
+    let places: Map<str, u64> = Map.new()
+    if !a.news.items.is_empty() { for k in 0..a.artists.len() { if a.lead(a.artists[k].title) is .Some(x) { if !places.contains(x.id) { let _ = places.insert(x.id.clone(), k) } } } }
+    for i in a.news.items {
+        let .Ok(artist) = try places.get(i.artist) else { continue }
+        if i.release.date.cmp(first) is .Less { continue }
+        let here = a.has_released(artist, i.release)
+        if here.1 { continue }
+        let is_out = !(i.release.date.cmp(today) is .Greater)
+        let card = NewsCard { item: i.clone(), artist, song: here.0, fresh: a.news.since > 0 && is_new(i, a.news.since) }
+        if is_out { if is_new(i, a.news.seen) { unseen += 1 }; out.push(card) } else { coming.push(card) }
+    }
+    out.sort_by(|x: NewsCard, y: NewsCard| -> Ordering { y.item.release.date.cmp(x.item.release.date) })
+    coming.sort_by(|x: NewsCard, y: NewsCard| -> Ordering { x.item.release.date.cmp(y.item.release.date) })
+    a.show_stored([ownplayer.online.news.cover_key(c.item.release.key) for c in out])
+    a.show_stored([ownplayer.online.news.cover_key(c.item.release.key) for c in coming])
+    a.news.out = move out
+    a.news.coming = move coming
+    a.news.unseen = unseen
+}
+
+/// Whether a release that is out was found, or came out, after `since`.
+priv fn is_new(i: ownplayer.online.news.Item, since: u64) -> bool {
+    i.found > since || i.release.date.cmp(ownplayer.online.news.date_of(ownplayer.online.news.day_of(since))) is .Greater
+}
+
+/// A song of the library that is on the release, and whether it is an album that the library has from years before.
+priv fn App.has_released(a: App, artist: u64, r: ownplayer.online.profile.Release) -> (Option<u64>, bool) {
+    let title = ownplayer.online.discography.title_key(r.title)
+    let year = ownplayer.track.parse_year(r.date)
+    for i in a.artists[artist].songs {
+        let g: view ownplayer.browse.Group = a.albums[a.on_album[i]]
+        if ownplayer.online.discography.title_key(g.title) == title { return (.Some(i), g.year > 0 && g.year < year) }
+    }
+    if r.kind == "Single" { for i in a.artists[artist].songs { if ownplayer.online.discography.title_key(a.tracks[i].title) == title { return (.Some(i), a.tracks[i].year > 0 && a.tracks[i].year < year) } } }
+    (.None, false)
+}

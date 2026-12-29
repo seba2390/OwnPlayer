@@ -47,6 +47,8 @@ pub enum News {
     /// Half a minute of a song that isn't in the library, or nothing when there is none to be had. `lost`
     /// means that it couldn't be fetched or played just now.
     Preview { key: str, tape: Option<ownplayer.tape.Tape>, lost: bool }
+    /// From the worker that looks for new releases.
+    Releases { item: ownplayer.online.news.Found }
 }
 
 /// Files read at once, and so how often a scan reports back.

@@ -139,7 +139,7 @@ pub fn releases(mbid: str) -> Vec<ownplayer.online.profile.Release> needs { ownp
 priv fn dated(d: str) -> str { if d.is_empty() { "9999" } else { d.clone() } }
 
 /// A live album is an album of the second type "Live".
-priv fn kind_of(first: str, second: str) -> str {
+pub fn kind_of(first: str, second: str) -> str {
     match first {
         "EP" => "EP", "Single" => "Single"
         "Album" => match second { "" => "Album", "Compilation" => "Compilation", "Live" => "Live", "Soundtrack" => "Soundtrack", "Mixtape/Street" => "Mixtape", "Remix" | "DJ-mix" => "Remixes", _ => "Other" }

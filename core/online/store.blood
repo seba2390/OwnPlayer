@@ -225,7 +225,8 @@ pub fn miss(kind: str, key: str, now: u64) needs { sql.Db } fails { sql.Error } 
 
 pub fn miss_partly(kind: str, key: str, now: u64) needs { sql.Db } fails { sql.Error } { leave(kind, key, now + MISSED_PARTLY)? }
 
-priv fn leave(kind: str, key: str, again: u64) needs { sql.Db } fails { sql.Error } {
+/// Leaves `key` alone until `again`.
+pub fn leave(kind: str, key: str, again: u64) needs { sql.Db } fails { sql.Error } {
     let _ = sql"INSERT INTO lookups(kind, key, again_at) VALUES($kind, $key, $again) ON CONFLICT(kind, key) DO UPDATE SET again_at = excluded.again_at".exec()?
 }
 

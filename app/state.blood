@@ -95,6 +95,7 @@ pub enum Msg {
     Online { step: OnlineStep }
     Story { step: StoryStep }
     Timing { step: TimingStep }
+    News { step: NewsStep }
     Dismiss
     /// Plays through the device with this name, or through the system's default.
     Output { name: str }
@@ -193,6 +194,7 @@ pub struct App {
     awake: u64 = AWAKE
     pub online: Online = Online {}
     pub story: StoryView = StoryView {}
+    pub news: NewsView = NewsView {}
     pub timing: Timing = Timing {}
     pub devices: Devices = Devices {}
     /// The databases of the first OwnPlayer on this computer, and what was brought in from them.
@@ -243,6 +245,7 @@ pub fn App.open() -> App needs { sql.Db, ownplayer.output.AudioOut } fails { sql
     a.player.equalizer = a.presets.now
     a.lists.all = ownplayer.playlists.load()?
     a.open_online()?
+    a.open_news()?
     a.open_prefs()?
     a.open_suggestions()?
     a.return_there()?

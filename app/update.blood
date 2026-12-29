@@ -18,7 +18,7 @@ pub fn App.on(
     let quiets = is_louder(msg)
     // A jump goes on with the song, and the others say themselves what is to play.
     let goes_on = msg is .Seek { .. } | .Equalize { .. } | .Output { .. } | .Device { .. }
-    try { if quiets && !(a.preview.state is .Nothing) { a.end_preview(goes_on)? }; a.act(move msg, decode, scan, news)?; a.attend()? } catch {
+    try { if quiets && !(a.preview.state is .Nothing) { a.end_preview(goes_on)? }; a.act(move msg, decode, scan, news)?; a.attend()?; a.attend_news()? } catch {
         ownplayer.output.Error.NoDevice => { a.player.lose_output(); a.say(a.theme.tr("No sound output was found.")) }
         ownplayer.output.Error.Failed { code } => { a.player.lose_output(); a.say(a.theme.put("The sound output stopped working (code {1}).", ["$code"])) }
         e => a.say(a.theme.put("The library could not be saved: {1}", ["$e"]))
@@ -55,6 +55,7 @@ priv fn App.act(
             a.tend_map()?
             a.tend_timing()?
             a.ask_again()?
+            a.tend_news()?
             a.tend_suggestions()?
         }
         .Resize { w, h } => {
@@ -174,6 +175,7 @@ priv fn App.act(
         .Online { step } => a.do_online(move step)?
         .Story { step } => a.turn_story(step)
         .Timing { step } => a.do_timing(step)?
+        .News { step } => a.do_news(step)?
         .Paint { theme } => a.choose_theme(theme)?
         .Setting { step } => a.set(step)?
         .Output { name } => a.play_through(move name)?
@@ -199,6 +201,7 @@ priv fn App.act(
 priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { sql.Error, ownplayer.output.Error } {
     match move item {
         .Online { item: found } => a.hear_online(move found)?
+        .Releases { item: found } => a.hear_news(move found)?
         .Suggest { item: found } => a.hear_suggestions(move found)?
         .Sound { news } => a.hear_map(move news)?
         .Timing { news } => a.hear_timing(move news)?
@@ -281,6 +284,7 @@ priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.
             a.waves.changed = true
             a.evenness.changed = true
             a.after_scan()?
+            a.news.next_at = 0
             if found == 0 && shut.is_empty() && a.tracks.is_empty() { a.say(a.theme.tr("No music files were found there.")) }
         }
     }

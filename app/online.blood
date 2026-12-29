@@ -483,7 +483,7 @@ fn App.do_online(mut a: App, move step: OnlineStep) needs { sql.Db, std.sys.Cloc
         }
         .NotNow => if a.online.asking is .Some(q) {
             a.online.asking = .None
-            if q.first { a.online.on = [false; 7]; a.keep_choice()? }
+            if q.first { a.online.on = [false; 7]; a.keep_choice()?; a.switch_news(false)? }
         }
         .Wait => {}
         .CloseStrip => a.put_strip_away()
@@ -603,7 +603,7 @@ fn App.fill(mut a: App, what: Fill) needs { sql.Db, std.sys.Clock } fails { sql.
 }
 
 /// Everyone the library's artists are looked up as, once each.
-priv fn App.acts(a: App) -> Vec<ownplayer.online.artists.Artist> {
+fn App.acts(a: App) -> Vec<ownplayer.online.artists.Artist> {
     let out: Vec<ownplayer.online.artists.Artist> = []
     let seen: Set<str> = Set.new()
     for g in a.artists { if a.lead(g.title) is .Some(x) && seen.insert(x.id.clone()) { out.push(x) } }

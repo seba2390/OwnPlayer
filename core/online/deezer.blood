@@ -58,7 +58,27 @@ pub fn releases(names: [str]) -> Option<(str, Vec<ownplayer.online.profile.Relea
     .None
 }
 
-priv fn albums(id: str) -> Vec<ownplayer.online.profile.Release> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+/// An artist on Deezer, and how many follow them.
+@derive(Eq, Show)
+pub struct Namesake { pub id: str, pub fans: f64 }
+
+/// Everyone who goes by exactly this name, the most followed first.
+pub fn namesakes(name: str) -> Vec<Namesake> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let doc = ownplayer.online.web.json(ownplayer.online.text.url("https://api.deezer.com/search/artist", [("q", name.clone()), ("limit", "25")]))?
+    let n = doc.root()
+    check(n)?
+    let want = ownplayer.online.text.join_initials(ownplayer.online.text.key(name))
+    let out: Vec<Namesake> = []
+    for i in 0..ownplayer.online.json.count(n, "data") {
+        if ownplayer.online.text.join_initials(ownplayer.online.text.key(ownplayer.online.json.text(n, "data.$i.name"))) != want { continue }
+        out.push(Namesake { id: ownplayer.online.json.text(n, "data.$i.id"), fans: ownplayer.online.json.number(n, "data.$i.nb_fan") })
+    }
+    out.sort_by(|a: Namesake, b: Namesake| -> Ordering { if a.fans > b.fans { .Less } else if a.fans < b.fans { .Greater } else { .Equal } })
+    out
+}
+
+/// Everything an artist released.
+pub fn albums(id: str) -> Vec<ownplayer.online.profile.Release> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
     let out: Vec<ownplayer.online.profile.Release> = []
     let at: u64 = 0
     while at < 500 {

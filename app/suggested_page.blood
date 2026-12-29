@@ -138,8 +138,10 @@ priv fn artist_pick(a: App, p: ownplayer.suggest.Pick, w: f32, t: ownplayer.them
 /// The switch among the settings, and a way back for everything that was refused.
 fn suggestions_card(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let on = a.suggests()
-    card_title(mut v, "suggestions_title", t.tr("Suggested for you"), t)
+    card_title(mut v, "suggestions_title", t.tr("Discover"), t)
     plate(mut v, "suggestions", t) { mut v =>
+        let news = a.has_news_on()
+        switch_line(mut v, "news", t.tr("Artist news"), t.tr("New and coming releases by your artists, looked for every day at Deezer and ListenBrainz."), news, true, t, .News { step: .Switch { on: !news } })
         let some = !a.suggested.refused.is_empty()
         switch_line(mut v, "suggest", t.tr("Suggest new music"), t.tr("A new list every Monday, from similar artists on Deezer. Only names of artists and songs are sent, and what you play stays on this computer."), on, some, t, .Suggest { step: .Switch { on: !on } })
         if some {

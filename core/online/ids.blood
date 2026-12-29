@@ -1,0 +1,91 @@
+/// Which of several artists with one name the library means, on the sites that have a number for each. A site may
+/// know a dozen called "Nova". The one meant has released something that the library has.
+namespace ownplayer.online.ids
+
+pub const SCHEMA: str = """
+CREATE TABLE artist_ids (artist_id TEXT NOT NULL, site TEXT NOT NULL, id TEXT NOT NULL, fits INTEGER NOT NULL, again_at INTEGER NOT NULL, PRIMARY KEY (artist_id, site, id));
+"""
+
+@derive(Copy, Eq, Show)
+pub enum Site { Deezer, MusicBrainz }
+
+priv fn Site.key(s: Site) -> str { match s { .Deezer => "deezer", .MusicBrainz => "musicbrainz" } }
+
+/// Whether the artist `id` on a site is the library's `artist`. An empty `id` that doesn't fit says that the site has
+/// nobody who does.
+@derive(Eq, Show)
+pub struct Known { pub artist: str, pub site: Site, pub id: str, pub fits: bool }
+
+/// What the library has by an artist, as `ownplayer.online.discography.title_key` writes it.
+@derive(Eq, Show)
+pub struct Works { pub albums: Vec<str> = [], pub songs: Vec<str> = [] }
+
+const DAY: u64 = 86_400
+/// How long to go by what was found out, and by what wasn't.
+const SURE: u64 = 365 * DAY
+const UNSURE: u64 = 30 * DAY
+
+@derive(sql.Row)
+priv struct Row { artist_id: str, site: str, id: str, fits: bool }
+
+/// What is known and still counts.
+pub fn known(now: u64) -> Vec<Known> needs { sql.Db } fails { sql.Error } {
+    [
+        Known { artist: r.artist_id.clone(), site: if r.site == "deezer" { .Deezer } else { .MusicBrainz }, id: r.id.clone(), fits: r.fits }
+        for r in sql"SELECT artist_id, site, id, fits FROM artist_ids WHERE again_at > $now".query_as<Row>()?
+    ]
+}
+
+pub fn save(all: [Known], now: u64) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        for k in all {
+            let again = now + (if k.fits { SURE } else { UNSURE })
+            let _ = tx.exec(sql"INSERT INTO artist_ids(artist_id, site, id, fits, again_at) VALUES(${k.artist}, ${k.site.key()}, ${k.id}, ${k.fits}, $again) ON CONFLICT(artist_id, site, id) DO UPDATE SET fits = excluded.fits, again_at = excluded.again_at")?
+        }
+    }?
+}
+
+/// How much of `titles`, which someone released, the library has by the artist. An album says more than a song, whose
+/// title others use too.
+pub fn Works.shared(w: Works, titles: [str]) -> u64 {
+    let out: u64 = 0
+    let seen: Set<str> = Set.new()
+    for t in titles {
+        let key = ownplayer.online.discography.title_key(t)
+        if !seen.insert(key.clone()) { continue }
+        if w.albums.contains(key) { out += 3 } else if w.songs.contains(key) { out += 1 }
+    }
+    out
+}
+
+/// Namesakes to look into, the most followed first.
+const NAMESAKES: u64 = 5
+
+/// An artist on Deezer with everything they released.
+@derive(Eq, Show)
+pub struct Match { pub id: str, pub releases: Vec<ownplayer.online.profile.Release> }
+
+/// The library's artist on Deezer, or nothing when nobody there is sure to be the one.
+pub fn on_deezer(a: ownplayer.online.artists.Artist, works: Works) -> Option<Match> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    for name in a.lookups {
+        let all = ownplayer.online.deezer.namesakes(name)?
+        all.truncate(NAMESAKES)
+        let best: Option<Match> = .None
+        let most: u64 = 0
+        for n in all {
+            let releases = ownplayer.online.deezer.albums(n.id)?
+            let shared = works.shared([r.title.clone() for r in releases])
+            // One who has the only such name and is followed by some is meant, also when the library has only what isn't there.
+            if shared > most || (all.len() == 1 && n.fans >= FOLLOWED) { most = shared; best = .Some(Match { id: n.id.clone(), releases }) }
+        }
+        if best is .Some(m) { return .Some(m) }
+    }
+    .None
+}
+
+const FOLLOWED: f64 = 100.0
+
+/// Whether the artist with this MusicBrainz id is the library's.
+pub fn is_on_musicbrainz(mbid: str, works: Works) -> bool needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    works.shared([r.title.clone() for r in ownplayer.online.musicbrainz.releases(mbid)?]) > 0
+}

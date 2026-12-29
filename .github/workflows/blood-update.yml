@@ -1,0 +1,104 @@
+name: Blood update
+
+# Dependabot doesn't know Blood. Every Sunday this looks for a newer release of it, and opens a
+# pull request that moves OwnPlayer there. It never merges.
+# Needs "Allow GitHub Actions to create and approve pull requests" in Settings > Actions > General.
+on:
+  schedule:
+    - cron: "23 6 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  update:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # pushes the branch
+      pull-requests: write # opens the pull request
+      actions: write # starts CI on it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look for a newer Blood
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          old=$(sed -n 's/^ *toolchain: "\(.*\)"/\1/p' package.blood)
+          new=$(gh api repos/anomalyco/blood/releases/latest --jq .tag_name)
+          new=${new#v}
+          for version in "$old" "$new"; do
+            [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a version: $version"; exit 1; }
+          done
+          if [ "$old" = "$new" ] || [ "$(printf '%s\n' "$old" "$new" | sort -V | tail -1)" = "$old" ]; then
+            echo "OwnPlayer uses Blood $old, and the newest is $new." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit
+          fi
+          # One pull request for each version. A closed one means no.
+          seen=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "blood-$new" --state all --json url --jq '.[0].url // ""')
+          if [ -n "$seen" ]; then
+            echo "Blood $new already has a pull request: $seen" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit
+          fi
+          printf 'old=%s\nnew=%s\n' "$old" "$new" >> "$GITHUB_OUTPUT"
+      - name: Move to it
+        id: move
+        if: steps.look.outputs.new
+        env:
+          NEW: ${{ steps.look.outputs.new }}
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/v$NEW/tools/install/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$NEW"
+          export PATH="$HOME/.blood/bin:$PATH"
+          # If this can't finish, the pull request still opens, and says so.
+          if script/update-blood.sh "$NEW"; then done=true; else done=false; fi
+          if git diff --quiet -- package.blood; then echo "::error::package.blood didn't change"; exit 1; fi
+          echo "done=$done" >> "$GITHUB_OUTPUT"
+      - name: Open the pull request and start CI
+        if: steps.look.outputs.new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD: ${{ steps.look.outputs.old }}
+          NEW: ${{ steps.look.outputs.new }}
+          DONE: ${{ steps.move.outputs.done }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          branch="blood-$NEW"
+          gh auth setup-git
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -a -m "Use Blood $NEW"
+          git push origin "$branch"
+
+          {
+            echo "## What and why"
+            echo
+            echo "Blood $NEW is out, and OwnPlayer uses $OLD."
+            echo
+            echo "- [What's new in $NEW](https://github.com/anomalyco/blood/releases/tag/v$NEW)"
+            echo "- [Everything since $OLD](https://github.com/anomalyco/blood/compare/v$OLD...v$NEW)"
+            echo
+            [ "$DONE" = true ] || printf '%s\n\n' "**\`script/update-blood.sh\` could not finish**, so CI will fail. The log of the run that opened this says why."
+            echo "This changes the pin and the locked packages, and makes the renames Blood can make by itself."
+            echo "CI runs on the branch, on macOS and Linux. If it fails, OwnPlayer needs changes before it can move."
+            echo "Does this version do something [docs/COMPONENTS.md](https://github.com/$GITHUB_REPOSITORY/blob/$BASE/docs/COMPONENTS.md) lists as missing in Blood? Then that part can become native."
+            echo
+            echo "Closing this skips Blood $NEW; the next version gets a pull request of its own."
+          } > "$RUNNER_TEMP/body.md"
+          if ! url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$branch" --title "Use Blood $NEW" --body-file "$RUNNER_TEMP/body.md"); then
+            git push origin --delete "$branch" # so that the next run can try again
+            echo "::error::No pull request. Is \"Allow GitHub Actions to create and approve pull requests\" on, in Settings > Actions > General?"
+            exit 1
+          fi
+          echo "Opened $url" | tee -a "$GITHUB_STEP_SUMMARY"
+          # What GITHUB_TOKEN does starts no other workflow by itself, except when it asks for one.
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"

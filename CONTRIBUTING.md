@@ -75,3 +75,6 @@ makes a `.deb` and a `.tar.gz` on x86-64 Linux, all in `dist/`.
 For maintainers: set the version in `package.blood`, give it a dated section in `CHANGELOG.md`,
 merge, and push the tag `v<version>`. `release.yml` builds and checks the packages, publishes the
 release and updates the Homebrew cask, which is edited in `package/homebrew/ownplayer.rb`.
+
+Every Sunday `blood-update.yml` looks for a newer Blood, and opens a pull request that moves to it.
+To do the same by hand, install that version and run `script/update-blood.sh <version>`.

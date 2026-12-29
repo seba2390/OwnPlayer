@@ -2,12 +2,12 @@
 /// `{1}` and `{2}` are where values go, and may change places.
 namespace ownplayer.words.danish
 
-pub const TEXTS: [(str, str); 735] = [
+pub const TEXTS: [(str, str); 736] = [
     ("A Chinese streaming service that knows much music from everywhere.", "En kinesisk streamingtjeneste, der kender meget musik fra hele verden.")
     ("A few lines about each artist", "Et par linjer om hver kunstner")
     ("A few lines about each artist.", "Et par linjer om hver kunstner.")
     ("A new list couldn't be made now. It is tried again by itself.", "Der kunne ikke laves en ny liste nu. Der prøves igen af sig selv.")
-    ("A new list every Monday, from similar artists on ListenBrainz. Only names of artists and songs are sent, and what you play stays on this computer.", "En ny liste hver mandag ud fra lignende kunstnere på ListenBrainz. Kun navne på kunstnere og sange sendes, og hvad du afspiller, bliver på denne computer.")
+    ("A new list every Monday, from similar artists on ListenBrainz and their songs on Deezer or iTunes. Only names of artists and songs are sent, and what you play stays on this computer.", "En ny liste hver mandag ud fra lignende kunstnere på ListenBrainz og deres sange på Deezer eller iTunes. Kun navne på kunstnere og sange sendes, og hvad du afspiller, bliver på denne computer.")
     ("A small model listens to your songs and finds when each word is sung. It works on lyrics you have, and needs one download of {1}.", "En lille model lytter til dine sange og finder ud af, hvornår hvert ord synges. Den bruger de sangtekster, du har, og kræver én hentning på {1}.")
     ("About", "Om")
     ("Accordionist", "Harmonikaspiller")
@@ -475,7 +475,7 @@ pub const TEXTS: [(str, str); 735] = [
     ("Shuffle off", "Bland fra")
     ("Shuffle on", "Bland til")
     ("Silk", "Silke")
-    ("Similar artists are looked up on MusicBrainz and ListenBrainz by name. What you play stays on this computer.", "Lignende kunstnere slås op på MusicBrainz og ListenBrainz efter navn. Hvad du afspiller, bliver på denne computer.")
+    ("Similar artists are looked up by name on Wikidata, MusicBrainz, ListenBrainz and Deezer. What you play stays on this computer.", "Lignende kunstnere slås op efter navn på Wikidata, MusicBrainz, ListenBrainz og Deezer. Hvad du afspiller, bliver på denne computer.")
     ("Similar songs", "Lignende sange")
     ("Singer", "Sanger")
     ("Single", "Single")
@@ -558,6 +558,7 @@ pub const TEXTS: [(str, str); 735] = [
     ("These stay away, and what is like them counts for less.", "De bliver væk, og det, der ligner dem, tæller mindre.")
     ("These words have no times", "Ordene har ingen tider")
     ("They show up here as they are found.", "De dukker op her, efterhånden som de bliver fundet.")
+    ("This is only a start. More of your artists are looked at in a few minutes.", "Det her er kun en begyndelse. Flere af dine kunstnere ses igennem om få minutter.")
     ("This is the last song in the queue.", "Det er den sidste sang i køen.")
     ("This past month", "Den seneste måned")
     ("This past week", "Den seneste uge")

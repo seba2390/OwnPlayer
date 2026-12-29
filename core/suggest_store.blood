@@ -2,7 +2,7 @@
 /// listener.
 namespace ownplayer.suggest.store
 
-/// `similar.alike` and `suggestions.pick` are JSON. `similar` also has artists' best-known songs, by "songs:" and the id. A list goes by
+/// `similar.alike` and `suggestions.pick` are JSON. `similar` also has artists' best-known songs, by "top:" and the id. A list goes by
 /// the second it was `made`, and a `week` by `ownplayer.suggest.week_of`.
 pub const SCHEMA: str = """
 CREATE TABLE similar_ids (name TEXT PRIMARY KEY, id TEXT NOT NULL, at INTEGER NOT NULL);
@@ -27,6 +27,11 @@ pub fn ids(now: u64) -> Map<str, str> needs { sql.Db } fails { sql.Error } {
     let out: Map<str, str> = Map.new()
     for r in sql"SELECT name AS key, id AS value FROM similar_ids WHERE at > $named AND (id != '' OR at > $unnamed)".query_as<Pair>()? { let _ = out.insert(r.key.clone(), r.value.clone()) }
     out
+}
+
+/// The MusicBrainz ids that the artists' profiles have, by the artist's id in the library.
+pub fn profile_ids() -> Vec<(str, str)> needs { sql.Db } fails { sql.Error } {
+    [(r.key.clone(), r.value.clone()) for r in sql"SELECT artist_id AS key, json_extract(profile, '$.mbid') AS value FROM artist_profiles WHERE json_valid(profile) AND COALESCE(json_extract(profile, '$.mbid'), '') != ''".query_as<Pair>()?]
 }
 
 /// Who is like whom as it was kept, by id. Reading it is left to the worker.

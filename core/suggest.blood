@@ -10,7 +10,13 @@ namespace ownplayer.suggest
 
 /// Someone who may be suggested. `fans` are their listeners on ListenBrainz.
 @derive(Eq, Show, std.Json)
-pub struct Artist { pub id: str, pub name: str, pub fans: u64 = 0, pub picture: str = "" }
+pub struct Artist {
+    pub id: str
+    pub name: str
+    pub fans: u64 = 0
+    /// How often they are heard along with the one whose list this is.
+    pub times: f64 = 0.0
+}
 
 /// How much the listener has to do with one artist of the library.
 @derive(Eq, Show)
@@ -143,22 +149,29 @@ priv fn age_factor(weeks: Option<u64>) -> f64 {
 
 /// What a seed's word is worth each time it was the reason before.
 const AGAIN: f64 = 0.75
-const POOL: u64 = 200
+const POOL: u64 = 400
 
-/// The first `n` of `all`, so that every side of the taste has its turn and not only the loudest.
-pub fn pick(all: [Score], seeds: u64, n: u64) -> Vec<Score> {
-    let used: Vec<f64> = Vec.filled(seeds, 0.0)
+/// How many suggestions one artist of the library may stand behind.
+pub const MOST_EACH: u64 = 3
+
+/// The first `n` of `all`, so that every side of the taste has its turn and not only the loudest. `said` counts for how
+/// many each seed is the first reason.
+pub fn pick(all: [Score], mut said: Vec<u64>, n: u64) -> Vec<Score> {
+    let used: Vec<f64> = Vec.filled(said.len(), 0.0)
     let left: Vec<u64> = [i for i in 0..std.num.min(all.len(), POOL)]
     let out: Vec<Score> = []
     while out.len() < n && !left.is_empty() {
         let (best, most) = (0u64, -1.0f64)
         for k in 0..left.len() {
             let s: view Score = all[left[k]]
+            if s.by.is_empty() || said[s.loudest()] >= MOST_EACH { continue }
             let sum = 0.0f64
             for b in s.by { sum += b.1 * std.f64.pow(AGAIN, used[b.0]) }
             if sum * s.factor > most { best = k; most = sum * s.factor }
         }
+        if most < 0.0 { break }
         let s = all[left[best]].clone()
+        said[s.loudest()] += 1
         let _ = try left.remove(best)
         let sum = 0.0f64
         for b in s.by { sum += b.1 }
@@ -184,16 +197,30 @@ pub enum Reason {
 @derive(Eq, Show, std.Json)
 pub struct Why { pub reason: Reason, pub names: Vec<str> }
 
-/// Whose fault it is, the first three at most. Those who say much less than the first aren't named.
-pub fn why(s: Score, seeds: [Seed]) -> Why {
+/// The seed that says most for someone.
+fn Score.loudest(s: Score) -> u64 {
+    let best: u64 = 0
+    for i in 1..s.by.len() { if s.by[i].1 > s.by[best].1 { best = i } }
+    s.by[best].0
+}
+
+/// Whose fault it is, the first three at most. Those who say much less than the first aren't named, nor are those who
+/// were named often enough as `said` counts, unless they are the first.
+pub fn why(s: Score, seeds: [Seed], mut said: Vec<u64>) -> Why {
     let by = s.by.clone()
     by.sort_by(|a: (u64, f64), b: (u64, f64)| -> Ordering { falling(a.1, b.1) })
     if by.is_empty() { return Why { reason: .Like, names: [] } }
     if seeds[by[0].0].lately { return Why { reason: .Lately, names: [seeds[by[0].0].name.clone()] } }
-    Why { reason: .Like, names: [seeds[b.0].name.clone() for b in by[0..std.num.min(by.len(), 3)] if b.1 * 3.0 >= by[0].1] }
+    let names: Vec<str> = [seeds[by[0].0].name.clone()]
+    for b in by[1..std.num.min(by.len(), 3)] {
+        if b.1 * 3.0 < by[0].1 || said[b.0] >= MOST_EACH { continue }
+        said[b.0] += 1
+        names.push(seeds[b.0].name.clone())
+    }
+    Why { reason: .Like, names }
 }
 
-/// Someone who is on a song.
+/// Someone who is on a song. Only the one it was looked up for has an id.
 @derive(Eq, Show, std.Json)
 pub struct Singer { pub id: str, pub name: str }
 
@@ -220,10 +247,10 @@ const SEASON: str = "christmas|xmas|santa|jul|julen|juleaften|juletid"
 pub fn title_key(title: str) -> str { ownplayer.online.text.key(ownplayer.online.text.without_qualifier(ownplayer.online.artists.without_guests(title))) }
 
 /// The one of `top` to suggest, which are an artist's best-known songs, the most popular first. `loved` are the
-/// seeds: a song with one of them on it goes first, and the answer says who. `had` are titles the listener has, `shown`
+/// seeds: a song with one of them on it goes first, and the answer says which. `had` are titles the listener has, `shown`
 /// songs that were suggested before.
-pub fn choose(top: [Song], artist: str, loved: [Seed], had: Set<str>, shown: Set<str>) -> Option<(Song, Option<str>)> {
-    let best: Option<(Song, Option<str>)> = .None
+pub fn choose(top: [Song], artist: str, loved: [Seed], had: Set<str>, shown: Set<str>) -> Option<(Song, Option<u64>)> {
+    let best: Option<(Song, Option<u64>)> = .None
     let most = 0.0f64
     for i in 0..top.len() {
         let s = top[i].clone()
@@ -232,8 +259,8 @@ pub fn choose(top: [Song], artist: str, loved: [Seed], had: Set<str>, shown: Set
         if ownplayer.online.text.has_word(s.title, VERSIONS) { much *= 0.2 }
         if ownplayer.online.text.has_word("${s.title} ${s.album}", SEASON) { much *= 0.1 }
         if !s.clip { much *= 0.4 }
-        let with: Option<str> = .None
-        for w in s.who[1..s.who.len()] { for l in loved { if l.id == w.id { with = .Some(l.name.clone()) } } }
+        let with: Option<u64> = .None
+        for w in s.who[1..s.who.len()] { for l in 0..loved.len() { if loved[l].id != artist && ownplayer.online.text.key(loved[l].name) == ownplayer.online.text.key(w.name) { with = .Some(l) } } }
         if with is .Some(_) { much *= 2.5 }
         if much > most { most = much; best = .Some((s, with)) }
     }
@@ -243,7 +270,7 @@ pub fn choose(top: [Song], artist: str, loved: [Seed], had: Set<str>, shown: Set
 /// One suggestion as it is kept and shown: an artist, or a song when it has a title.
 @derive(Eq, Show, std.Json)
 pub struct Pick {
-    /// The MusicBrainz id of the artist or the song.
+    /// The MusicBrainz id of the artist, which for a song is followed by its title.
     pub id: str
     pub artist: str
     pub artist_id: str

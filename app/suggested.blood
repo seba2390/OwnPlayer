@@ -30,6 +30,9 @@ pub struct Suggested {
     tried: u64 = 0
     /// When the list was made, if some of the library's artists haven't been asked about yet. Otherwise 0.
     unfinished: u64 = 0
+    /// Whether it was made from so few artists that it is only a start, and how often it was made again since.
+    pub thin: bool = false
+    goes: u64 = 0
     /// The keys of what was refused, and the one refused last on this page.
     refused: Set<str> = Set.new()
     pub undo: Option<ownplayer.suggest.Pick> = .None
@@ -54,6 +57,9 @@ const TRY_AGAIN_S: u64 = 1_800
 const TRY_AGAIN_MOST_S: u64 = 21_600
 /// How long an unfinished list stays before the next artists are asked about.
 const IMPROVE_S: u64 = 72_000
+/// And one that is only a start. It doubles each time, up to a limit.
+const GO_ON_S: u64 = 180
+const GO_ON_MOST_S: u64 = 3_600
 const WEEK_S: u64 = 604_800
 
 pub fn Suggested.is_busy(s: Suggested) -> bool { s.making is .Some(_) || s.fetching }
@@ -62,7 +68,9 @@ fn App.open_suggestions(mut a: App) needs { sql.Db } fails { sql.Error } {
     a.suggested.on = match ownplayer.store.setting(SUGGESTIONS)? { .Some(said) => .Some(said == "on"), .None => .None }
     for r in ownplayer.suggest.store.refused()? { let _ = a.suggested.refused.insert(r.0.clone()) }
     if move ownplayer.suggest.store.latest()? is .Some(it) { a.suggested.week = .Some(it.0); a.suggested.picks = it.1 }
-    a.suggested.unfinished = std.num.parse_u64(ownplayer.store.setting(UNFINISHED)? ?? "") ?? 0
+    // "thin" comes after the time.
+    let kept = (ownplayer.store.setting(UNFINISHED)? ?? "").split(" ")
+    if !kept.is_empty() { a.suggested.unfinished = std.num.parse_u64(kept[0]) ?? 0; a.suggested.thin = kept.len() > 1 }
     a.choose_shown()
 }
 
@@ -112,8 +120,9 @@ fn App.tend_suggestions(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.
     if !a.suggests() || a.suggested.making is .Some(_) || a.tracks.is_empty() || a.scanning is .Some(_) || a.online.running || a.now < CLOCK_SET { return }
     if a.suggested.tried > 0 && a.now < a.suggested.tried + std.num.min(TRY_AGAIN_S << std.num.min(a.suggested.losses.saturating_sub(1), 4), TRY_AGAIN_MOST_S) { return }
     if a.suggested.week is .Some(w) && this_week(a.now) <= w {
-        // Nothing changes under the listener's hands.
-        if a.suggested.unfinished > 0 && a.now >= a.suggested.unfinished + IMPROVE_S && !(a.at.page is .Suggested) { a.make_suggestions(true)? } else { a.want_pictures() }
+        // Nothing changes under the listener's hands, unless the page says that it will.
+        let wait = if a.suggested.thin { std.num.min(GO_ON_S << std.num.min(a.suggested.goes, 5), GO_ON_MOST_S) } else { IMPROVE_S }
+        if a.suggested.unfinished > 0 && a.now >= a.suggested.unfinished + wait && (a.suggested.thin || !(a.at.page is .Suggested)) { a.make_suggestions(true)? } else { a.want_pictures() }
         return
     }
     a.make_suggestions(false)?
@@ -145,13 +154,23 @@ priv fn App.make_suggestions(mut a: App, better: bool) needs { sql.Db, std.sys.C
     if mine.is_empty() { return }
     a.suggested.making = .Some((0, mine.len()))
     a.suggested.tried = a.now
-    a.suggested.ask.push(.Make { it: ownplayer.online.suggest.Making { week, mine, ids: a.known_ids(mine)?, lists: ownplayer.suggest.store.lists(a.now)?, past, songs } })
+    a.suggested.ask.push(.Make { it: ownplayer.online.suggest.Making { week, mine, ids: a.known_ids(mine)?, lists: ownplayer.suggest.store.lists(a.now)?, past, songs, numbers: a.known_numbers(mine)?, better } })
 }
 
-/// The MusicBrainz ids that are known by name key, also those that were found for Artist news.
+/// The numbers that Artist news found at Deezer, by name key.
+priv fn App.known_numbers(a: App, mine: [ownplayer.online.suggest.Mine]) -> Map<str, str> needs { sql.Db } fails { sql.Error } {
+    let sure: Map<str, str> = Map.new()
+    for k in ownplayer.online.ids.known(a.now)? { if k.site is .Deezer && k.fits { let _ = sure.insert(k.artist.clone(), k.id.clone()) } }
+    let out: Map<str, str> = Map.new()
+    for m in mine { if ownplayer.online.artists.artist(m.taste.name) is .Some(x) && (try sure.get(x.id)) is .Ok(id) { let _ = out.insert(m.key.clone(), id.clone()) } }
+    out
+}
+
+/// The MusicBrainz ids that are known by name key, also those that were found for Artist news and for profiles.
 priv fn App.known_ids(a: App, mine: [ownplayer.online.suggest.Mine]) -> Map<str, str> needs { sql.Db } fails { sql.Error } {
     let out = ownplayer.suggest.store.ids(a.now)?
     let sure: Map<str, str> = Map.new()
+    for (who, id) in ownplayer.suggest.store.profile_ids()? { if !ownplayer.online.musicbrainz.id_of(id).is_empty() { let _ = sure.insert(who.clone(), ownplayer.online.musicbrainz.id_of(id)) } }
     for k in ownplayer.online.ids.known(a.now)? { if k.site is .MusicBrainz && k.fits { let _ = sure.insert(k.artist.clone(), k.id.clone()) } }
     for m in mine {
         let .Some(x) = ownplayer.online.artists.artist(m.taste.name) else { continue }
@@ -204,14 +223,16 @@ fn App.hear_suggestions(mut a: App, move found: ownplayer.online.suggest.Found) 
         .Step { done, total } => if a.suggested.making is .Some(_) { a.suggested.making = .Some((done, total)) }
         .Learned { ids, lists } => ownplayer.suggest.store.keep(ids, lists, seconds())?
         .Lost => if a.suggested.making is .Some(_) { a.suggested.making = .None; a.suggested.lost = true; a.suggested.losses += 1 }
-        .Made { week, picks, more } => {
+        .Made { week, picks, more, thin } => {
             // It was switched off in the meantime.
             if a.suggested.making is .None { return }
             a.suggested.making = .None
             a.suggested.lost = false
             a.suggested.losses = 0
             a.suggested.unfinished = if more { seconds() } else { 0 }
-            if more { ownplayer.store.set_setting(UNFINISHED, "${a.suggested.unfinished}")? } else { ownplayer.store.forget_setting(UNFINISHED)? }
+            a.suggested.goes = if thin { a.suggested.goes + 1 } else { 0 }
+            a.suggested.thin = thin
+            if more { ownplayer.store.set_setting(UNFINISHED, "${a.suggested.unfinished}${if thin { " thin" } else { "" }}")? } else { ownplayer.store.forget_setting(UNFINISHED)? }
             if picks.is_empty() && !a.suggested.picks.is_empty() { a.suggested.week = .Some(week); return }
             ownplayer.suggest.store.save(seconds(), week, picks)?
             a.suggested.week = .Some(week)

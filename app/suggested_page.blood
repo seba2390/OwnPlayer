@@ -48,6 +48,7 @@ priv fn pick_title(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let s: view Suggested = a.suggested
     let under = if s.making is .Some(m) && a.suggests() { t.put("Making a new list: {1} of {2} artists looked at", [t.number(m.0), t.number(m.1)]) }
         else if s.lost && !s.picks.is_empty() { t.tr("A new list couldn't be made now. It is tried again by itself.") }
+        else if s.thin && !s.picks.is_empty() { t.tr("This is only a start. More of your artists are looked at in a few minutes.") }
         else if s.unfinished > 0 && !s.picks.is_empty() { t.tr("Your first list. It gets better over the next days, as more of your artists are looked at.") }
         else { t.tr("Made from what you play, with a new list every Monday") }
     title_row(mut v, t.tr("Suggested for you"), under, t) { mut v =>
@@ -60,7 +61,7 @@ priv fn pick_title(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
 priv fn no_picks(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let s: view Suggested = a.suggested
     let (big, small) = if a.tracks.is_empty() { (t.tr("Add some music first"), t.tr("Suggestions start from the artists you have.")) }
-        else if !a.suggests() { (t.tr("Suggestions are off"), t.tr("Similar artists are looked up on MusicBrainz and ListenBrainz by name. What you play stays on this computer.")) }
+        else if !a.suggests() { (t.tr("Suggestions are off"), t.tr("Similar artists are looked up by name on Wikidata, MusicBrainz, ListenBrainz and Deezer. What you play stays on this computer.")) }
         else if s.lost { (t.tr("Suggestions will come later"), t.tr("The sites that know similar artists don't answer right now. It is tried again by itself.")) }
         else if s.week is .Some(_) && s.making is .None { (t.tr("Nothing new was found"), t.tr("There is a new try on Monday.")) }
         else { (t.tr("Your first list is on its way"), t.tr("You can keep listening while your artists are looked at.")) }
@@ -158,7 +159,7 @@ fn suggestions_card(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         let news = a.has_news_on()
         switch_line(mut v, "news", t.tr("Artist news"), t.tr("New and coming releases by your artists, looked for every day at Deezer and ListenBrainz."), news, true, t, .News { step: .Switch { on: !news } })
         let some = !a.suggested.refused.is_empty()
-        switch_line(mut v, "suggest", t.tr("Suggest new music"), t.tr("A new list every Monday, from similar artists on ListenBrainz. Only names of artists and songs are sent, and what you play stays on this computer."), on, some, t, .Suggest { step: .Switch { on: !on } })
+        switch_line(mut v, "suggest", t.tr("Suggest new music"), t.tr("A new list every Monday, from similar artists on ListenBrainz and their songs on Deezer or iTunes. Only names of artists and songs are sent, and what you play stays on this computer."), on, some, t, .Suggest { step: .Switch { on: !on } })
         if some {
             setting(mut v, "refused", t.put("Not for me: {1}", [t.number(a.suggested.refused.len())]), t.tr("These stay away, and what is like them counts for less."), false, t) { mut v =>
                 plain_button(mut v, "forget", t.tr("Forget them"), t, .Suggest { step: .AllowAll })

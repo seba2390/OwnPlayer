@@ -17,16 +17,26 @@ priv fn counted(all: [(u64, u64)]) -> str {
     "[${std.text.join(["{\"artist_mbid\":\"${id(a.0)}\",\"total_user_count\":${a.1}}" for a in all], ",")}]"
 }
 
-/// Best-known songs of the artist `by`.
-priv fn songs(by: u64, all: [(u64, str)]) -> str {
-    "[${std.text.join(["{\"recording_mbid\":\"${id(s.0)}\",\"recording_name\":\"${s.1}\",\"release_name\":\"Album\",\"caa_id\":7,\"caa_release_mbid\":\"r${s.0}\",\"artists\":[{\"artist_mbid\":\"${id(by)}\",\"artist_credit_name\":\"Artist $by\"}]}" for s in all], ",")}]"
+/// Best-known songs of the artist `by` at Deezer, by their titles.
+priv fn songs(by: u64, all: [str]) -> str {
+    "{\"data\":[${std.text.join(["{\"title\":\"$t\",\"preview\":\"https://c.org/a\",\"artist\":{\"id\":$by,\"name\":\"Artist $by\"},\"album\":{\"title\":\"Album\",\"cover_big\":\"https://p.org/$by\"}}" for t in all], ",")}]}"
+}
+
+/// Deezer's answer to who is called `name`.
+priv fn found(name: str, number: u64) -> str { "{\"data\":[{\"id\":$number,\"name\":\"$name\",\"nb_fan\":5000,\"nb_album\":3,\"picture_xl\":\"https://p.org/x\"}]}" }
+
+priv fn search(name: str) -> str { ownplayer.online.text.url("$DEEZER/search/artist", [("q", name.clone())]) }
+
+/// Wikidata's answer: name, id, and in how many languages there are pages.
+priv fn labelled(all: [(str, u64, u64)]) -> str {
+    "{\"results\":{\"bindings\":[${std.text.join(["{\"n\":{\"xml:lang\":\"da\",\"value\":\"${a.0}\"},\"m\":{\"value\":\"${id(a.1)}\"},\"s\":{\"value\":\"${a.2}\"}}" for a in all], ",")}]}}"
 }
 
 priv fn mine(name: str, move titles: Vec<str>, plays: u64 = 9) -> Mine { Mine { key: ownplayer.online.text.key(name), taste: ownplayer.suggest.Taste { name: name.clone(), songs: 3, plays }, titles } }
 
 priv fn list_of(n: u64) -> str { ownplayer.online.text.url(ALIKE, [("algorithm", METHOD), ("artist_mbids", id(n))]) }
 
-priv fn top(n: u64) -> str { "$HEARD/top-recordings-for-artist/${id(n)}" }
+priv fn top(n: u64) -> str { "$DEEZER/artist/$n/top" }
 
 /// What the worker says to one job, up to its last word.
 priv fn answer(move it: Making) -> Vec<Found> needs { ownplayer.online.web.Web, std.sys.Clock } {
@@ -37,7 +47,7 @@ priv fn answer(move it: Making) -> Vec<Found> needs { ownplayer.online.web.Web, 
     g.tell(news)
     let out: Vec<Found> = []
     while move news.try_recv() is .Ok(n) { if move n is .Suggest { item } { out.push(move item) } }
-    out.push(match move done { .Some(picks) => .Made { week: g.it.week, picks, more: g.more }, .None => .Lost })
+    out.push(match move done { .Some(picks) => .Made { week: g.it.week, picks, more: g.more, thin: g.thin }, .None => .Lost })
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move news)
     out
@@ -66,39 +76,81 @@ layer Shaky(down: str, nth: u64): ownplayer.online.web.Web needs { ownplayer.onl
 
 test "a list has newcomers and the hits that are missing, and of two with one name the one people hear is meant" {
     let pages: Vec<(str, u64, str)> = [
-        (MUSICBRAINZ, 200u64, named([("Ann", 7), ("Anne", 8), ("Ann", 1)]))
+        (WIKIDATA, 200u64, labelled([])), (MUSICBRAINZ, 200, named([("Ann", 7), ("Anne", 8), ("Ann", 1)]))
         (list_of(1), 200, alike([(2, 90), (3, 50), (4, 40)])), (ALIKE, 200, "[]")
-        ("$HEARD/artist", 200, counted([(1, 900), (7, 3), (2, 400_000), (3, 200), (4, 200)]))
-        (top(1), 200, songs(1, [(90, "Mine"), (91, "Famous")])), (top(2), 200, songs(2, [(20, "Hello")])), (top(3), 200, songs(3, [(30, "There")]))
+        (HEARD, 200, counted([(1, 900), (7, 3), (2, 400_000), (3, 200), (4, 200)]))
+        (search("Ann"), 200, found("Ann", 1)), (search("Artist 2"), 200, found("Artist 2", 2)), (search("Artist 3"), 200, found("Artist 3", 3))
+        (top(1), 200, songs(1, ["Mine", "Famous"])), (top(2), 200, songs(2, ["Hello"])), (top(3), 200, songs(3, ["There"]))
     ]
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages) } {
         let past = ownplayer.suggest.Past {}
         let _ = past.owned.insert(ownplayer.online.text.key("Artist 4"))
         let all = answer(Making { week: 5, mine: [mine("Ann", ["Mine", "Other", "Third"])], past })
         // The star is heard along with everyone, and comes after someone few know.
-        assert all[all.len() - 1] is .Made { week, picks, more } && week == 5 && !more && [p.key() for p in picks] == ["suggest:artist:${id(2)}", "suggest:song:${id(30)}", "suggest:song:${id(91)}"]
-        assert all[all.len() - 1] is .Made { picks: some, .. } && some[0].track == "Hello" && some[1].picture == "https://coverartarchive.org/release/r30/7-500.jpg" && some[2].why.reason is .Missing && some[1].why.names == ["Ann"]
+        assert all[all.len() - 1] is .Made { week, picks, more, .. } && week == 5 && !more && [p.key() for p in picks] == ["suggest:artist:${id(2)}", "suggest:song:${id(3)}:there", "suggest:song:${id(1)}:famous"]
+        assert all[all.len() - 1] is .Made { picks: some, .. } && some[0].track == "Hello" && some[1].picture == "https://p.org/3" && some[2].why.reason is .Missing && some[1].why.names == ["Ann"]
         let (ids, lists) = learned(all)
         assert ids == [("ann", id(1))] && lists.contains(id(1)) && lists.contains("$SONGS_OF${id(3)}")
+    }
+}
+
+test "Wikidata names many at once, and the namesake with pages in more languages is meant" {
+    let pages: Vec<(str, u64, str)> = [(WIKIDATA, 200u64, labelled([("Medina", 5, 9), ("Medina", 6, 26), ("Medina", 6, 26), ("Bo", 7, 1)])), (list_of(6), 200, alike([(2, 9)])), (ALIKE, 200, "[]"), (HEARD, 200, "[]"), ("$DEEZER/search", 200, "{\"data\":[]}")]
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages) } {
+        let said = answer(Making { week: 5, mine: [mine("Medina", []), mine("Bo", []), mine("Cy", [])] })
+        // MusicBrainz doesn't answer about the third, who waits without holding the others up.
+        assert said[said.len() - 1] is .Made { picks, more, thin, .. } && more && thin && picks.len() == 1
+        assert learned(said).0 == [("medina", id(6)), ("bo", id(7))]
     }
 }
 
 /// Thirty artists of the library, each with a list of newcomers.
 priv fn thirty() -> (Vec<Mine>, Vec<(str, u64, str)>) {
     let all = [mine("Mine $i", ["A", "B", "C"], 100 - i) for i in 0..30u64]
-    let pages: Vec<(str, u64, str)> = [(MUSICBRAINZ, 200u64, named([("Mine $i", i + 1_000) for i in 0..30u64])), ("$HEARD/artist", 200, counted([(n, 500) for n in 0..90u64]))]
+    let pages: Vec<(str, u64, str)> = [(WIKIDATA, 200u64, labelled([("Mine $i", i + 1_000, 5) for i in 0..20u64])), (MUSICBRAINZ, 200, named([("Mine $i", i + 1_000) for i in 0..30u64])), (HEARD, 200, counted([(n, 500) for n in 0..90u64]))]
     for i in 0..30u64 { pages.push((list_of(i + 1_000), 200, alike([(i * 2, 9), (i * 2 + 1, 8)]))) }
     pages.push((ALIKE, 200, "[]"))
-    for n in 0..60u64 { pages.push((top(n), 200, songs(n, [(n + 500, "Song $n")]))) }
-    pages.push(("$HEARD/top", 200, "[]"))
+    for n in 0..60u64 { pages.push(("${search("Artist $n")}&", 200, found("Artist $n", n))); pages.push((top(n), 200, songs(n, ["Song $n"]))) }
+    pages.push(("$DEEZER/", 200, "{\"data\":[]}"))
     (all, pages)
+}
+
+/// Whether nobody is named too often as a reason.
+priv fn is_balanced(picks: [ownplayer.suggest.Pick]) -> bool {
+    let often: Map<str, u64> = Map.new()
+    for p in picks { for n in p.why.names { let k = ((try often.get(n)).ok() ?? 0) + 1; let _ = often.insert(n.clone(), k); if k > ownplayer.suggest.MOST_EACH { return false } } }
+    true
+}
+
+/// Busy for the first `n` questions of all to `site`.
+layer Busy(site: str, n: u64): ownplayer.online.web.Web needs { ownplayer.online.web.Web } {
+    let asked: std.sync.Mutex<u64> = std.sync.Mutex.new<u64>(0)
+    defer drop_count(move asked)
+
+    fn get(ask: ownplayer.online.web.Ask) -> ownplayer.online.web.Answer fails { ownplayer.online.web.Unreachable } {
+        let nth = if ask.url.starts_with(site) { std.sync.Mutex.with(asked) { mut k: u64 => k += 1; k } } else { n + 1 }
+        if nth <= n { return ownplayer.online.web.Answer { status: 503, body: [] } }
+        ownplayer.online.web.Web.get(ask)?
+    }
+}
+
+test "a busy site is waited for" {
+    let (all, pages) = thirty()
+    // Each question is sent four times before it counts as unanswered.
+    for site in [MUSICBRAINZ, WIKIDATA, ALIKE] {
+        let some = [(p.0.clone(), p.1, p.2.clone()) for p in pages]
+        provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(some) } { provide { Busy(site, 12) } {
+            let said = answer(Making { week: 5, mine: [Mine { key: m.key.clone(), taste: m.taste.clone(), titles: m.titles.clone() } for m in all] })
+            assert said[said.len() - 1] is .Made { picks, more, thin, .. } && !more && !thin && picks.len() == ARTISTS + SONGS && is_balanced(picks)
+        } }
+    }
 }
 
 test "a site that refuses now and then only makes the list wait for a few artists" {
     let (all, pages) = thirty()
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages) } { provide { Shaky("", 5) } {
         let said = answer(Making { week: 5, mine: all })
-        assert said[said.len() - 1] is .Made { picks, more, .. } && more && picks.len() > 25
+        assert said[said.len() - 1] is .Made { picks, more, .. } && more && picks.len() > 25 && is_balanced(picks)
         // What came is kept, and what didn't isn't taken for unknown.
         let (ids, lists) = learned(said)
         assert lists.len() > 20 && !ids.any({ x => x.1.is_empty() })
@@ -115,20 +167,19 @@ test "artists that never get an answer don't keep the others from it" {
     }
 }
 
-test "without the site that knows the songs there are still artists" {
+test "songs come from iTunes when Deezer is closed, and without both there are artists and another try" {
     let (all, pages) = thirty()
-    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages) } { provide { Shaky("top-recordings", 0) } {
-        let said = answer(Making { week: 5, mine: all })
-        assert said[said.len() - 1] is .Made { picks, .. } && picks.len() == ARTISTS && !picks.any({ p => p.is_song() || !p.track.is_empty() })
-    } }
-}
-
-test "Deezer isn't needed" {
-    let (all, pages) = thirty()
-    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages) } { provide { Shaky("deezer.com", 0) } {
-        let said = answer(Making { week: 5, mine: all })
-        assert said[said.len() - 1] is .Made { picks, more, .. } && !more && picks.len() == ARTISTS + SONGS
-    } }
+    let shop = "{\"results\":[${std.text.join(["{\"artistName\":\"Artist $n\",\"trackName\":\"Tune $n\",\"collectionName\":\"LP\",\"artworkUrl100\":\"https://a.org/100x100bb.jpg\",\"previewUrl\":\"https://a.org/p\"}" for n in 0..60u64], ",")}]}"
+    for with in [true, false] {
+        let some = [(p.0.clone(), p.1, p.2.clone()) for p in pages]
+        if with { some.push((ITUNES, 200, shop.clone())) }
+        provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(some) } { provide { Shaky("deezer.com", 0) } {
+            let said = answer(Making { week: 5, mine: [Mine { key: m.key.clone(), taste: m.taste.clone(), titles: m.titles.clone() } for m in all] })
+            assert said[said.len() - 1] is .Made { picks, thin, .. } && thin == !with
+            assert said[said.len() - 1] is .Made { picks: it, .. } && [p.title.clone() for p in it if p.is_song()].len() == (if with { SONGS } else { 0 })
+            if with { assert said[said.len() - 1] is .Made { picks: them, .. } && them[them.len() - 1].picture == "https://a.org/500x500bb.jpg" }
+        } }
+    }
 }
 
 test "when nobody answers there is no list, few questions are asked, and nothing is taken for unknown" {
@@ -143,7 +194,7 @@ test "when nobody answers there is no list, few questions are asked, and nothing
 test "what was learned before isn't asked again, and only so many are asked about in one go" {
     let bo: Vec<ownplayer.suggest.Artist> = [ownplayer.suggest.Artist { id: id(2), name: "Bo", fans: 9 }]
     let known = std.json.encode(bo)
-    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([(ALIKE, 200, "[]"), ("$HEARD/", 200, "[]")]) } {
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([(ALIKE, 200, "[]"), (HEARD, 200, "[]"), ("$DEEZER/", 200, "{\"data\":[]}")]) } {
         let ids: Map<str, str> = Map.new()
         let _ = ids.insert("ann", id(1))
         let said = answer(Making { week: 5, mine: [mine("Ann", [])], ids, lists: [(id(1), known.clone())] })
@@ -153,5 +204,19 @@ test "what was learned before isn't asked again, and only so many are asked abou
         let part = answer(Making { week: 5, mine: [mine("N $i", []) for i in 0..100u64], ids: many, lists: [(id(10), known)] })
         assert part[part.len() - 1] is .Made { more, .. } && more
         assert learned(part).1.len() <= MOST_AT_ONCE + NEW_AT_ONCE + ARTISTS + SONGS + MISSING
+    }
+}
+
+test "a list that is waited for is made at once when enough is known, and a better one asks about more" {
+    let bo: Vec<ownplayer.suggest.Artist> = [ownplayer.suggest.Artist { id: id(2), name: "Bo", fans: 9 }]
+    let known = std.json.encode(bo)
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([(ALIKE, 200, "[]"), (HEARD, 200, "[]"), ("$DEEZER/", 200, "{\"data\":[]}")]) } {
+        for better in [false, true] {
+            let many: Map<str, str> = Map.new()
+            for i in 0..100u64 { let _ = many.insert("n $i", id(i + 10)) }
+            let said = answer(Making { week: 5, mine: [mine("N $i", []) for i in 0..100u64], ids: many, lists: [(id(i + 10), known.clone()) for i in 0..ENOUGH], better })
+            assert said[said.len() - 1] is .Made { more, thin, .. } && !thin && more == !better
+            assert (said.len() > MOST_AT_ONCE) == better
+        }
     }
 }

@@ -1,5 +1,7 @@
-/// Gathers what the suggestions are made from, on a thread of its own, and makes them. Deezer is asked by the name
-/// of an artist, or by its own numbers for artists. How much something is played is only used here.
+/// Gathers what the suggestions are made from, on a thread of its own, and makes them. MusicBrainz knows who has which
+/// name, and ListenBrainz who is heard by the same people. They are only told names and MusicBrainz's own ids, never
+/// how much something is played. A few artists are asked about each day, the most played first, and what was learned
+/// is kept, so that a list gets better from day to day without many questions at once.
 namespace ownplayer.online.suggest
 
 /// An artist of the library.
@@ -16,7 +18,7 @@ pub struct Making {
     pub week: i64
     /// Everyone in the library.
     pub mine: Vec<Mine>
-    /// What was found out before: ids by name key, and who is like whom by id, as JSON.
+    /// What was found out before: ids by name key, and as JSON who is like whom by id, and songs by `SONGS_OF` and id.
     pub ids: Map<str, str> = Map.new()
     pub lists: Vec<(str, str)> = []
     pub past: ownplayer.suggest.Past = ownplayer.suggest.Past {}
@@ -26,8 +28,8 @@ pub struct Making {
 
 pub enum Job {
     Make { it: Making }
-    /// Fetches pictures: what to file each under, and its address.
-    Pictures { wanted: Vec<(str, str)> }
+    /// Fetches the pictures of these.
+    Pictures { wanted: Vec<ownplayer.suggest.Pick> }
     /// Drops what is under way.
     Halt
 }
@@ -37,10 +39,11 @@ pub enum Found {
     Step { done: u64, total: u64 }
     /// To be kept for the weeks to come.
     Learned { ids: Vec<(str, str)>, lists: Vec<(str, str)> }
-    Made { week: i64, picks: Vec<ownplayer.suggest.Pick> }
+    /// `more` says that some of the library's artists haven't been asked about yet.
+    Made { week: i64, picks: Vec<ownplayer.suggest.Pick>, more: bool }
     Picture { key: str, url: str, data: Vec<u8> }
     PicturesEnded
-    /// Deezer couldn't be reached, so there is no new list for now.
+    /// The sites didn't say enough for a list, so there is no new one for now.
     Lost
 }
 
@@ -50,14 +53,24 @@ pub const SONGS: u64 = 20
 /// And how many of the songs may be by artists in the library.
 const MISSING: u64 = 5
 
-/// The library's artists that are asked about at most, and the newcomers whose own lists count.
+/// The library's artists that count at most, and how many of them are asked about in one go.
 const MOST_MINE: u64 = 400
-const MOST_NEW: u64 = 100
+const MOST_AT_ONCE: u64 = 60
+/// The newcomers whose own lists count, and how many are asked about in one go.
+const MOST_NEW: u64 = 60
+const NEW_AT_ONCE: u64 = 15
 
-/// Questions in a row without an answer before it gives up.
+/// Questions in a row that a site leaves unanswered before it is left alone.
 const PATIENCE: u64 = 4
 
-const API: str = "https://api.deezer.com"
+const MUSICBRAINZ: str = "https://musicbrainz.org/ws/2/artist"
+const ALIKE: str = "https://labs.api.listenbrainz.org/similar-artists/json"
+/// How ListenBrainz works out who is alike: from who is heard within the same hours.
+const METHOD: str = "session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30"
+const HEARD: str = "https://api.listenbrainz.org/1/popularity"
+
+/// What the best-known songs of an artist are kept under, before the artist's id.
+const SONGS_OF: str = "songs:"
 
 /// Runs until `jobs` closes. The newest job goes before the one that is under way.
 pub fn worker(jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) needs { ownplayer.online.web.Web, std.sys.Clock } {
@@ -71,34 +84,59 @@ pub fn worker(jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.work
                     let g = Gathering { it: move it }
                     let done = g.run(jobs, news)
                     g.tell(news)
-                    let _ = match move done { .Some(picks) => news.send(.Suggest { item: .Made { week: g.it.week, picks } }), .None => news.send(.Suggest { item: .Lost }) }
+                    let _ = match move done { .Some(picks) => news.send(.Suggest { item: .Made { week: g.it.week, picks, more: g.more } }), .None => news.send(.Suggest { item: .Lost }) }
                 }
             }
         }
     }
 }
 
-priv fn fetch(wanted: [(str, str)], jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) needs { ownplayer.online.web.Web, std.sys.Clock } {
-    let missed: u64 = 0
-    for w in wanted {
-        if jobs.len() > 0 || jobs.is_closed() || missed >= PATIENCE { return }
-        match try ownplayer.online.web.picture(w.1) {
-            .Ok(.Some(data)) => { missed = 0; if news.send(.Suggest { item: .Picture { key: w.0.clone(), url: w.1.clone(), data } }) is .Err(_) { return } }
-            .Ok(.None) => {}
-            .Err(_) => missed += 1
-        }
+priv fn fetch(wanted: [ownplayer.suggest.Pick], jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) needs { ownplayer.online.web.Web, std.sys.Clock } {
+    for p in wanted {
+        if jobs.len() > 0 || jobs.is_closed() { return }
+        // One that doesn't come now is asked for again when the program starts the next time.
+        let .Ok(.Some(photo)) = move try picture_of(p) else { continue }
+        if news.send(.Suggest { item: .Picture { key: p.key(), url: photo.url.clone(), data: photo.data.clone() } }) is .Err(_) { return }
     }
 }
+
+/// The cover of a song's album, or what the artist looks like.
+priv fn picture_of(p: ownplayer.suggest.Pick) -> Option<ownplayer.online.gather.Photo> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    if !p.picture.is_empty() {
+        if move (try ownplayer.online.web.picture(p.picture)) is .Ok(.Some(data)) { return .Some(ownplayer.online.gather.Photo { data, url: p.picture.clone() }) }
+    }
+    if p.is_song() {
+        let .Some(c) = ownplayer.online.albums.small_cover(ownplayer.online.albums.Album { artist: p.artist.clone(), name: p.album.clone() }, "")? else { return .None }
+        return .Some(ownplayer.online.gather.Photo { data: c.data.clone(), url: c.url.clone() })
+    }
+    let .Some(who) = ownplayer.online.artists.artist(p.artist) else { return .None }
+    ownplayer.online.gather.photo(who, "")?
+}
+
+/// The sites, each of which may be down by itself.
+@derive(Copy, Eq)
+enum Site { Names, Alike, Heard }
+
+priv fn Site.at(s: Site) -> u64 { match s { .Names => 0, .Alike => 1, .Heard => 2 } }
 
 /// The work on one list of suggestions.
 struct Gathering {
     it: Making
     lists: Map<str, Vec<ownplayer.suggest.Artist>> = Map.new()
+    songs: Map<str, Vec<ownplayer.suggest.Song>> = Map.new()
+    /// Lists whose artists' listeners aren't counted yet, which their order depends on.
+    raw: Vec<(str, Vec<Heard>)> = []
     /// What was learned since it was last told.
     new_ids: Vec<(str, str)> = []
     new_lists: Vec<(str, str)> = []
-    missed: u64 = 0
+    /// Questions in a row that each site left unanswered.
+    missed: [u64; 3] = [0; 3]
+    /// Whether some of the library's artists are left for another day.
+    more: bool = false
 }
+
+/// Someone on a list as it came, and how often they are heard along with the one it is of.
+struct Heard { artist: ownplayer.suggest.Artist, times: f64 }
 
 /// How many lists are kept at once, so that little is lost when the program ends.
 const TELL_EVERY: u64 = 20
@@ -108,57 +146,74 @@ fn Gathering.tell(mut g: Gathering, news: std.sync.Channel<ownplayer.worker.News
     let _ = news.send(.Suggest { item: .Learned { ids: std.mem.take(mut g.new_ids), lists: std.mem.take(mut g.new_lists) } })
 }
 
-/// The answer to `path`. `.None` when there is none, which is counted.
-priv fn Gathering.ask(mut g: Gathering, url: str) -> Option<std.json.Doc> needs { ownplayer.online.web.Web, std.sys.Clock } {
-    try {
-        let doc = ownplayer.online.web.json(url)?
-        ownplayer.online.deezer.check(doc.root())?
-        g.missed = 0
-        .Some(move doc)
-    } catch { ownplayer.online.web.Unreachable { .. } => { g.missed += 1; .None } }
+/// What a site answers. `.None` when it doesn't, and without a question once it has left too many unanswered.
+priv fn Gathering.ask(mut g: Gathering, site: Site, url: str, body: str = "") -> Option<std.json.Doc> needs { ownplayer.online.web.Web, std.sys.Clock } {
+    if g.missed[site.at()] >= PATIENCE { return .None }
+    match move (try ownplayer.online.web.json_of(ownplayer.online.web.Ask { url: url.clone(), body: body.clone(), timeout_ms: 20_000 })) {
+        .Ok(doc) => { g.missed[site.at()] = 0; .Some(move doc) }
+        .Err(_) => { g.missed[site.at()] += 1; .None }
+    }
 }
 
-/// Whether to stop: something newer waits, the program ends, or nobody answers.
-priv fn Gathering.is_over(g: Gathering, jobs: std.sync.Channel<Job>) -> bool { jobs.len() > 0 || jobs.is_closed() || g.missed >= PATIENCE }
+/// Whether to stop: something newer waits, or the program ends.
+priv fn is_over(jobs: std.sync.Channel<Job>) -> bool { jobs.len() > 0 || jobs.is_closed() }
 
 fn Gathering.run(mut g: Gathering, jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) -> Option<Vec<ownplayer.suggest.Pick>> needs { ownplayer.online.web.Web, std.sys.Clock } {
     for l in std.mem.take(mut g.it.lists) {
-        if move (try std.json.decode<Vec<ownplayer.suggest.Artist>>(l.1)) is .Ok(list) { let _ = g.lists.insert(l.0.clone(), list) }
+        if (try l.0.strip_prefix(SONGS_OF)) is .Ok(id) {
+            if move (try std.json.decode<Vec<ownplayer.suggest.Song>>(l.1)) is .Ok(songs) { let _ = g.songs.insert(id.clone(), songs) }
+        } else if move (try std.json.decode<Vec<ownplayer.suggest.Artist>>(l.1)) is .Ok(list) { let _ = g.lists.insert(l.0.clone(), list) }
     }
     let spoken = ownplayer.suggest.weights([m.taste.clone() for m in g.it.mine])
-    let seeds: Vec<ownplayer.suggest.Seed> = []
-    // Which of `mine` a seed is.
-    let whose: Vec<u64> = []
     let loudest: Vec<u64> = [i for i in 0..g.it.mine.len()]
     loudest.sort_by(|a: u64, b: u64| -> Ordering { if spoken[a].0 > spoken[b].0 { .Less } else if spoken[a].0 < spoken[b].0 { .Greater } else { a.cmp(b) } })
-    let total = std.num.min(loudest.len(), MOST_MINE)
-    for nth in 0..total {
-        if g.is_over(jobs) { return .None }
-        let i = loudest[nth]
-        let id = g.id_of(i)
-        if !id.is_empty() && !seeds.any({ s => s.id == id }) {
+    loudest.truncate(MOST_MINE)
+    let due = g.due_of(loudest)
+    let total = due.len()
+    let nth: u64 = 0
+    while nth < total {
+        if is_over(jobs) { return .None }
+        let some = due[nth..std.num.min(nth + NAMES_AT_ONCE, total)].to_vec()
+        g.name(some)
+        for i in some {
+            if is_over(jobs) { return .None }
+            let id = g.id_of(i)
             g.learn(id)
-            seeds.push(ownplayer.suggest.Seed { id, name: g.it.mine[i].taste.name.clone(), weight: spoken[i].0, lately: spoken[i].1 })
-            whose.push(i)
+            nth += 1
+            let _ = news.send(.Suggest { item: .Step { done: nth, total } })
         }
-        if g.new_lists.len() >= TELL_EVERY { g.tell(news) }
-        if nth % 5 == 0 { let _ = news.send(.Suggest { item: .Step { done: nth, total } }) }
+        if g.raw.len() >= TELL_EVERY { g.count(); g.tell(news) }
     }
     // Those on the lists of refused artists count for less, so these lists are needed too.
     let refused: Vec<str> = [id.clone() for id in g.it.past.refused.items_view()]
-    for id in refused { if g.is_over(jobs) { return .None }; g.learn(id) }
-    let first = ownplayer.suggest.scores(seeds, g.lists, g.it.past)
-    for s in first[0..std.num.min(first.len(), MOST_NEW)] {
-        if g.is_over(jobs) { return .None }
-        g.learn(s.artist.id)
-        if g.new_lists.len() >= TELL_EVERY { g.tell(news) }
+    for id in refused { if is_over(jobs) { return .None }; g.learn(id) }
+    g.count()
+    g.tell(news)
+    g.more = !g.due_of(loudest).is_empty()
+    let seeds: Vec<ownplayer.suggest.Seed> = []
+    // Which of `mine` a seed is.
+    let whose: Vec<u64> = []
+    for i in loudest {
+        let id = g.id_of(i)
+        if id.is_empty() || seeds.any({ s => s.id == id }) { continue }
+        seeds.push(ownplayer.suggest.Seed { id, name: g.it.mine[i].taste.name.clone(), weight: spoken[i].0, lately: spoken[i].1 })
+        whose.push(i)
     }
+    let first = ownplayer.suggest.scores(seeds, g.lists, g.it.past)
+    let asked: u64 = 0
+    for s in first[0..std.num.min(first.len(), MOST_NEW)] {
+        if is_over(jobs) { return .None }
+        if asked >= NEW_AT_ONCE { break }
+        if !g.lists.contains(s.artist.id) { g.learn(s.artist.id); asked += 1 }
+    }
+    g.count()
+    g.tell(news)
     let picked = ownplayer.suggest.pick(ownplayer.suggest.scores(seeds, g.lists, g.it.past), seeds.len(), ARTISTS + SONGS)
     let (artists, songs, missing): (Vec<ownplayer.suggest.Pick>, Vec<ownplayer.suggest.Pick>, Vec<ownplayer.suggest.Pick>) = ([], [], [])
     // First the well-known songs by the artists that matter most, which aren't in the library.
     for i in 0..seeds.len() {
-        if missing.len() >= MISSING { break }
-        if g.is_over(jobs) { return .None }
+        if missing.len() >= MISSING || picked.is_empty() { break }
+        if is_over(jobs) { return .None }
         let had: Set<str> = Set.new()
         for t in g.it.mine[whose[i]].titles { let _ = had.insert(ownplayer.suggest.title_key(t)) }
         // Who has hardly any of someone's songs may not want more of them.
@@ -171,7 +226,7 @@ fn Gathering.run(mut g: Gathering, jobs: std.sync.Channel<Job>, news: std.sync.C
     // The likeliest are shared between the two, so that nobody is there twice.
     let none: Set<str> = Set.new()
     for s in picked {
-        if g.is_over(jobs) { return .None }
+        if is_over(jobs) { return .None }
         let why = ownplayer.suggest.why(s, seeds)
         let best = ownplayer.suggest.choose(g.top_of(s.artist.id), s.artist.id, seeds, none, g.it.songs)
         let room = songs.len() + missing.len() < SONGS
@@ -179,11 +234,13 @@ fn Gathering.run(mut g: Gathering, jobs: std.sync.Channel<Job>, news: std.sync.C
             songs.push(song_pick(c.0, if c.1 is .Some(name) { ownplayer.suggest.Why { reason: .With, names: [name.clone()] } } else { why }))
         } else if artists.len() < ARTISTS {
             artists.push(ownplayer.suggest.Pick {
-                id: s.artist.id.clone(), artist: s.artist.name.clone(), artist_id: s.artist.id.clone(), track: if best is .Some(c) && c.0.clip { c.0.id.clone() } else { "" }, picture: s.artist.picture.clone(), why
+                id: s.artist.id.clone(), artist: s.artist.name.clone(), artist_id: s.artist.id.clone(), track: if best is .Some(c) { c.0.title.clone() } else { "" }, picture: "", why
             })
         }
     }
-    if g.missed > 0 && artists.is_empty() { return .None }
+    g.tell(news)
+    // Nobody at all is no list when a site was silent. Otherwise there is nobody left to suggest.
+    if artists.is_empty() && songs.is_empty() && (g.more || g.missed != [0; 3]) { return .None }
     // A well-known song after every third new one.
     let out: Vec<ownplayer.suggest.Pick> = artists
     let m: u64 = 0
@@ -195,97 +252,159 @@ fn Gathering.run(mut g: Gathering, jobs: std.sync.Channel<Job>, news: std.sync.C
     .Some(out)
 }
 
-priv fn song_pick(s: ownplayer.suggest.Song, move why: ownplayer.suggest.Why) -> ownplayer.suggest.Pick {
-    ownplayer.suggest.Pick {
-        id: s.id.clone(), artist: std.text.join([w.1.clone() for w in s.who], ", "), artist_id: s.who[0].0.clone(), title: s.title.clone(), album: s.album.clone()
-        track: if s.clip { s.id.clone() } else { "" }, picture: s.picture.clone(), why
-    }
-}
-
-/// Makes sure that it is known who is like the artist `id`.
-priv fn Gathering.learn(mut g: Gathering, id: str) needs { ownplayer.online.web.Web, std.sys.Clock } {
-    if id.is_empty() || g.lists.contains(id) { return }
-    let .Some(doc) = move g.ask("$API/artist/$id/related?limit=50") else { return }
-    let n = doc.root()
-    let list = [artist_at(n, "data.$i") for i in 0..ownplayer.online.json.count(n, "data")]
-    g.new_lists.push((id.clone(), std.json.encode(list)))
-    let _ = g.lists.insert(id.clone(), list)
-}
-
-priv fn artist_at(n: std.json.DocNode, at: str) -> ownplayer.suggest.Artist {
-    let picture = ownplayer.online.json.text(n, "$at.picture_big")
-    ownplayer.suggest.Artist {
-        id: ownplayer.online.json.text(n, "$at.id"), name: ownplayer.online.json.text(n, "$at.name"), fans: std.num.max(ownplayer.online.json.number(n, "$at.nb_fan"), 0.0).to_u64()
-        picture: if ownplayer.online.deezer.is_placeholder(picture) { "" } else { picture }
-    }
-}
-
-/// An artist's best-known songs.
-priv fn Gathering.top_of(mut g: Gathering, id: str) -> Vec<ownplayer.suggest.Song> needs { ownplayer.online.web.Web, std.sys.Clock } {
-    let .Some(doc) = move g.ask("$API/artist/$id/top?limit=20") else { return [] }
-    let n = doc.root()
-    let out: Vec<ownplayer.suggest.Song> = []
-    for i in 0..ownplayer.online.json.count(n, "data") {
-        let at = "data.$i"
-        // Whose song it is comes first.
-        let who: Vec<(str, str)> = [(ownplayer.online.json.text(n, "$at.artist.id"), ownplayer.online.json.text(n, "$at.artist.name"))]
-        for k in 0..ownplayer.online.json.count(n, "$at.contributors") {
-            let other = ownplayer.online.json.text(n, "$at.contributors.$k.id")
-            if !who.any({ w => w.0 == other }) { who.push((other, ownplayer.online.json.text(n, "$at.contributors.$k.name"))) }
-        }
-        let picture = ownplayer.online.json.text(n, "$at.album.cover_big")
-        out.push(ownplayer.suggest.Song {
-            id: ownplayer.online.json.text(n, "$at.id"), title: ownplayer.online.json.text(n, "$at.title"), who, album: ownplayer.online.json.text(n, "$at.album.title")
-            picture: if ownplayer.online.deezer.is_placeholder(picture) { "" } else { picture }, clip: ownplayer.online.json.text(n, "$at.preview").starts_with("https://")
-        })
+/// Those of `loudest` that are to be asked about now.
+priv fn Gathering.due_of(g: Gathering, loudest: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in loudest {
+        if out.len() >= MOST_AT_ONCE { break }
+        if (try g.it.ids.get(g.it.mine[i].key)) is .Ok(id) && (id.is_empty() || g.lists.contains(id)) { continue }
+        out.push(i)
     }
     out
 }
 
-/// The number Deezer has for the library's artist at `i`, or "".
-priv fn Gathering.id_of(mut g: Gathering, i: u64) -> str needs { ownplayer.online.web.Web, std.sys.Clock } {
-    let m = g.it.mine[i].clone()
-    if (try g.it.ids.get(m.key)) is .Ok(id) { return id.clone() }
-    let missed = g.missed
-    let id = g.look_up(m)
-    // No answer is not the same as nobody.
-    if g.missed <= missed || !id.is_empty() { g.new_ids.push((m.key, id.clone())) }
-    id
+priv fn song_pick(s: ownplayer.suggest.Song, move why: ownplayer.suggest.Why) -> ownplayer.suggest.Pick {
+    ownplayer.suggest.Pick {
+        id: s.id.clone(), artist: std.text.join([w.name.clone() for w in s.who], ", "), artist_id: s.who[0].id.clone(), title: s.title.clone(), album: s.album.clone()
+        track: s.title.clone(), picture: s.picture.clone(), why
+    }
 }
 
-/// How many songs are looked up to tell namesakes apart.
-const PROOFS: u64 = 3
+/// Finds out who is like the artist `id`, unless it is known. `count` puts them in order.
+priv fn Gathering.learn(mut g: Gathering, id: str) needs { ownplayer.online.web.Web, std.sys.Clock } {
+    if id.is_empty() || g.lists.contains(id) || g.raw.any({ r => r.0 == id }) { return }
+    let .Some(doc) = move g.ask(.Alike, ownplayer.online.text.url(ALIKE, [("algorithm", METHOD), ("artist_mbids", id.clone())])) else { return }
+    let n = doc.root()
+    let list: Vec<Heard> = []
+    for i in 0..n.len() {
+        let .Some(x) = n.at(i) else { continue }
+        let (who, name) = (ownplayer.online.musicbrainz.id_of(ownplayer.online.json.text(x, "artist_mbid")), ownplayer.online.json.text(x, "name"))
+        // "[unknown]" and "Various Artists" are nobody.
+        if who.is_empty() || who == id || name.is_empty() || name.starts_with("[") || name == "Various Artists" { continue }
+        list.push(Heard { artist: ownplayer.suggest.Artist { id: who, name }, times: ownplayer.online.json.number(x, "score") })
+    }
+    g.raw.push((id.clone(), list))
+}
 
-priv fn Gathering.look_up(mut g: Gathering, m: Mine) -> str needs { ownplayer.online.web.Web, std.sys.Clock } {
-    let (same, likely) = g.named(m.taste.name)
-    if same.len() > 1 {
-        for k in 0..std.num.min(m.titles.len(), PROOFS) {
-            let by = g.singer(m.taste.name, m.titles[k], same)
-            if g.missed > 0 { return "" }
-            if !by.is_empty() { return by }
+/// How many artists' listeners are asked for at once.
+const COUNTED_AT_ONCE: u64 = 400
+
+/// How many people on ListenBrainz hear each of `ids`. Those it doesn't say anything about aren't in it, and `.None`
+/// is no answer.
+priv fn Gathering.listeners(mut g: Gathering, ids: [str]) -> Option<Map<str, f64>> needs { ownplayer.online.web.Web, std.sys.Clock } {
+    let out: Map<str, f64> = Map.new()
+    let at: u64 = 0
+    while at < ids.len() {
+        let to = std.num.min(at + COUNTED_AT_ONCE, ids.len())
+        let names = std.text.join(["\"$id\"" for id in ids[at..to]], ",")
+        // Many lists wait for this answer, so it is worth asking twice.
+        let got = g.ask(.Heard, "$HEARD/artist", "{\"artist_mbids\":[$names]}")
+        if got is .None { got = g.ask(.Heard, "$HEARD/artist", "{\"artist_mbids\":[$names]}") }
+        let .Some(doc) = move got else { return .None }
+        let n = doc.root()
+        for i in 0..n.len() { if n.at(i) is .Some(x) { let _ = out.insert(ownplayer.online.json.text(x, "artist_mbid"), ownplayer.online.json.number(x, "total_user_count")) } }
+        at = to
+    }
+    .Some(out)
+}
+
+/// Everyone is heard along with the stars, so how often counts for less the more listeners someone has.
+const STARS: f64 = 0.3
+
+/// Puts the lists that came in order. Without the counts they serve as they are, but aren't kept.
+priv fn Gathering.count(mut g: Gathering) needs { ownplayer.online.web.Web, std.sys.Clock } {
+    let raw = std.mem.take(mut g.raw)
+    if raw.is_empty() { return }
+    let seen: Set<str> = Set.new()
+    let ids: Vec<str> = []
+    for r in raw { for h in r.1 { if seen.insert(h.artist.id.clone()) { ids.push(h.artist.id.clone()) } } }
+    let counts = g.listeners(ids)
+    for r in raw {
+        let some: Vec<(ownplayer.suggest.Artist, f64)> = []
+        for h in r.1 {
+            let a = h.artist.clone()
+            let much = h.times
+            if counts is .Some(all) {
+                let fans = (try all.get(a.id)).ok() ?? 0.0
+                a.fans = std.num.max(fans, 0.0).to_u64()
+                much = much / std.f64.pow(std.num.max(fans, 100.0), STARS)
+            }
+            some.push((a, much))
         }
+        some.sort_by(|a: (ownplayer.suggest.Artist, f64), b: (ownplayer.suggest.Artist, f64)| -> Ordering { if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { a.0.id.cmp(b.0.id) } })
+        let list = [s.0.clone() for s in some]
+        if counts is .Some(_) { g.new_lists.push((r.0.clone(), std.json.encode(list))) }
+        let _ = g.lists.insert(r.0.clone(), list)
     }
-    // One without a picture isn't likely, but may be the only one there is.
-    if likely.is_empty() && same.len() == 1 { same[0].clone() } else { likely }
 }
 
-/// The numbers of everyone with exactly this name, and of the one who is most likely meant.
-priv fn Gathering.named(mut g: Gathering, name: str) -> (Vec<str>, str) needs { ownplayer.online.web.Web, std.sys.Clock } {
-    let .Some(doc) = move g.ask(ownplayer.online.text.url("$API/search/artist", [("q", name.clone()), ("limit", "25")])) else { return ([], "") }
+/// How many of an artist's best-known songs are kept.
+const MOST_SONGS: u64 = 25
+
+/// An artist's best-known songs, the most heard first.
+priv fn Gathering.top_of(mut g: Gathering, id: str) -> Vec<ownplayer.suggest.Song> needs { ownplayer.online.web.Web, std.sys.Clock } {
+    if (try g.songs.get(id)) is .Ok(known) { return known.clone() }
+    let .Some(doc) = move g.ask(.Heard, "$HEARD/top-recordings-for-artist/$id") else { return [] }
     let n = doc.root()
-    let key = ownplayer.online.text.key(name)
-    let same = [ownplayer.online.json.text(n, "data.$i.id") for i in 0..ownplayer.online.json.count(n, "data") if ownplayer.online.text.key(ownplayer.online.json.text(n, "data.$i.name")) == key]
-    (same, if ownplayer.online.deezer.choose(n, name) is .Some(i) { ownplayer.online.json.text(n, "data.$i.id") } else { "" })
+    let out: Vec<ownplayer.suggest.Song> = []
+    for i in 0..std.num.min(n.len(), MOST_SONGS) {
+        let .Some(x) = n.at(i) else { continue }
+        let who = [ownplayer.suggest.Singer { id: ownplayer.online.json.text(x, "artists.$k.artist_mbid"), name: ownplayer.online.json.text(x, "artists.$k.artist_credit_name") } for k in 0..ownplayer.online.json.count(x, "artists")]
+        let (picture, release) = (ownplayer.online.json.text(x, "caa_id"), ownplayer.online.json.text(x, "caa_release_mbid"))
+        out.push(ownplayer.suggest.Song {
+            id: ownplayer.online.json.text(x, "recording_mbid"), title: ownplayer.online.json.text(x, "recording_name"), who, album: ownplayer.online.json.text(x, "release_name")
+            picture: if picture.is_empty() || release.is_empty() { "" } else { "https://coverartarchive.org/release/$release/$picture-500.jpg" }
+        })
+    }
+    g.new_lists.push(("$SONGS_OF$id", std.json.encode(out)))
+    let _ = g.songs.insert(id.clone(), out.clone())
+    out
 }
 
-/// Which of `those` a song is by, or "".
-priv fn Gathering.singer(mut g: Gathering, name: str, title: str, those: [str]) -> str needs { ownplayer.online.web.Web, std.sys.Clock } {
-    let .Some(doc) = move g.ask(ownplayer.online.text.url("$API/search", [("q", "$name ${ownplayer.online.artists.without_guests(title)}"), ("limit", "10")])) else { return "" }
-    let n = doc.root()
-    let want = ownplayer.suggest.title_key(title)
-    for i in 0..ownplayer.online.json.count(n, "data") {
-        let by = ownplayer.online.json.text(n, "data.$i.artist.id")
-        if those.any({ x => x == by }) && ownplayer.suggest.title_key(ownplayer.online.json.text(n, "data.$i.title")) == want { return by }
+/// The id MusicBrainz has for the library's artist at `i`, or "" when it isn't known.
+priv fn Gathering.id_of(g: Gathering, i: u64) -> str { ((try g.it.ids.get(g.it.mine[i].key)).ok() ?? "").clone() }
+
+/// Names in one question to MusicBrainz, and the answers it gives at most.
+const NAMES_AT_ONCE: u64 = 8
+const MOST_ANSWERS: u64 = 100
+
+/// Finds out the ids of those of `some` that aren't known. Of several with one name, the one with the most
+/// listeners is meant.
+priv fn Gathering.name(mut g: Gathering, some: [u64]) needs { ownplayer.online.web.Web, std.sys.Clock } {
+    let open: Vec<u64> = [i for i in some if !g.it.ids.contains(g.it.mine[i].key)]
+    if open.is_empty() { return }
+    let .Some((found, full)) = move g.named(open) else { return }
+    // Many with a common name may have crowded out others.
+    if full && open.len() > 1 { for i in open { if found.any({ f => f.0 == i }) { continue }; if move g.named([i]) is .Some(own) { for f in own.0 { found.push(f.clone()) } } else { return } } }
+    let ids: Vec<str> = [f.1.clone() for f in found]
+    let several = open.any({ i => [f.0 for f in found if f.0 == i].len() > 1 })
+    let counts: Option<Map<str, f64>> = if several { g.listeners(ids) } else { .None }
+    // Which namesake is meant can't be said now.
+    if several && counts is .None { return }
+    for i in open {
+        let (best, most) = ("", -1.0f64)
+        for f in found {
+            if f.0 != i { continue }
+            let fans = if counts is .Some(all) { (try all.get(f.1)).ok() ?? 0.0 } else { 0.0 }
+            if fans > most { best = f.1.clone(); most = fans }
+        }
+        g.new_ids.push((g.it.mine[i].key.clone(), best.clone()))
+        let _ = g.it.ids.insert(g.it.mine[i].key.clone(), best)
     }
-    ""
+}
+
+/// Everyone MusicBrainz has by the names of `open`, and whether there may be more.
+priv fn Gathering.named(mut g: Gathering, open: [u64]) -> Option<(Vec<(u64, str)>, bool)> needs { ownplayer.online.web.Web, std.sys.Clock } {
+    let query = std.text.join(["artist:\"${ownplayer.online.musicbrainz.quoted(g.it.mine[i].taste.name)}\"" for i in open], " OR ")
+    let .Some(doc) = move g.ask(.Names, ownplayer.online.text.url(MUSICBRAINZ, [("query", query), ("fmt", "json"), ("limit", "$MOST_ANSWERS")])) else { return .None }
+    let n = doc.root()
+    let count = ownplayer.online.json.count(n, "artists")
+    let out: Vec<(u64, str)> = []
+    for k in 0..count {
+        let id = ownplayer.online.musicbrainz.id_of(ownplayer.online.json.text(n, "artists.$k.id"))
+        let key = ownplayer.online.text.key(ownplayer.online.json.text(n, "artists.$k.name"))
+        if id.is_empty() { continue }
+        for i in open { if g.it.mine[i].key == key { out.push((i, id.clone())) } }
+    }
+    .Some((out, count >= MOST_ANSWERS))
 }

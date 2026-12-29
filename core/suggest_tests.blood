@@ -42,7 +42,7 @@ test "nobody is suggested who is in the library or was refused, and who was ther
 
 test "someone everyone knows is less of a discovery" {
     let lists: Map<str, Vec<Artist>> = Map.new()
-    let _ = lists.insert("a", [someone("star", 40_000_000), someone("known", 900_000), someone("nobody", 60)])
+    let _ = lists.insert("a", [someone("star", 450_000), someone("known", 30_000), someone("nobody", 60)])
     assert [s.artist.id.clone() for s in scores([seed("a", 1.0)], lists, Past {})] == ["known", "star", "nobody"]
 }
 
@@ -64,8 +64,8 @@ test "the reason names those who weigh the most" {
 }
 
 priv fn song(id: str, title: str, guest: str = "") -> Song {
-    let who: Vec<(str, str)> = [("x", "X")]
-    if !guest.is_empty() { who.push((guest.clone(), "Name $guest")) }
+    let who: Vec<Singer> = [Singer { id: "x", name: "X" }]
+    if !guest.is_empty() { who.push(Singer { id: guest.clone(), name: "Name $guest" }) }
     Song { id: id.clone(), title: title.clone(), who }
 }
 

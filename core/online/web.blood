@@ -12,6 +12,8 @@ pub struct Ask {
     pub idle: bool = false
     /// It is a picture or the like, where being refused says nothing about the site.
     pub file: bool = false
+    /// JSON to send along. Without it the page is only fetched.
+    pub body: str = ""
 }
 
 pub struct Answer {
@@ -68,8 +70,14 @@ pub layer Web.Http: Web needs { http.Client, OldTls } {
     }
 }
 
+priv fn with_json(move r: http.ClientRequest, body: str) -> http.ClientRequest {
+    let out = r
+    out.body = .Json { data: body.clone() }
+    out
+}
+
 priv fn send(ask: Ask) -> Answer needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
-    let r = http.ClientRequest.get(ask.url)
+    let r = (if ask.body.is_empty() { http.ClientRequest.get(ask.url) } else { with_json(http.ClientRequest.post(ask.url), ask.body) })
         .with_timeout(http.ClientTimeout { connect_ms: std.num.min(ask.timeout_ms, 5_000), headers_ms: ask.timeout_ms, total_ms: ask.timeout_ms })
         .with_max_response_bytes(MAX_BYTES)
         .with_header("user-agent", agent_for(host_of(ask.url)))?
@@ -127,7 +135,7 @@ priv fn pace_of(host: str) -> Pace {
     if host.ends_with(".dzcdn.net") { return Pace { name: ownplayer.online.doors.DEEZER_FILES, gap_ms: 400 } }
     // TheAudioDB allows 30 a minute, and turns everything away for a minute after that.
     if host == "www.theaudiodb.com" { return Pace { name: host.clone(), gap_ms: 2_500, at_once: 6, apart_ms: 100 } }
-    Pace { name: host.clone(), gap_ms: match host { "musicbrainz.org" => 1_100, "api.discogs.com" => 2_500, "api.deezer.com" => 1_500, "coverartarchive.org" => 500, "music.163.com" => 100, "unison.betterlyrics.org" => 120, "upload.wikimedia.org" => 250, _ => 100 } }
+    Pace { name: host.clone(), gap_ms: match host { "musicbrainz.org" => 1_100, "api.discogs.com" => 2_500, "api.deezer.com" => 1_500, "api.listenbrainz.org" | "labs.api.listenbrainz.org" => 1_000, "coverartarchive.org" => 500, "music.163.com" => 100, "unison.betterlyrics.org" => 120, "upload.wikimedia.org" => 250, _ => 100 } }
 }
 
 /// Spaces out the requests to each host, and stops asking one that keeps failing or refuses.

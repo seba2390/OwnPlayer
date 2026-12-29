@@ -5,10 +5,10 @@
 /// lately above all, and the higher up the other stands. A newcomer whose own list names the library's artists
 /// gains by that too. Being known a little helps, and being known by everyone doesn't. On the libraries of 40
 /// listeners, with a third of their artists hidden, it found 1.7 times as many of those as the most popular
-/// artists did. Without `TOO_FAMOUS` and the turns in `pick` it finds a few more, mostly stars.
+/// artists did. That was with Deezer's lists. Those of ListenBrainz, which are used now, weren't measured.
 namespace ownplayer.suggest
 
-/// Someone as Deezer has them.
+/// Someone who may be suggested. `fans` are their listeners on ListenBrainz.
 @derive(Eq, Show, std.Json)
 pub struct Artist { pub id: str, pub name: str, pub fans: u64 = 0, pub picture: str = "" }
 
@@ -73,11 +73,11 @@ pub struct Past {
 
 /// Places on a list count 1/10, 1/11 and so on.
 const FIRST: f64 = 10.0
-/// The power of the number of followers that counts, up to a million of them.
+/// The power of the number of followers that counts, up to 40 000 of them.
 const FAME: f64 = 0.1
-const FAMOUS: f64 = 1_000_000.0
+const FAMOUS: f64 = 40_000.0
 /// From here on everyone knows someone, so it is no discovery and they count for less.
-const TOO_FAMOUS: f64 = 3_000_000.0
+const TOO_FAMOUS: f64 = 120_000.0
 const TOO_FAMOUS_FAME: f64 = 0.3
 /// What someone counts who is like one that was refused, for each such one.
 const LIKE_REFUSED: f64 = 0.6
@@ -133,7 +133,7 @@ priv fn add(mut by: Vec<(u64, f64)>, seed: u64, much: f64) {
 }
 
 priv fn fame_factor(fans: f64) -> f64 {
-    std.f64.pow(std.num.clamp(fans, 50.0, FAMOUS), FAME) * (if fans > TOO_FAMOUS { std.f64.pow(TOO_FAMOUS / fans, TOO_FAMOUS_FAME) } else { 1.0 })
+    std.f64.pow(std.num.clamp(fans, 20.0, FAMOUS), FAME) * (if fans > TOO_FAMOUS { std.f64.pow(TOO_FAMOUS / fans, TOO_FAMOUS_FAME) } else { 1.0 })
 }
 
 /// Whoever was suggested in the last weeks only comes again when there is hardly anyone else.
@@ -193,13 +193,17 @@ pub fn why(s: Score, seeds: [Seed]) -> Why {
     Why { reason: .Like, names: [seeds[b.0].name.clone() for b in by[0..std.num.min(by.len(), 3)] if b.1 * 3.0 >= by[0].1] }
 }
 
-/// A song as Deezer has it.
-@derive(Eq, Show)
+/// Someone who is on a song.
+@derive(Eq, Show, std.Json)
+pub struct Singer { pub id: str, pub name: str }
+
+/// One of an artist's songs.
+@derive(Eq, Show, std.Json)
 pub struct Song {
     pub id: str
     pub title: str
-    /// Who is on it, by id and name, whose song it is first.
-    pub who: Vec<(str, str)>
+    /// Who is on it, whose song it is first.
+    pub who: Vec<Singer>
     pub album: str = ""
     pub picture: str = ""
     pub page: str = ""
@@ -223,13 +227,13 @@ pub fn choose(top: [Song], artist: str, loved: [Seed], had: Set<str>, shown: Set
     let most = 0.0f64
     for i in 0..top.len() {
         let s = top[i].clone()
-        if had.contains(title_key(s.title)) || shown.contains(s.id) || s.who.is_empty() || s.who[0].0 != artist { continue }
+        if had.contains(title_key(s.title)) || shown.contains(s.id) || s.who.is_empty() || s.who[0].id != artist { continue }
         let much = 1.0 / (i.to_f64() + 3.0)
         if ownplayer.online.text.has_word(s.title, VERSIONS) { much *= 0.2 }
         if ownplayer.online.text.has_word("${s.title} ${s.album}", SEASON) { much *= 0.1 }
         if !s.clip { much *= 0.4 }
         let with: Option<str> = .None
-        for w in s.who[1..s.who.len()] { for l in loved { if l.id == w.0 { with = .Some(l.name.clone()) } } }
+        for w in s.who[1..s.who.len()] { for l in loved { if l.id == w.id { with = .Some(l.name.clone()) } } }
         if with is .Some(_) { much *= 2.5 }
         if much > most { most = much; best = .Some((s, with)) }
     }
@@ -239,13 +243,13 @@ pub fn choose(top: [Song], artist: str, loved: [Seed], had: Set<str>, shown: Set
 /// One suggestion as it is kept and shown: an artist, or a song when it has a title.
 @derive(Eq, Show, std.Json)
 pub struct Pick {
-    /// The number Deezer gave the artist or the song.
+    /// The MusicBrainz id of the artist or the song.
     pub id: str
     pub artist: str
     pub artist_id: str
     pub title: str = ""
     pub album: str = ""
-    /// The song that is heard as a preview, or "".
+    /// The title of the song that is heard as a preview, or "".
     pub track: str = ""
     pub picture: str = ""
     pub why: Why

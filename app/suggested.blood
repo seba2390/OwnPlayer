@@ -24,9 +24,12 @@ pub struct Suggested {
     week: Option<i64> = .None
     /// How many of the library's artists were looked at, of how many, while a list is made.
     pub making: Option<(u64, u64)> = .None
-    /// Whether the last try came to nothing because the internet couldn't be reached, and when it was.
+    /// Whether the last try came to nothing because the sites didn't answer, how many did in a row, and when it was.
     pub lost: bool = false
+    losses: u64 = 0
     tried: u64 = 0
+    /// When the list was made, if some of the library's artists haven't been asked about yet. Otherwise 0.
+    unfinished: u64 = 0
     /// The keys of what was refused, and the one refused last on this page.
     refused: Set<str> = Set.new()
     pub undo: Option<ownplayer.suggest.Pick> = .None
@@ -44,8 +47,13 @@ const SHOWN_ARTISTS: u64 = 12
 const SHOWN_SONGS: u64 = 16
 
 const SUGGESTIONS: str = "online.suggestions"
-/// How long to wait before trying again without the listener asking.
+/// When a list was made that gets better once more artists have been asked about.
+const UNFINISHED: str = "online.suggestions.unfinished"
+/// How long to wait before trying again without the listener asking. It doubles each time, up to a limit.
 const TRY_AGAIN_S: u64 = 1_800
+const TRY_AGAIN_MOST_S: u64 = 21_600
+/// How long an unfinished list stays before the next artists are asked about.
+const IMPROVE_S: u64 = 72_000
 const WEEK_S: u64 = 604_800
 
 pub fn Suggested.is_busy(s: Suggested) -> bool { s.making is .Some(_) || s.fetching }
@@ -54,6 +62,7 @@ fn App.open_suggestions(mut a: App) needs { sql.Db } fails { sql.Error } {
     a.suggested.on = match ownplayer.store.setting(SUGGESTIONS)? { .Some(said) => .Some(said == "on"), .None => .None }
     for r in ownplayer.suggest.store.refused()? { let _ = a.suggested.refused.insert(r.0.clone()) }
     if move ownplayer.suggest.store.latest()? is .Some(it) { a.suggested.week = .Some(it.0); a.suggested.picks = it.1 }
+    a.suggested.unfinished = std.num.parse_u64(ownplayer.store.setting(UNFINISHED)? ?? "") ?? 0
     a.choose_shown()
 }
 
@@ -101,9 +110,13 @@ fn App.tend_suggestions(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.
     if a.suggested.seen_songs != a.tracks.len() || a.suggested.seen_people != a.people.all.len() { a.choose_shown() }
     // The library comes first: names may still be corrected.
     if !a.suggests() || a.suggested.making is .Some(_) || a.tracks.is_empty() || a.scanning is .Some(_) || a.online.running || a.now < CLOCK_SET { return }
-    if a.suggested.tried > 0 && a.now < a.suggested.tried + TRY_AGAIN_S { return }
-    if a.suggested.week is .Some(w) && this_week(a.now) <= w { a.want_pictures(); return }
-    a.make_suggestions()?
+    if a.suggested.tried > 0 && a.now < a.suggested.tried + std.num.min(TRY_AGAIN_S << std.num.min(a.suggested.losses.saturating_sub(1), 4), TRY_AGAIN_MOST_S) { return }
+    if a.suggested.week is .Some(w) && this_week(a.now) <= w {
+        // Nothing changes under the listener's hands.
+        if a.suggested.unfinished > 0 && a.now >= a.suggested.unfinished + IMPROVE_S && !(a.at.page is .Suggested) { a.make_suggestions(true)? } else { a.want_pictures() }
+        return
+    }
+    a.make_suggestions(false)?
 }
 
 /// The week it is where the listener is.
@@ -112,12 +125,14 @@ priv fn this_week(now: u64) -> i64 needs { std.sys.Clock } {
     ownplayer.suggest.week_of(day)
 }
 
-/// Asks the worker for a new list, with all that it needs to know.
-priv fn App.make_suggestions(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+/// Asks the worker for a new list, with all that it needs to know. One that is `better` takes the place of this
+/// week's, so whoever is on that may be on it again.
+priv fn App.make_suggestions(mut a: App, better: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let week = this_week(a.now)
     let past = ownplayer.suggest.Past {}
     let songs: Set<str> = Set.new()
     for (w, p) in ownplayer.suggest.store.before()? {
+        if better && w == week { continue }
         let _ = past.shown.insert(p.artist_id.clone(), std.num.max(week - w, 0).to_u64())
         if p.is_song() { let _ = songs.insert(p.id.clone()) }
     }
@@ -129,9 +144,20 @@ priv fn App.make_suggestions(mut a: App) needs { sql.Db, std.sys.Clock } fails {
     let mine = a.tastes()?
     if mine.is_empty() { return }
     a.suggested.making = .Some((0, mine.len()))
-    a.suggested.lost = false
     a.suggested.tried = a.now
-    a.suggested.ask.push(.Make { it: ownplayer.online.suggest.Making { week, mine, ids: ownplayer.suggest.store.ids(a.now)?, lists: ownplayer.suggest.store.lists(a.now)?, past, songs } })
+    a.suggested.ask.push(.Make { it: ownplayer.online.suggest.Making { week, mine, ids: a.known_ids(mine)?, lists: ownplayer.suggest.store.lists(a.now)?, past, songs } })
+}
+
+/// The MusicBrainz ids that are known by name key, also those that were found for Artist news.
+priv fn App.known_ids(a: App, mine: [ownplayer.online.suggest.Mine]) -> Map<str, str> needs { sql.Db } fails { sql.Error } {
+    let out = ownplayer.suggest.store.ids(a.now)?
+    let sure: Map<str, str> = Map.new()
+    for k in ownplayer.online.ids.known(a.now)? { if k.site is .MusicBrainz && k.fits { let _ = sure.insert(k.artist.clone(), k.id.clone()) } }
+    for m in mine {
+        let .Some(x) = ownplayer.online.artists.artist(m.taste.name) else { continue }
+        if (try sure.get(x.id)) is .Ok(id) { let _ = out.insert(m.key.clone(), id.clone()) }
+    }
+    out
 }
 
 /// Everyone in the library and how much they are listened to, in the last seven days above all.
@@ -167,7 +193,7 @@ fn App.tastes(a: App) -> Vec<ownplayer.online.suggest.Mine> needs { sql.Db } fai
 priv fn App.want_pictures(mut a: App) {
     if a.suggested.pictures_asked { return }
     a.suggested.pictures_asked = true
-    let wanted = [(p.key(), p.picture.clone()) for p in a.suggested.picks if !p.picture.is_empty() && !a.online.pictures.contains(p.key())]
+    let wanted = [p.clone() for p in a.suggested.picks if !a.online.pictures.contains(p.key())]
     if wanted.is_empty() { return }
     a.suggested.fetching = true
     a.suggested.ask.push(.Pictures { wanted })
@@ -177,11 +203,15 @@ fn App.hear_suggestions(mut a: App, move found: ownplayer.online.suggest.Found) 
     match move found {
         .Step { done, total } => if a.suggested.making is .Some(_) { a.suggested.making = .Some((done, total)) }
         .Learned { ids, lists } => ownplayer.suggest.store.keep(ids, lists, seconds())?
-        .Lost => if a.suggested.making is .Some(_) { a.suggested.making = .None; a.suggested.lost = true }
-        .Made { week, picks } => {
+        .Lost => if a.suggested.making is .Some(_) { a.suggested.making = .None; a.suggested.lost = true; a.suggested.losses += 1 }
+        .Made { week, picks, more } => {
             // It was switched off in the meantime.
             if a.suggested.making is .None { return }
             a.suggested.making = .None
+            a.suggested.lost = false
+            a.suggested.losses = 0
+            a.suggested.unfinished = if more { seconds() } else { 0 }
+            if more { ownplayer.store.set_setting(UNFINISHED, "${a.suggested.unfinished}")? } else { ownplayer.store.forget_setting(UNFINISHED)? }
             if picks.is_empty() && !a.suggested.picks.is_empty() { a.suggested.week = .Some(week); return }
             ownplayer.suggest.store.save(seconds(), week, picks)?
             a.suggested.week = .Some(week)
@@ -212,9 +242,9 @@ fn App.on_suggestion(mut a: App, move step: SuggestStep) needs { sql.Db, std.sys
             a.suggested.tried = 0
             if !on && a.suggested.is_busy() { a.suggested.making = .None; a.suggested.ask = []; a.suggested.ask.push(.Halt) }
         }
-        .Again => if a.suggested.making is .None && a.suggests() { a.make_suggestions()? }
+        .Again => if a.suggested.making is .None && a.suggests() { a.make_suggestions(false)? }
         .Refuse { key } => if a.pick_of(key) is .Some(p) {
-            if !p.track.is_empty() && !(a.hearing(.Track { id: p.track.clone() }) is .Nothing) { a.end_preview(true)? }
+            if !p.track.is_empty() && !(a.hearing(clip_of(p)) is .Nothing) { a.end_preview(true)? }
             ownplayer.suggest.store.refuse(p, seconds())?
             let _ = a.suggested.refused.insert(key.clone())
             a.suggested.undo = .Some(p)
@@ -243,14 +273,14 @@ const SHOPS: [Shop; 5] = [.Bandcamp, .AppleMusic, .Spotify, .Deezer, .YouTube]
 
 fn Shop.name(s: Shop) -> str { match s { .Bandcamp => "Bandcamp", .AppleMusic => "Apple Music", .Spotify => "Spotify", .Deezer => "Deezer", .YouTube => "YouTube" } }
 
-/// Where a suggestion is there. Deezer's numbers are known; the others are searched once the page is opened.
+/// Where a suggestion is searched for there.
 fn Shop.page(s: Shop, p: ownplayer.suggest.Pick) -> str {
     let what = if p.is_song() { "${p.artist} ${p.title}" } else { p.artist.clone() }
     match s {
         .Bandcamp => ownplayer.online.text.url("https://bandcamp.com/search", [("q", what)])
         .AppleMusic => ownplayer.online.text.url("https://music.apple.com/search", [("term", what)])
         .Spotify => "https://open.spotify.com/search/${ownplayer.online.text.segment(what)}"
-        .Deezer => "https://www.deezer.com/${if p.is_song() { "track" } else { "artist" }}/${p.id}"
-        .YouTube => ownplayer.online.text.url("https://www.youtube.com/results", [("search_query", what)])
+        .Deezer => "https://www.deezer.com/search/${ownplayer.online.text.segment(what)}"
+        .YouTube => web_page(p.artist, p.title)
     }
 }

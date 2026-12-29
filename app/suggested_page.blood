@@ -47,7 +47,8 @@ fn suggested_page(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
 priv fn pick_title(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let s: view Suggested = a.suggested
     let under = if s.making is .Some(m) && a.suggests() { t.put("Making a new list: {1} of {2} artists looked at", [t.number(m.0), t.number(m.1)]) }
-        else if s.lost && !s.picks.is_empty() { t.tr("A new list couldn't be made without the internet. It is tried again by itself.") }
+        else if s.lost && !s.picks.is_empty() { t.tr("A new list couldn't be made now. It is tried again by itself.") }
+        else if s.unfinished > 0 && !s.picks.is_empty() { t.tr("Your first list. It gets better over the next days, as more of your artists are looked at.") }
         else { t.tr("Made from what you play, with a new list every Monday") }
     title_row(mut v, t.tr("Suggested for you"), under, t) { mut v =>
         if a.suggests() && s.making is .None && !s.picks.is_empty() { pill(mut v, "again", t.tr("New list now"), .Some(.Restore), false, 42.0, t, .Suggest { step: .Again }) }
@@ -59,8 +60,8 @@ priv fn pick_title(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
 priv fn no_picks(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let s: view Suggested = a.suggested
     let (big, small) = if a.tracks.is_empty() { (t.tr("Add some music first"), t.tr("Suggestions start from the artists you have.")) }
-        else if !a.suggests() { (t.tr("Suggestions are off"), t.tr("Similar artists are looked up on Deezer by name. What you play stays on this computer.")) }
-        else if s.lost { (t.tr("The internet can't be reached"), t.tr("It is tried again by itself.")) }
+        else if !a.suggests() { (t.tr("Suggestions are off"), t.tr("Similar artists are looked up on MusicBrainz and ListenBrainz by name. What you play stays on this computer.")) }
+        else if s.lost { (t.tr("Suggestions will come later"), t.tr("The sites that know similar artists don't answer right now. It is tried again by itself.")) }
         else if s.week is .Some(_) && s.making is .None { (t.tr("Nothing new was found"), t.tr("There is a new try on Monday.")) }
         else { (t.tr("Your first list is on its way"), t.tr("You can keep listening while your artists are looked at.")) }
     v.col("nothing", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
@@ -99,24 +100,31 @@ fn reason_of(w: ownplayer.suggest.Why, t: ownplayer.themes.Theme) -> str {
     }
 }
 
-priv fn heard_as(p: ownplayer.suggest.Pick) -> Msg { .Preview { step: .Play { of: .Track { id: p.track.clone() } } } }
+/// What the preview button plays: the song itself, or one of the artist's best known.
+fn clip_of(p: ownplayer.suggest.Pick) -> ownplayer.online.preview.Of { .Song { artist: p.artist.clone(), title: p.track.clone() } }
 
 /// The colours behind a picture that isn't there.
-priv fn plain_of(p: ownplayer.suggest.Pick) -> (u32, u32) { let (dark, light) = SLEEVES[(std.num.parse_u64(p.id) ?? 0) % SLEEVES.len()]; (light, dark) }
+priv fn plain_of(p: ownplayer.suggest.Pick) -> (u32, u32) { sleeve(if p.is_song() { p.title } else { p.artist }) }
 
 /// The preview, "Not for me", and where to get it.
 priv fn pick_buttons(a: App, p: ownplayer.suggest.Pick, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    if !p.track.is_empty() { preview_button(a, mut v, "preview", 36.0, t, .Track { id: p.track.clone() }) }
+    if !p.track.is_empty() { preview_button(a, mut v, "preview", 36.0, t, clip_of(p)) }
     tip_button(a, mut v, "refuse", .Refuse, .Close, 17.0, t.soft, t, .Suggest { step: .Refuse { key: p.key() } })
     row_dots(a, mut v, true, t, .Pick { key: p.key() })
 }
 
 priv fn song_pick(a: App, p: ownplayer.suggest.Pick, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    let st = v.style(ui.Style { radius: 14.0, bg: .Some(ownplayer.themes.ink(t.hover)), pad: ui.Insets { left: 10.0, top: 0.0, right: 8.0, bottom: 0.0 } })
+    let over = lit(mut v, p.key())
+    let whole = v.scope_id().child(p.key())
+    let st = v.style(ui.Style { radius: 14.0, bg: .Some(ownplayer.themes.ink(t.hover)), pressed_opacity: .Some(HELD), pad: ui.Insets { left: 10.0, top: 0.0, right: 8.0, bottom: 0.0 } })
     v.row(p.key(), ui.Box { w: .Fixed { pt: w }, h: .Fill, gap: 12.0, align: .Center, style: st }) { mut v =>
-        framed(mut v, "cover", a.stored_picture(p.key()), plain_of(p), 64.0, 9.0, 0.0, t)
+        v.on_click(web_click(p.artist, p.title))
+        framed(mut v, "cover", a.stored_picture(p.key()), plain_of(p), 64.0, 9.0, over, t)
         v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
-            words(mut v, "title", p.title, .Fill, 15.0, ui.FACE_SEMIBOLD, t.text)
+            v.row("line", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                words(mut v, "title", p.title, .Hug, 15.0, ui.FACE_SEMIBOLD, t.text)
+                web_mark(a, mut v, "web", whole, 14.0, t)
+            }
             words(mut v, "artist", p.artist, .Fill, 14.0, ui.FACE_REGULAR, t.text)
             words(mut v, "why", reason_of(p.why, t), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
         }
@@ -125,10 +133,17 @@ priv fn song_pick(a: App, p: ownplayer.suggest.Pick, w: f32, t: ownplayer.themes
 }
 
 priv fn artist_pick(a: App, p: ownplayer.suggest.Pick, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    v.col(p.key(), ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 2.0 }) { mut v =>
-        framed(mut v, "picture", a.stored_picture(p.key()), plain_of(p), w, w / 2.0, 0.0, t)
+    let over = lit(mut v, p.key())
+    let whole = v.scope_id().child(p.key())
+    let st = v.style(ui.Style { radius: 14.0, bg: .Some(ui.Color.clear()), pressed_opacity: .Some(HELD) })
+    v.col(p.key(), ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 2.0, style: st }) { mut v =>
+        v.on_click(web_click(p.artist, ""))
+        framed(mut v, "picture", a.stored_picture(p.key()), plain_of(p), w, w / 2.0, over, t)
         v.spacer("space", .Fill, .Fixed { pt: 6.0 })
-        words(mut v, "name", p.artist, .Fill, 15.0, ui.FACE_BOLD, t.text)
+        v.row("line", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            words(mut v, "name", p.artist, .Hug, 15.0, ui.FACE_BOLD, t.text)
+            web_mark(a, mut v, "web", whole, 14.0, t)
+        }
         let why = v.style(ui.Style { font: face(13.0, ui.FACE_REGULAR), color: .Some(ownplayer.themes.ink(t.soft)) })
         v.text_box("why", reason_of(p.why, t), .Fixed { pt: w }, .Fixed { pt: 40.0 }, why)
         v.row("buttons", ui.Box { w: .Hug, h: .Fixed { pt: 38.0 }, gap: 6.0, align: .Center }) { mut v => pick_buttons(a, p, t, mut v) }
@@ -143,7 +158,7 @@ fn suggestions_card(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         let news = a.has_news_on()
         switch_line(mut v, "news", t.tr("Artist news"), t.tr("New and coming releases by your artists, looked for every day at Deezer and ListenBrainz."), news, true, t, .News { step: .Switch { on: !news } })
         let some = !a.suggested.refused.is_empty()
-        switch_line(mut v, "suggest", t.tr("Suggest new music"), t.tr("A new list every Monday, from similar artists on Deezer. Only names of artists and songs are sent, and what you play stays on this computer."), on, some, t, .Suggest { step: .Switch { on: !on } })
+        switch_line(mut v, "suggest", t.tr("Suggest new music"), t.tr("A new list every Monday, from similar artists on ListenBrainz. Only names of artists and songs are sent, and what you play stays on this computer."), on, some, t, .Suggest { step: .Switch { on: !on } })
         if some {
             setting(mut v, "refused", t.put("Not for me: {1}", [t.number(a.suggested.refused.len())]), t.tr("These stay away, and what is like them counts for less."), false, t) { mut v =>
                 plain_button(mut v, "forget", t.tr("Forget them"), t, .Suggest { step: .AllowAll })

@@ -2,7 +2,7 @@
 /// listener.
 namespace ownplayer.suggest.store
 
-/// `similar.alike` and `suggestions.pick` are JSON. A list goes by
+/// `similar.alike` and `suggestions.pick` are JSON. `similar` also has artists' best-known songs, by "songs:" and the id. A list goes by
 /// the second it was `made`, and a `week` by `ownplayer.suggest.week_of`.
 pub const SCHEMA: str = """
 CREATE TABLE similar_ids (name TEXT PRIMARY KEY, id TEXT NOT NULL, at INTEGER NOT NULL);
@@ -21,7 +21,7 @@ const UNNAMED_S: u64 = 21 * DAY
 @derive(sql.Row)
 priv struct Pair { key: str, value: str }
 
-/// The ids of the library's artists by name, "" for those Deezer doesn't have.
+/// The ids of the library's artists by name, "" for those MusicBrainz doesn't have.
 pub fn ids(now: u64) -> Map<str, str> needs { sql.Db } fails { sql.Error } {
     let (named, unnamed) = (now.saturating_sub(NAMED_S), now.saturating_sub(UNNAMED_S))
     let out: Map<str, str> = Map.new()

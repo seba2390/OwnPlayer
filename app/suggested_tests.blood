@@ -48,7 +48,7 @@ test "a new list is made when a week begins, not before, and never while it is s
             assert job(mut r) == "make" && r.app.suggested.is_busy()
             r.send(.Tick)
             assert job(mut r) == ""
-            tell_of(mut r, .Made { week: ownplayer.suggest.week_of(20_814), picks: many() })
+            tell_of(mut r, .Made { week: ownplayer.suggest.week_of(20_814), picks: many(), more: false })
             assert job(mut r) == "pictures" && r.app.suggested.artists.len() == SHOWN_ARTISTS && r.app.suggested.songs.len() == SHOWN_SONGS
             tell_of(mut r, .PicturesEnded)
             assert job(mut r) == "" && !r.app.suggested.is_busy()
@@ -67,7 +67,7 @@ test "a new list is made when a week begins, not before, and never while it is s
             assert job(mut r) == "make"
             r.send(.Suggest { step: .Switch { on: false } })
             assert job(mut r) == "halt" && !r.app.suggested.is_busy()
-            tell_of(mut r, .Made { week: 9_000, picks: [] })
+            tell_of(mut r, .Made { week: 9_000, picks: [], more: false })
             assert r.app.suggested.picks.len() == 38
         }
     } }
@@ -86,7 +86,7 @@ test "the last week's listening goes along by artist, and a refusal is remembere
         for m in all { assert m.taste.lately_ms == (if m.key == "ann" { 90_000 } else { 0 }) && m.titles.len() == m.taste.songs }
         r.app.suggested.on = .Some(true)
         r.app.suggested.making = .Some((0, 1))
-        tell_of(mut r, .Made { week: 1, picks: many() })
+        tell_of(mut r, .Made { week: 1, picks: many(), more: false })
         r.send(.Show { page: .Suggested })
         let first = r.app.suggested.picks[r.app.suggested.artists[0]].key()
         r.send(.Suggest { step: .Refuse { key: first.clone() } })
@@ -104,7 +104,7 @@ test "what has come into the library is no suggestion any more" {
         defer r.close()
         r.app.suggested.on = .Some(true)
         r.app.suggested.making = .Some((0, 1))
-        tell_of(mut r, .Made { week: 9_000, picks: [pick("1"), pick("2", "Dogwood"), pick("3", "Elm")] })
+        tell_of(mut r, .Made { week: 9_000, picks: [pick("1"), pick("2", "Dogwood"), pick("3", "Elm")], more: false })
         assert r.app.suggested.artists == [0] && r.app.suggested.songs == [1, 2]
         let _ = r.news.send(.Tracks { tracks: [song("Dogwood", "New 2"), song("Fir", "New 1")], pictured: [], done: 1, total: 1 })
         r.send(.Tick)
@@ -122,7 +122,7 @@ test "the page fits its window with a list, without one, and with the menu that 
         let shell = ui.FakeShell {}
         let page = ui.key("root").child("window").child("main").child("middle").child("page")
         for with in [false, true] {
-            if with { r.app.suggested.on = .Some(true); r.app.suggested.making = .Some((0, 1)); tell_of(mut r, .Made { week: 9_000, picks: many() }) }
+            if with { r.app.suggested.on = .Some(true); r.app.suggested.making = .Some((0, 1)); tell_of(mut r, .Made { week: 9_000, picks: many(), more: false }) }
             r.send(.Show { page: .Suggested })
             for size in [(960.0f32, 620.0f32), (1280.0, 800.0), (1900.0, 1100.0)] {
                 r.send(.Resize { w: size.0, h: size.1 })
@@ -132,6 +132,6 @@ test "the page fits its window with a list, without one, and with the menu that 
         }
         let _ = page
         let p = pick("7", "A & B")
-        assert Shop.Bandcamp.page(p).starts_with("https://bandcamp.com/search?q=New") && Shop.Spotify.page(p).ends_with("A%20%26%20B") && Shop.Deezer.page(p) == "https://www.deezer.com/track/7"
+        assert Shop.Bandcamp.page(p).starts_with("https://bandcamp.com/search?q=New") && Shop.Spotify.page(p).ends_with("A%20%26%20B") && Shop.Deezer.page(p).starts_with("https://www.deezer.com/search/New")
     } }
 }

@@ -27,7 +27,7 @@ pub fn App.on(
     a.look()
 }
 
-priv fn App.act(
+fn App.act(
     mut a: App,
     move msg: Msg,
     decode: std.sync.Channel<ownplayer.worker.DecodeJob>,

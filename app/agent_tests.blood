@@ -1,21 +1,23 @@
 namespace ownplayer.app
 
-test "agent reads are opt in, paged, and hide file paths" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
-    let a = App {}
-    a.tracks.push(ownplayer.track.from_file("/private/one.flac", 10, ownplayer.track.Tags { title: "First" }))
-    a.tracks.push(ownplayer.track.from_file("/private/two.flac", 10, ownplayer.track.Tags { title: "Second" }))
-    a.arrange()
-    let line = "{\"tool\":\"list_songs\",\"limit\":1}"
-    assert a.agent_request(line).contains("disabled")
-    a.agent.enabled = true
-    let response = a.agent_request(line)
-    assert !response.contains("/private")
-    let page = std.json.decode<PageResult>(response)?
-    assert page.songs.len() == 1 && page.next_offset == .Some(1)
-    assert a.agent_request("{}").contains("Malformed")
-    assert a.agent_request("{\"tool\":\"get_song\",\"id\":\"missing\"}").contains("Unknown song")
+fn Rig.ask(mut r: Rig, line: str) -> str needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
+    r.app.agent_request(line, r.decode, r.scan, r.news)
 }
+
+test "agent reads are opt in, paged, and hide file paths" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let line = "{\"tool\":\"list_songs\",\"limit\":1}"
+        assert r.ask(line).contains("disabled")
+        r.app.agent.enabled = true
+        let response = r.ask(line)
+        assert !response.contains("/m/")
+        let page = std.json.decode<PageResult>(response)?
+        assert page.songs.len() == 1 && page.next_offset == .Some(1)
+        assert r.ask("{}").contains("Malformed")
+        assert r.ask("{\"tool\":\"get_song\",\"id\":\"missing\"}").contains("Unknown song")
+    } }
 }
 
 test "agent playlist writes are gated, previewable, atomic and revision checked" {
@@ -44,4 +46,26 @@ test "agent playlist writes are gated, previewable, atomic and revision checked"
         assert ownplayer.playlists.load()?[0].songs == [y, x]
         assert ownplayer.playlists.load()? == r.app.lists.all
     }
+}
+
+test "agent controls respect app permissions, validation and playback state" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.agent.enabled = true
+        let id = r.app.tracks[0].id.clone()
+        let fav = "{\"tool\":\"set_favorite\",\"id\":\"$id\",\"favorite\":true}"
+        assert r.ask(fav).contains("allow-library")
+        r.app.agent.library = true
+        assert r.ask(fav).contains("\"favorite\":true")
+        assert r.ask(fav).contains("\"favorite\":true")
+        assert r.ask("{\"tool\":\"edit_metadata\",\"id\":\"$id\",\"field\":\"year\",\"value\":\"foo\"}").contains("Invalid")
+        assert r.ask("{\"tool\":\"edit_metadata\",\"id\":\"$id\",\"field\":\"title\",\"value\":\"Pine\"}").contains("Pine")
+        let play = "{\"tool\":\"playback\",\"action\":\"play\",\"id\":\"$id\"}"
+        assert r.ask(play).contains("allow-playback")
+        r.app.agent.playback = true
+        let _ = r.ask(play)
+        assert r.decode_next() == "Aspen.flac"
+        assert r.ask("{\"tool\":\"playback\",\"action\":\"volume\",\"amount\":101}").contains("100")
+    } }
 }

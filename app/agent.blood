@@ -13,6 +13,10 @@ pub struct Agent {
 @derive(std.Json)
 struct Request {
     tool: str
+    action: str = ""
+    field: str = ""
+    value: str = ""
+    amount: u64 = 0
     name: Option<str> = .None
     revision: str = ""
     changes: Vec<Change> = []
@@ -131,11 +135,16 @@ fn App.read_agent(a: App, q: Request) -> Result<str, str> {
 @derive(std.Json)
 struct AgentError { error: str }
 
-pub fn App.agent_request(mut a: App, line: str) -> str needs { sql.Db } {
+pub fn App.agent_request(
+    mut a: App, line: str, decode: std.sync.Channel<ownplayer.worker.DecodeJob>,
+    scan: std.sync.Channel<ownplayer.worker.ScanJob>, news: std.sync.Channel<ownplayer.worker.News>,
+) -> str needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
     let .Ok(q) = try std.json.decode<Request>(line) else { return std.json.encode(AgentError { error: "Malformed request" }) }
     if !a.agent.enabled { return std.json.encode(AgentError { error: "Agent Mode disabled" }) }
     let result = if q.tool == "create_playlist" || q.tool == "edit_playlist" {
         (try a.write_playlist(q)).ok() ?? Result<str, str>.Err("Playlist could not be saved")
+    } else if q.tool == "playback" || q.tool == "set_favorite" || q.tool == "edit_metadata" || q.tool == "similar_songs" || q.tool == "find_duplicates" {
+        (try a.control_agent(q, decode, scan, news)).ok() ?? Result<str, str>.Err("Player or library error. Check state before retrying")
     } else { a.read_agent(q) }
     if a.agent.history.len() >= 16 { let _ = (try a.agent.history.remove(0)).ok() }
     a.agent.history.push(if result is .Ok(_) { q.tool.replace("_", " ") } else { "Request declined" })

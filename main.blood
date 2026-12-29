@@ -401,7 +401,7 @@ fn run(
         |mut a: ownplayer.app.App, move msg: ownplayer.app.Msg, mut cmds: ui.Cmds<ownplayer.app.Msg>| {
             if a.agent.enabled && msg is .Tick {
                 if ownplayer.agent.Bridge.receive(mut room) is .Some(line) {
-                    ownplayer.agent.Bridge.reply(a.agent_request(line))
+                    ownplayer.agent.Bridge.reply(a.agent_request(line, decode, scan, news))
                 }
             }
             let to_search = msg is .FocusSearch

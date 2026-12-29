@@ -37,7 +37,7 @@ async def smoke(binary: str, root: Path):
         async with stdio_client(server) as streams, ClientSession(*streams) as client:
             await client.initialize()
             tools = await client.list_tools()
-            print([t.name for t in tools])
+            print([t.name for t in tools.tools])
 
             async def call(tool, **args):
                 result = await client.call_tool(tool, args)
@@ -53,6 +53,10 @@ async def smoke(binary: str, root: Path):
             x, y = [s["id"] for s in page["songs"]]
             assert (await call("get_song", id=x))["id"] == x
             assert (await call("search_library", query="Birch"))["songs"]
+            assert (await call("playback", action="status"))["playing"] is False
+            denied = await client.call_tool("set_favorite", {"id": x, "favorite": True})
+            assert denied.isError
+            assert not (await call("find_duplicates", id=x))["songs"]
             made = await call("create_playlist", name="Smoke", songs=[x, y])
             pid = made["playlist"]["id"]
             listed = await call("get_playlist", id=pid)

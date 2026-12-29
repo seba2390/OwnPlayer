@@ -6,6 +6,29 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0]
+
+### Added
+
+- Artist news: what the artists in your library have released lately, and what is coming up. It
+  looks once a day.
+- Suggested for you: songs and artists you don't have, chosen on your computer from your library and
+  what you listened to that week, each with a reason. There is a new list every Monday, or when you
+  ask for one.
+- 30-second previews of news and suggestions, from Deezer.
+- Songs play equally loud. An album played in order keeps its own quiet and loud songs. The switch
+  is in Settings, under Sound.
+- Names on every button in the lower panel when the pointer is on them.
+
+### Changed
+
+- The order of albums is picked from a menu.
+- Genres, years, covers and artists' details are looked up much faster. First years from MusicBrainz
+  are filled in afterwards.
+- The bar at the top closes by itself a few seconds after everything is looked up.
+- Stop closes that bar at once.
+- The queue is opened from the lower panel only.
+
 ## [0.4.0] - 2026-12-28
 
 ### Added

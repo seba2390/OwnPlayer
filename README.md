@@ -27,6 +27,8 @@ of memory while playing (measured on an M1 Pro), however long the song.
 - **Your formats.** FLAC, WAV and AIFF are decoded in Blood; MP3, M4A/AAC, Ogg and WMA through
   ffmpeg.
 - **Sound map.** See which songs sound alike, worked out on your computer by a small neural network.
+- **Artist news** and **suggestions**: new releases by the artists in your library, and songs and
+  artists you may like, worked out on your computer from what you play.
 - **Playlists**, including smart ones that fill themselves by rules.
 - **Equalizer** with ten bands, presets and your own profiles.
 - **Full-screen player** with lyrics that follow the singing word by word, and visualizers. If you
@@ -77,8 +79,8 @@ Keyboard shortcuts and the command line are in [docs/USAGE.md](docs/USAGE.md). W
 
 ## Privacy
 
-OwnPlayer asks before it looks up covers, lyrics or biographies, and each kind has a switch in
-Settings → Online. It then sends the names of artists, albums and songs, and a song's length, to
+OwnPlayer asks before it looks up covers, lyrics or biographies. If you say yes, it looks for artist
+news and suggestions too. Each kind has a switch in Settings → Online. It then sends the names of artists, albums and songs, and a song's length, to
 public services such as MusicBrainz, Wikipedia and LRCLIB. Wikipedia and MusicBrainz also get this
 repository's address, which they ask apps to give. [All the sources](docs/COMPONENTS.md#online-sources).
 

@@ -2,7 +2,7 @@
 namespace ownplayer.app
 
 /// The same as in `package.blood`, which a test makes sure of.
-pub const VERSION: str = "0.5.0"
+pub const VERSION: str = "0.6.0"
 
 const SOURCE: str = "https://github.com/seba2390/OwnPlayer"
 const PROBLEM: str = "https://github.com/seba2390/OwnPlayer/issues/new/choose"

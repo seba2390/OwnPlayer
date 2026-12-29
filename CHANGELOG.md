@@ -6,6 +6,28 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
+### Added
+
+- A preview shows its waveform while it plays. A click on it jumps.
+- A search in Artist news, for titles and artists.
+- Searching marks the letters that match, in the library and in Artist news.
+- An info button in the bar at the top says what is being looked up.
+
+### Changed
+
+- Covers and artist photos are there as soon as a page opens.
+- Look-ups that start by themselves begin with the bar at the top collapsed. Pointing at it says how
+  far they are.
+- The list in Artist news has no headings over it.
+- The message that a preview can't be played goes away by itself.
+
+### Fixed
+
+- Previews no longer stop after the first one when Deezer refuses a picture. Apple is asked when
+  Deezer has no preview.
+
 ## [0.5.0] - 2026-12-29
 
 ### Added

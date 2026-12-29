@@ -80,9 +80,11 @@ Keyboard shortcuts and the command line are in [docs/USAGE.md](docs/USAGE.md). W
 ## Privacy
 
 OwnPlayer asks before it looks up covers, lyrics or biographies. If you say yes, it looks for artist
-news and suggestions too. Each kind has a switch in Settings → Online. It then sends the names of artists, albums and songs, and a song's length, to
-public services such as MusicBrainz, Wikipedia and LRCLIB. Wikipedia and MusicBrainz also get this
-repository's address, which they ask apps to give. [All the sources](docs/COMPONENTS.md#online-sources).
+news and suggestions too. Each kind has a switch in Settings → Online. It sends the names of
+artists, albums and songs, and a song's length, to public services such as MusicBrainz, Wikipedia
+and LRCLIB. Wikipedia and MusicBrainz also get this repository's address, which they ask apps to
+give. What you play, and how much, stays on your computer.
+[All the sources](docs/COMPONENTS.md#online-sources).
 
 ## Contributing
 

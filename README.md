@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/seba2390/ownplayer.svg)](https://bloodpkg.org/pkg/seba2390/ownplayer/)
+
 <p align="center">
   <img src="package/icon.png" width="128" alt="OwnPlayer logo">
 </p>

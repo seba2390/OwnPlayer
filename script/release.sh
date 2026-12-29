@@ -44,7 +44,7 @@ git merge-base --is-ancestor origin/main HEAD ||
   die "$branch is behind main: merge origin/main first"
 
 # Anything that fails before the commit leaves the files as they were.
-files=(CHANGELOG.md package.blood)
+files=(CHANGELOG.md package.blood app/settings/about.blood)
 restore() { git checkout -q -- "${files[@]}"; }
 trap restore EXIT
 
@@ -59,11 +59,15 @@ def die(message):
     sys.exit(f"release.sh: {message}")
 
 
-package = open("package.blood", encoding="utf-8").read()
-package, found = re.subn(r'^( *version: ")[^"]*"', rf'\g<1>{version}"', package, count=1, flags=re.M)
-if not found:
-    die("package.blood has no version")
-open("package.blood", "w", encoding="utf-8").write(package)
+for path, line in (
+    ("package.blood", r'^( *version: ")[^"]*"'),
+    ("app/settings/about.blood", r'^(pub const VERSION: str = ")[^"]*"'),
+):
+    source = open(path, encoding="utf-8").read()
+    source, found = re.subn(line, rf'\g<1>{version}"', source, count=1, flags=re.M)
+    if not found:
+        die(f"{path} has no version")
+    open(path, "w", encoding="utf-8").write(source)
 
 text = open("CHANGELOG.md", encoding="utf-8").read()
 unreleased = re.search(r"^## \[Unreleased\]\n(.*?)(?=^## \[)", text, re.M | re.S)

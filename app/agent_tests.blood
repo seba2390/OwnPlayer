@@ -1,6 +1,7 @@
 namespace ownplayer.app
 
 test "agent reads are opt in, paged, and hide file paths" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
     let a = App {}
     a.tracks.push(ownplayer.track.from_file("/private/one.flac", 10, ownplayer.track.Tags { title: "First" }))
     a.tracks.push(ownplayer.track.from_file("/private/two.flac", 10, ownplayer.track.Tags { title: "Second" }))
@@ -14,4 +15,33 @@ test "agent reads are opt in, paged, and hide file paths" {
     assert page.songs.len() == 1 && page.next_offset == .Some(1)
     assert a.agent_request("{}").contains("Malformed")
     assert a.agent_request("{\"tool\":\"get_song\",\"id\":\"missing\"}").contains("Unknown song")
+}
+}
+
+test "agent playlist writes are gated, previewable, atomic and revision checked" {
+    provide { std.sys.Clock.Fixed, Deaf, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let x = r.app.tracks[0].id.clone()
+        let y = r.app.tracks[1].id.clone()
+        let make = Request { tool: "create_playlist", name: .Some("  Test  "), changes: [Change { action: "add", song: x.clone() }, Change { action: "add", song: x.clone() }] }
+        assert r.app.write_playlist(make)? is .Err(_)
+        r.app.agent.playlists = true
+        make.preview = true
+        assert r.app.write_playlist(make)? is .Ok(_) && ownplayer.playlists.load()?.is_empty()
+        make.preview = false
+        let made = r.app.write_playlist(make)?
+        assert made is .Ok(_)
+        assert ownplayer.playlists.load()?[0].songs == [x.clone()]
+        let change = Request { tool: "edit_playlist", id: "1", revision: r.app.revision(r.app.lists.all[0]), changes: [
+            Change { action: "add", song: y.clone() }, Change { action: "move", song: y.clone(), before: x.clone() }
+        ] }
+        assert r.app.write_playlist(change)? is .Ok(_)
+        assert r.app.write_playlist(change)? is .Err(_)
+        change.revision = r.app.revision(r.app.lists.all[0])
+        change.changes = [Change { action: "remove", song: x.clone() }, Change { action: "add", song: "missing" }]
+        assert r.app.write_playlist(change)? is .Err(_)
+        assert ownplayer.playlists.load()?[0].songs == [y, x]
+        assert ownplayer.playlists.load()? == r.app.lists.all
+    }
 }

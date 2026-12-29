@@ -1,0 +1,71 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["mcp==1.30.0"]
+# ///
+"""Run with uv run script/test_mcp.py /path/to/ownplayer. Uses an isolated library."""
+
+import asyncio
+import sys
+import tempfile
+import wave
+from pathlib import Path
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+
+async def smoke(binary: str, root: Path):
+    music = root / "music"
+    music.mkdir()
+    for title in ("Birch", "Maple"):
+        with wave.open(str(music / f"{title}.wav"), "wb") as track:
+            track.setparams((1, 2, 44100, 0, "NONE", ""))
+            track.writeframes(bytes(88200))
+    directory = root / "socket"
+    app = await asyncio.create_subprocess_exec(
+        binary, "--data", str(root / "data"), "--folder", str(music), "--silent",
+        "--agent", str(directory), "--allow-playlists", "--frames", "600",
+    )
+    try:
+        for _ in range(100):
+            if (directory / "player.sock").exists():
+                break
+            assert app.returncode is None, app.returncode
+            await asyncio.sleep(.1)
+        server = StdioServerParameters(command=sys.executable, args=[
+            str(Path(__file__).with_name("ownplayer_mcp.py")), "--directory", str(directory)])
+        async with stdio_client(server) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+            tools = await client.list_tools()
+            print([t.name for t in tools])
+
+            async def call(tool, **args):
+                result = await client.call_tool(tool, args)
+                assert not result.isError, result.content
+                return result.structuredContent
+
+            for _ in range(30):
+                page = await call("list_songs")
+                if len(page["songs"]) == 2:
+                    break
+                await asyncio.sleep(.1)
+            assert len(page["songs"]) == 2, page
+            x, y = [s["id"] for s in page["songs"]]
+            assert (await call("get_song", id=x))["id"] == x
+            assert (await call("search_library", query="Birch"))["songs"]
+            made = await call("create_playlist", name="Smoke", songs=[x, y])
+            pid = made["playlist"]["id"]
+            listed = await call("get_playlist", id=pid)
+            edited = await call("edit_playlist", id=pid, revision=listed["revision"],
+                                changes=[{"action": "move", "song": y, "before": x}])
+            assert edited["order"] == [y, x]
+            assert (await call("list_playlists"))["playlists"][0]["count"] == 2
+    finally:
+        if app.returncode is None:
+            app.terminate()
+        await app.wait()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(dir="/tmp") as temp:
+        asyncio.run(smoke(sys.argv[1], Path(temp)))

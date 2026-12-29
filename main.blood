@@ -143,7 +143,7 @@ fn window(o: Options, home: str, cache: str, person: str) -> u8 needs {
     if o.bring_in { return bring_in(mut app) }
     if o.agent is .Some(dir) {
         if !ownplayer.agent.Bridge.start(dir) { std.sys.Stdio.eprintln("Agent Mode needs a private directory with no existing player.sock."); return 1 }
-        app.agent = ownplayer.app.Agent { enabled: true, playlists: o.playlists, playback: o.playback, library: o.library }
+        app.agent = ownplayer.app.Agent { enabled: true, generation: began, playlists: o.playlists, playback: o.playback, library: o.library }
     }
     defer ownplayer.agent.Bridge.stop()
     look_back(mut app, person)

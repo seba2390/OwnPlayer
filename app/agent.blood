@@ -6,12 +6,17 @@ pub struct Agent {
     pub playlists: bool = false
     pub library: bool = false
     pub playback: bool = false
+    pub generation: u64 = 0
     pub history: Vec<str> = []
 }
 
 @derive(std.Json)
 struct Request {
     tool: str
+    name: Option<str> = .None
+    revision: str = ""
+    changes: Vec<Change> = []
+    preview: bool = false
     id: str = ""
     query: str = ""
     artist: str = ""
@@ -60,6 +65,7 @@ struct PageResult {
     next_offset: Option<u64> = .None
     duration_ms: u64 = 0
     rules: Option<ownplayer.smart.Smart> = .None
+    revision: str = ""
     capped: bool = false
 }
 
@@ -103,6 +109,7 @@ fn App.read_agent(a: App, q: Request) -> Result<str, str> {
             for p in a.lists.all {
                 if "${p.id}" != q.id { continue }
                 page.playlists.push(list_info(p))
+                page.revision = a.revision(p)
                 page.rules = p.smart.clone()
                 for i in 0..p.songs.len() {
                     let include = i >= q.offset && i < last
@@ -124,10 +131,12 @@ fn App.read_agent(a: App, q: Request) -> Result<str, str> {
 @derive(std.Json)
 struct AgentError { error: str }
 
-pub fn App.agent_request(mut a: App, line: str) -> str {
+pub fn App.agent_request(mut a: App, line: str) -> str needs { sql.Db } {
     let .Ok(q) = try std.json.decode<Request>(line) else { return std.json.encode(AgentError { error: "Malformed request" }) }
     if !a.agent.enabled { return std.json.encode(AgentError { error: "Agent Mode disabled" }) }
-    let result = a.read_agent(q)
+    let result = if q.tool == "create_playlist" || q.tool == "edit_playlist" {
+        (try a.write_playlist(q)).ok() ?? Result<str, str>.Err("Playlist could not be saved")
+    } else { a.read_agent(q) }
     if a.agent.history.len() >= 16 { let _ = (try a.agent.history.remove(0)).ok() }
     a.agent.history.push(if result is .Ok(_) { q.tool.replace("_", " ") } else { "Request declined" })
     match move result { .Ok(text) => text, .Err(error) => std.json.encode(AgentError { error }) }

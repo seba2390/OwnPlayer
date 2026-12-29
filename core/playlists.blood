@@ -69,7 +69,17 @@ pub fn delete(id: i64) needs { sql.Db } fails { sql.Error } {
 
 /// Writes the songs of a playlist, in their order.
 pub fn set_songs(p: Playlist) needs { sql.Db } fails { sql.Error } {
+    save_list(p, false, false)?
+}
+
+/// Save name and membership in the same transaction, including the first insert.
+pub fn save_list(p: Playlist, creating: bool, rename_list: bool = true) needs { sql.Db } fails { sql.Error } {
     sql.tx_write { mut tx =>
+        if creating {
+            let _ = tx.exec(sql"INSERT INTO playlists(id, name) VALUES(${p.id}, ${p.name})")?
+        } else if rename_list {
+            let _ = tx.exec(sql"UPDATE playlists SET name = ${p.name} WHERE id = ${p.id}")?
+        }
         let _ = tx.exec(sql"DELETE FROM playlist_tracks WHERE playlist_id = ${p.id}")?
         for i in 0..p.songs.len() {
             let _ = tx.exec(sql"INSERT INTO playlist_tracks(playlist_id, position, track_id) VALUES(${p.id}, $i, ${p.songs[i]})")?

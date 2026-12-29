@@ -1,0 +1,70 @@
+namespace ownplayer.app
+
+@derive(std.Json)
+struct Change { action: str, song: str, before: str = "" }
+
+@derive(std.Json)
+struct SavedList {
+    playlist: ListInfo
+    revision: str
+    preview: bool
+    skipped: Vec<str>
+    duration_ms: u64
+    order: Vec<str>
+}
+
+/// The generation changes when an ID can be reused. Include the actual contents
+/// so edits through the ordinary UI invalidate a previously read revision too.
+fn App.revision(a: App, p: ownplayer.playlists.Playlist) -> str {
+    ownplayer.track.stable_id("${a.agent.generation}/${p.id}/${std.json.encode(p.name)}/${std.json.encode(p.songs)}/${std.json.encode(p.smart)}")
+}
+
+fn App.write_playlist(mut a: App, q: Request) -> Result<str, str> needs { sql.Db } fails { sql.Error } {
+    if !a.agent.playlists { return .Err("Enable --allow-playlists in OwnPlayer") }
+    if q.changes.len() > 500 { return .Err("At most 500 changes per request") }
+    let creating = q.tool == "create_playlist"
+    let at = a.lists.all.len()
+    let p = ownplayer.playlists.Playlist { id: 1, name: "" }
+    for i in 0..a.lists.all.len() {
+        if creating { p.id = std.num.max(p.id, a.lists.all[i].id + 1) }
+        else if "${a.lists.all[i].id}" == q.id { at = i; p = a.lists.all[i].clone(); break }
+    }
+    if !creating {
+        if at == a.lists.all.len() { return .Err("Unknown playlist") }
+        if p.smart is .Some(_) { return .Err("Smart playlists are read only") }
+        if q.revision != a.revision(p) { return .Err("Playlist changed. Read it again before editing") }
+    }
+    if q.name is .Some(name) { p.name = name.trim().clone() }
+    if p.name.is_empty() || p.name.char_count() > ownplayer.playlists.MAX_NAME { return .Err("Use a name of 1 to 48 characters") }
+    let skipped: Vec<str> = []
+    for c in q.changes {
+        if c.action == "add" {
+            if a.place_of(c.song) is .None { return .Err("Unknown song") }
+            if p.songs.contains(c.song) { skipped.push(c.song.clone()); continue }
+        } else if !creating && (c.action == "remove" || c.action == "move") {
+            if !p.songs.contains(c.song) { return .Err("Song is not in this playlist") }
+            p.songs.retain(|id: str| -> bool { id != c.song })
+            if c.action == "remove" { continue }
+        } else { return .Err("Invalid action") }
+        if c.before.is_empty() { p.songs.push(c.song.clone()) } else {
+            let placed = false
+            for i in 0..p.songs.len() {
+                if p.songs[i] == c.before {
+                    placed = (try p.songs.insert(i, c.song.clone())) is .Ok(_)
+                    break
+                }
+            }
+            if !placed { return .Err("Invalid insertion point") }
+        }
+    }
+    let duration = 0u64
+    for id in p.songs { if a.place_of(id) is .Some(i) { duration = duration.saturating_add(a.tracks[i].duration_ms) } }
+    let reply = SavedList { playlist: list_info(p), revision: a.revision(p), preview: q.preview, skipped, duration_ms: duration, order: p.songs.clone() }
+    if !q.preview {
+        ownplayer.playlists.save_list(p, creating)?
+        if creating { a.lists.all.push(p) } else { a.lists.all[at] = p }
+        a.glance.stale = true
+        a.filter()
+    }
+    .Ok(std.json.encode(reply))
+}

@@ -80,6 +80,10 @@ test "agent panel follows saved lists and undo refuses newer edits" {
         assert r.app.agent.expanded && r.app.agent.mode == .Follow
         let _ = r.ask("{\"tool\":\"begin_task\",\"value\":\"Building\"}")
         assert r.app.agent.task == "Building"
+        r.app.agent.tick(TASK_IDLE_MS - 1)
+        let _ = r.ask(r#"{"tool":"list_playlists"}"#)
+        r.app.agent.tick(1)
+        assert r.app.agent.task == "Building"
         let make = "{\"tool\":\"create_playlist\",\"name\":\"Test\"}"
         let _ = r.ask(make)
         assert r.app.at.page is .Playlist
@@ -161,7 +165,7 @@ test "agent no-op writes keep the last real undo and reads do not refresh highli
         assert r.app.undo_agent()? && r.app.lists.all.is_empty()
         let edit = std.json.encode(Request { tool: "edit_metadata", id: id.clone(), field: "title", value: .Some("Pine") })
         assert r.ask(edit).contains("Pine")
-        for _ in 0..AGENT_TICKS {
+        for _ in 0..AGENT_MS / 16 + 1 {
             r.send(.Tick)
             let _ = r.ask(r#"{"tool":"list_songs"}"#)
         }
@@ -240,4 +244,21 @@ test "agent playlist feedback marks only new songs and respects silent mode and 
         r.send(.List { step: .DropRow { row: 0 } })
         assert !r.app.agent_playlist() && !r.app.agent.has_additions()
     } }
+}
+
+test "agent feedback lasts the same time at any tick rate and a forgotten task expires" {
+    for step in [16u64, 100, 1_000] {
+        let g = Agent { enabled: true }
+        g.note("Edited playlist")
+        g.saved(.Heart { id: "x", on: true }, Set.new())
+        for _ in 0..AGENT_MS / step - 1 { g.tick(step) }
+        assert g.pulse > 0 && g.highlight > 0
+        g.tick(step)
+        assert g.pulse == 0 && g.highlight == 0
+    }
+    let g = Agent { enabled: true, task: "Mix" }
+    g.tick(TASK_IDLE_MS - 1)
+    assert g.task == "Mix"
+    g.tick(1)
+    assert g.task.is_empty()
 }

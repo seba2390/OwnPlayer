@@ -13,6 +13,8 @@ pub struct Agent {
     pub task: str = ""
     pub pulse: u64 = 0
     highlight: u64 = 0
+    /// Milliseconds since the last request.
+    quiet: u64 = 0
     touched: Set<str> = Set.new()
     pub undo: UndoAgent = .None
     pub history: Vec<str> = []
@@ -167,6 +169,7 @@ pub fn App.agent_request(
 ) -> str needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
     let .Ok(q) = try std.json.decode<Request>(line) else { return std.json.encode(AgentError { error: a.theme.tr("Malformed request") }) }
     if !a.agent.enabled { return std.json.encode(AgentError { error: a.theme.tr("Agent Mode disabled") }) }
+    a.agent.quiet = 0
     let result = match q.tool {
         "begin_task" | "update_task" | "end_task" => {
             a.agent.task = if q.tool == "end_task" { "" } else { task_label(q.value ?? "") }

@@ -39,7 +39,7 @@ fn App.act(
         .AgentMode { mode } => a.agent.mode = mode
         .AgentUndo => if !a.undo_agent()? { a.say_briefly(a.theme.tr("Could not undo. Check for newer edits or an open editor.")) }
         .Tick => {
-            if a.agent.enabled { a.agent.tick() }
+            if a.agent.enabled { a.agent.tick(a.tempo().to_u64()) }
             while move news.try_recv() is .Ok(item) { a.hear(move item, decode)? }
             if a.player.pump() {
                 if a.player.trouble is .Some(why) { a.jot(.Warn, "sound", "a song broke off"); a.say(a.theme.put("The song broke off: {1}", ["$why"])) }

@@ -11,27 +11,32 @@ pub enum UndoAgent {
     Details { id: str, before: ownplayer.edits.Edits, after: ownplayer.edits.Edits }
 }
 
-const AGENT_TICKS: u64 = 20
+/// Feedback is counted in milliseconds because the tick interval follows the app's tempo.
+const AGENT_MS: u64 = 2_000
+/// A client that exits without end_task must not leave the launcher lit.
+const TASK_IDLE_MS: u64 = 120_000
 
 /// Polling status must not prolong the highlight from an earlier edit.
-fn Agent.tick(mut g: Agent) {
-    g.pulse = g.pulse.saturating_sub(1)
+fn Agent.tick(mut g: Agent, ms: u64) {
+    g.pulse = g.pulse.saturating_sub(ms)
     if g.highlight > 0 {
-        g.highlight -= 1
+        g.highlight = g.highlight.saturating_sub(ms)
         if g.highlight == 0 { g.touched = Set.new() }
     }
+    g.quiet = g.quiet.saturating_add(ms)
+    if g.quiet >= TASK_IDLE_MS { g.task = "" }
 }
 
 fn Agent.saved(mut g: Agent, move undo: UndoAgent, move touched: Set<str>) {
     g.undo = move undo
     g.touched = move touched
-    g.highlight = AGENT_TICKS
+    g.highlight = AGENT_MS
 }
 
 fn Agent.note(mut g: Agent, text: str) {
     if g.history.len() >= 4 { let _ = (try g.history.remove(0)).ok() }
     g.history.push(text.clone())
-    g.pulse = AGENT_TICKS
+    g.pulse = AGENT_MS
 }
 
 fn activity(q: Request) -> str {

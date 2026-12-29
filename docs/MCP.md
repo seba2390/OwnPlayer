@@ -101,6 +101,6 @@ Ask the client to list your playlists, then preview a playlist from a few song I
 
 ### Draft limits
 
-Song pages follow the current library sort. Filters use exact values. Use `offset` and `next_offset` with up to 100 entries per page and compare revisions across playlist pages. Requests are limited to 64 KiB and playlist batches to 500 changes. The UI shows completed actions and supplied progress labels. A client disconnect cannot be inferred from silence between calls.
+Song pages follow the current library sort. Filters use exact values. Use `offset` and `next_offset` with up to 100 entries per page and compare revisions across playlist pages. Requests are limited to 64 KiB and playlist batches to 500 changes. The UI shows completed actions and supplied progress labels. A client disconnect cannot be inferred from silence between calls, so the task label clears after two minutes without requests.
 
 Run `blood build -o /tmp/op_agent` and `uv run script/test_mcp.py /tmp/op_agent` for a local integration check. This launches a silent window with a temporary library and a real stdio client.

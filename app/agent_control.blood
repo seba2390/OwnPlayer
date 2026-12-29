@@ -12,44 +12,16 @@ struct Matches { pending: bool = false, matches: Vec<MatchInfo> = [] }
 fn App.control_agent(
     mut a: App, q: Request, decode: std.sync.Channel<ownplayer.worker.DecodeJob>,
     scan: std.sync.Channel<ownplayer.worker.ScanJob>, news: std.sync.Channel<ownplayer.worker.News>,
-) -> Result<str, str> needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } fails { sql.Error, ownplayer.output.Error } {
-    if q.tool == "playback" {
-        if q.action != "status" && !a.agent.playback { return .Err("Enable --allow-playback in OwnPlayer") }
-        let command: Option<Msg> = .None
-        match q.action {
-            "status" => {}
-            "play" => if !q.id.is_empty() {
-                if a.place_of(q.id) is .None { return .Err("Unknown song") }
-                command = .Some(.PlaySong { id: q.id.clone() })
-            } else if !a.player.playing { command = .Some(.Toggle) }
-            "pause" => if a.player.playing { command = .Some(.Toggle) }
-            "next" => command = .Some(.Next)
-            "previous" => command = .Some(.Previous)
-            "seek" => {
-                let duration = a.player.duration_ms()
-                if duration == 0 || q.amount > duration { return .Err("Seek outside the current song") }
-                command = .Some(.Seek { ratio: q.amount.to_f32() / duration.to_f32(), done: true })
-            }
-            "volume" => {
-                if q.amount > 100 { return .Err("Volume must be 0 to 100") }
-                command = .Some(.Volume { ratio: q.amount.to_f32() / 100.0, done: true })
-            }
-            _ => return .Err("Unknown playback action")
-        }
-        if move command is .Some(msg) {
-            if is_louder(msg) && !(a.preview.state is .Nothing) { a.end_preview(msg is .Seek { .. })? }
-            a.act(move msg, decode, scan, news)?
-        }
-        return .Ok(std.json.encode(Playing { song: a.playing_id(), playing: a.player.playing, position_ms: a.position_ms, duration_ms: a.player.duration_ms(), volume: a.player.volume * 100.0 }))
-    }
+) -> Result<AgentReply, str> needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } fails { sql.Error, ownplayer.output.Error } {
+    if q.tool == "playback" { return a.agent_playback(q, decode, scan, news)? }
     let .Some(i) = a.place_of(q.id) else { return .Err("Unknown song") }
     if q.tool == "similar_songs" {
         a.map.wanted = true
-        if a.map.graph.find(q.id) is .None { return .Ok(std.json.encode(Matches { pending: true })) }
-        if a.agent.mode is .Follow && !a.has_typed() { a.on_map(.Visit { id: q.id.clone() }, decode)? }
+        if a.map.graph.find(q.id) is .None { return .Ok(AgentReply { text: std.json.encode(Matches { pending: true }), event: "Preparing sound map" }) }
+        if a.can_follow_agent() { a.on_map(.Visit { id: q.id.clone() }, decode)? }
         let out = Matches {}
         for n in a.neighbors(q.id) { out.matches.push(MatchInfo { song: info_for(a.tracks[n.track]), percent: n.percent, reasons: n.reasons.clone() }) }
-        return .Ok(std.json.encode(out))
+        return q.reply(std.json.encode(out))
     }
     if q.tool == "find_duplicates" {
         let page = PageResult {}
@@ -62,30 +34,80 @@ fn App.control_agent(
                 page.songs.push(info_for(t))
             }
         }
-        return .Ok(std.json.encode(page))
+        return q.reply(std.json.encode(page))
     }
     if !a.agent.library { return .Err("Enable --allow-library in OwnPlayer") }
+    let undo: UndoAgent = .None
     if q.tool == "set_favorite" {
         let .Some(on) = q.favorite else { return .Err("Missing favorite value") }
         if on != a.tracks[i].favorite {
             a.act(.Favorite { id: q.id.clone() }, decode, scan, news)?
-            a.agent.undo = .Heart { id: q.id.clone(), on }
+            undo = .Heart { id: q.id.clone(), on }
         }
     } else if q.tool == "edit_metadata" {
         if a.is_filling() || !(a.editor.what is .Nothing) { return .Err("Close the details editor first") }
         let .Some(field) = ownplayer.edits.from_key(q.field) else { return .Err("Invalid field") }
         if !(field is .Title | .Artist | .Album | .Genre | .Year | .Number) { return .Err("Unsupported field") }
-        let .Ok(clean) = ownplayer.edits.check(field, q.value, a.theme.tongue) else { return .Err("Invalid field value") }
+        let .Some(value) = q.value else { return .Err("Invalid field value") }
+        let .Ok(clean) = ownplayer.edits.check(field, value, a.theme.tongue) else { return .Err("Invalid field value") }
         let edits = (try a.online.edits.get(q.id)).ok() ?? ownplayer.edits.Edits {}
         let before = edits.clone()
         edits.set(field, clean)
-        ownplayer.online.store.save_edits(q.id, edits)?
-        a.agent.undo = .Details { id: q.id.clone(), before, after: edits.clone() }
-        let _ = a.online.edits.insert(q.id.clone(), edits)
-        a.lay_over()
-        a.check_info()
+        if edits != before {
+            ownplayer.online.store.save_edits(q.id, edits)?
+            undo = .Details { id: q.id.clone(), before, after: edits.clone() }
+            let _ = a.online.edits.insert(q.id.clone(), edits)
+            a.lay_over()
+            a.check_info()
+        }
     } else { return .Err("Unknown action") }
-    a.agent.touched = [q.id.clone()]
+    let changed = !(undo is .None)
+    if changed {
+        let touched: Set<str> = Set.new()
+        let _ = touched.insert(q.id.clone())
+        a.agent.saved(move undo, move touched)
+    }
     let .Some(k) = a.place_of(q.id) else { return .Err("Song unavailable") }
-    .Ok(std.json.encode(info_for(a.tracks[k])))
+    .Ok(AgentReply { text: std.json.encode(info_for(a.tracks[k])), event: if changed { activity(q) } else { "No changes" } })
+}
+
+priv fn App.agent_playback(
+    mut a: App, q: Request, decode: std.sync.Channel<ownplayer.worker.DecodeJob>,
+    scan: std.sync.Channel<ownplayer.worker.ScanJob>, news: std.sync.Channel<ownplayer.worker.News>,
+) -> Result<AgentReply, str> needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } fails { sql.Error, ownplayer.output.Error } {
+    if q.action != "status" && !a.agent.playback { return .Err("Enable --allow-playback in OwnPlayer") }
+    let command: Option<Msg> = .None
+    match q.action {
+        "status" => {}
+        "play" => if !q.id.is_empty() {
+            if a.place_of(q.id) is .None { return .Err("Unknown song") }
+            command = .Some(.PlaySong { id: q.id.clone() })
+        } else if !a.player.playing { command = .Some(.Toggle) }
+        "pause" => {
+            if !(a.preview.state is .Nothing) { a.end_preview(false)? }
+            // A late decoder reply must not start playback again. Keep the queue for resume.
+            if a.player.loading is .Some(_) { let _ = a.player.follow(.Stop)? }
+            else if a.player.playing { command = .Some(.Toggle) }
+        }
+        "next" => command = .Some(.Next)
+        "previous" => command = .Some(.Previous)
+        "seek" => {
+            let .Some(amount) = q.amount else { return .Err("Missing amount") }
+            let duration = a.player.duration_ms()
+            if duration == 0 || amount > duration { return .Err("Seek outside the current song") }
+            command = .Some(.Seek { ratio: amount.to_f32() / duration.to_f32(), done: true })
+        }
+        "volume" => {
+            let .Some(amount) = q.amount else { return .Err("Missing amount") }
+            if amount > 100 { return .Err("Volume must be 0 to 100") }
+            command = .Some(.Volume { ratio: amount.to_f32() / 100.0, done: true })
+        }
+        _ => return .Err("Unknown playback action")
+    }
+    if move command is .Some(msg) {
+        if is_louder(msg) && !(a.preview.state is .Nothing) { a.end_preview(msg is .Seek { .. })? }
+        a.act(move msg, decode, scan, news)?
+    }
+    let state = Playing { song: a.playing_id(), playing: a.player.playing, position_ms: a.player.heard_ms(), duration_ms: a.length_ms(), volume: a.player.volume * 100.0 }
+    q.reply(std.json.encode(state))
 }

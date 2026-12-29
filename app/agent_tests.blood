@@ -120,3 +120,81 @@ test "the expanded agent panel fits the smallest window in both languages" {
         }
     }
 }
+
+test "agent follow keeps a playlist confirmation on its original target" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.agent = Agent { enabled: true, playlists: true, mode: .Follow }
+        let _ = r.ask(r#"{"tool":"create_playlist","name":"First"}"#)
+        r.send(.List { step: .AskDelete })
+        let _ = r.ask(r#"{"tool":"create_playlist","name":"Second"}"#)
+        assert r.app.lists.popup is .Delete && r.app.at.open == "1"
+        r.send(.List { step: .Delete })
+        let lists = ownplayer.playlists.load()?
+        assert lists.len() == 1 && lists[0].name == "Second"
+        assert r.app.undo_agent()?
+        assert ownplayer.playlists.load()?.is_empty()
+    } }
+}
+
+test "agent no-op writes keep the last real undo and reads do not refresh highlights" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.agent = Agent { enabled: true, playlists: true, library: true }
+        let id = r.app.tracks[0].id.clone()
+        let _ = r.ask(std.json.encode(Request { tool: "create_playlist", name: .Some("Rain"), changes: [Change { action: "add", song: id.clone() }] }))
+        let revision = r.app.revision(r.app.lists.all[0])
+        let _ = r.ask(std.json.encode(Request { tool: "edit_playlist", id: "1", revision, changes: [Change { action: "add", song: id.clone() }] }))
+        assert r.app.agent.history[1] == "No changes"
+        assert r.app.undo_agent()? && r.app.lists.all.is_empty()
+        let edit = std.json.encode(Request { tool: "edit_metadata", id: id.clone(), field: "title", value: .Some("Pine") })
+        assert r.ask(edit).contains("Pine")
+        for _ in 0..AGENT_TICKS {
+            r.send(.Tick)
+            let _ = r.ask(r#"{"tool":"list_songs"}"#)
+        }
+        assert r.app.agent.touched.is_empty()
+        assert r.ask(edit).contains("Pine")
+        assert r.app.undo_agent()? && r.app.tracks[0].title == "Aspen"
+    } }
+}
+
+test "agent pause cancels a pending start and missing volume leaves the level alone" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.agent = Agent { enabled: true, playback: true }
+        let id = r.app.tracks[0].id.clone()
+        let _ = r.ask(std.json.encode(Request { tool: "playback", action: "play", id: id.clone() }))
+        assert r.app.player.loading is .Some(_)
+        let _ = r.ask(r#"{"tool":"playback","action":"pause"}"#)
+        assert r.app.player.loading is .None && r.app.playing_id() == .Some(id)
+        assert r.decode_next() == "Aspen.flac" && !r.app.player.playing
+        let _ = r.ask(r#"{"tool":"playback","action":"play"}"#)
+        assert r.app.player.loading is .Some(_)
+        let volume = r.app.player.volume
+        assert r.ask(r#"{"tool":"playback","action":"volume"}"#).contains("error")
+        assert r.app.player.volume == volume
+    } }
+}
+
+test "agent revisions reject a recreated playlist and task labels stay on one line" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.agent = Agent { enabled: true, playlists: true, mode: .Follow }
+        let make = r#"{"tool":"create_playlist","name":"Rain"}"#
+        let first = std.json.decode<SavedList>(r.ask(make))?
+        r.send(.List { step: .AskDelete })
+        r.send(.List { step: .Delete })
+        assert r.app.agent.undo is .None
+        let next = std.json.decode<SavedList>(r.ask(make))?
+        assert first.playlist.id == next.playlist.id && first.revision != next.revision
+        let old = Request { tool: "edit_playlist", id: first.playlist.id, revision: first.revision, name: .Some("Old") }
+        assert r.app.write_playlist(old)? is .Err(_)
+        let _ = r.ask(r#"{"tool":"begin_task","value":"  Mix\tfor\nSunday\u202e "}"#)
+        assert r.app.agent.task == "Mix for Sunday"
+    } }
+}

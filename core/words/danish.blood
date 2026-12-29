@@ -2,7 +2,7 @@
 /// `{1}` and `{2}` are where values go, and may change places.
 namespace ownplayer.words.danish
 
-pub const TEXTS: [(str, str); 845] = [
+pub const TEXTS: [(str, str); 848] = [
     ("A Chinese streaming service that knows much music from everywhere.", "En kinesisk streamingtjeneste, der kender meget musik fra hele verden.")
     ("A few lines about each artist", "Et par linjer om hver kunstner")
     ("A few lines about each artist.", "Et par linjer om hver kunstner.")
@@ -176,7 +176,7 @@ pub const TEXTS: [(str, str); 845] = [
     ("Every song has this filled in.", "Det er udfyldt for alle sange.")
     ("Every word is timed", "Alle ord er tidsat")
     ("Exact timing", "Præcis timing")
-    ("Explored sound map", "Udforskede lydkortet")
+    ("Explored sound map", "Udforskede musikkortet")
     ("Favorite", "Favorit")
     ("Favorites", "Favoritter")
     ("Favorites, playlists and settings.", "Favoritter, playlister og indstillinger.")
@@ -320,6 +320,7 @@ pub const TEXTS: [(str, str); 845] = [
     ("Meet any rule", "Mindst én regel")
     ("Meet every rule", "Alle regler")
     ("Members", "Medlemmer")
+    ("Missing amount", "Værdi mangler")
     ("Missing favorite value", "Favoritværdi mangler")
     ("Misspelled names and the years of reissues. They are corrected here, and your files stay as they are.", "Stavefejl i navne og årstal fra genudgivelser. De rettes her, og dine filer forbliver, som de er.")
     ("Mixed", "Blandet")
@@ -351,6 +352,7 @@ pub const TEXTS: [(str, str); 845] = [
     ("Next song", "Næste sang")
     ("No album has \"{1}\" in its name.", "Intet album har \"{1}\" i navnet.")
     ("No artist has \"{1}\" in its name.", "Ingen kunstner har \"{1}\" i navnet.")
+    ("No changes", "Ingen ændringer")
     ("No favorites yet", "Ingen favoritter endnu")
     ("No folders yet", "Ingen mapper endnu")
     ("No genre", "Ingen genre")
@@ -458,6 +460,7 @@ pub const TEXTS: [(str, str); 845] = [
     ("Pop", "Pop")
     ("Position", "Position")
     ("Preamp", "Forforstærkning")
+    ("Preparing sound map", "Gør musikkortet klar")
     ("Previewed changes", "Forhåndsviste ændringer")
     ("Previewed playlist", "Forhåndsviste playliste")
     ("Previous", "Forrige")

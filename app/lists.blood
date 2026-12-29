@@ -145,7 +145,7 @@ fn App.arrange_list(mut a: App, move step: ListStep) needs { sql.Db } fails { sq
         .AskDelete => if a.playlist() is .Some(_) { a.lists.popup = .Delete }
         .Delete => if a.open_list() is .Some(i) {
             ownplayer.playlists.delete(a.lists.all[i].id)?
-            a.agent.generation += 1
+            a.agent.deleted(a.lists.all[i].id)
             let _ = (try a.lists.all.remove(i)).ok()
             a.lists.popup = .None
             a.go(.Home, "")

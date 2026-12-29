@@ -63,7 +63,9 @@ Add only the flags you want to grant when starting the player. Permissions apply
 
 A metadata change is an OwnPlayer override. Rescans keep it and the source file stays untouched. Duplicate suggestions compare the given song with others by title and artist, ignoring case and surrounding whitespace. Check duration, album and format before deciding which recording to keep.
 
-Click Agent Mode above Add music to see the last four actions. The mode button cycles through Ambient, Follow and Silent. Follow opens a saved playlist or focuses a song on the sound map. Undo restores the latest playlist, favorite or detail change if the affected data still matches. Undoing creation removes that playlist. Activity and undo expire when the player closes.
+Click Agent Mode above Add music to see the last four actions. The mode button cycles through Ambient, Follow and Silent. Follow opens a saved playlist or focuses a song on the sound map. It stays on the current page while you name, edit or confirm deletion of a playlist or edit song details. Undo restores the latest playlist, favorite or detail change if the affected data still matches. Undoing creation removes that playlist. Duplicate-only edits and repeated writes of the same override leave Undo available for the last actual change. Activity and undo expire when the player closes.
+
+If you pause while a song is still loading, the player cancels its pending start and keeps the song in the queue. Use play to resume.
 
 ### Client example
 
@@ -80,7 +82,7 @@ For a client that accepts an `mcpServers` object, replace the example script pat
 }
 ```
 
-Ask the client to list your playlists, then preview a playlist from a few song IDs. To move one song before another, call `edit_playlist` with the playlist ID, the latest `get_playlist` revision, and `changes` such as `[{"action":"move","song":"id-a","before":"id-b"}]`. Use `preview: true` to see the resulting order. Preview IDs and revisions are provisional. After a timeout, read back the current state before retrying a write.
+Ask the client to list your playlists, then preview a playlist from a few song IDs. To move one song before another, call `edit_playlist` with the playlist ID, the latest `get_playlist` revision, and `changes` such as `[{"action":"move","song":"id-a","before":"id-b"}]`. Use `preview: true` to see the resulting order. The response includes the resulting `order`, accepted `changes` in request order and `skipped` duplicate song IDs. Preview IDs and revisions are provisional. After a timeout, read back the current state before retrying a write.
 
 ### Draft limits
 

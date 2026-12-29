@@ -5,6 +5,7 @@
 """Run with uv run script/test_mcp.py /path/to/ownplayer. Uses an isolated library."""
 
 import asyncio
+import json
 import sys
 import tempfile
 import wave
@@ -79,12 +80,26 @@ async def smoke(binary: str, root: Path, writable: bool):
             await call("playback", action="play", id=x)
             assert not (await call("find_duplicates", id=x))["songs"]
             await call("update_task", label="Making a playlist")
+            # Exercise the player boundary directly. Invalid bytes must never become saved text.
+            reader, writer = await asyncio.open_unix_connection(str(directory / "player.sock"))
+            try:
+                writer.write(b'{"tool":"create_playlist","name":"Bad\xff"}\n')
+                await writer.drain()
+                assert "error" in json.loads(await asyncio.wait_for(reader.read(), 5))
+            finally:
+                writer.close()
+                await writer.wait_closed()
+            preview = await call("create_playlist", name="Smoke", songs=[x, x, y], preview=True)
+            assert preview["order"] == [x, y] and preview["skipped"] == [x]
+            assert [change["song"] for change in preview["changes"]] == [x, y]
+            assert not (await call("list_playlists"))["playlists"]
             made = await call("create_playlist", name="Smoke", songs=[x, y])
             pid = made["playlist"]["id"]
             listed = await call("get_playlist", id=pid)
             edited = await call("edit_playlist", id=pid, revision=listed["revision"],
                                 changes=[{"action": "move", "song": y, "before": x}])
             assert edited["order"] == [y, x]
+            assert edited["changes"] == [{"action": "move", "song": y, "before": x}]
             stale = await client.call_tool("edit_playlist", {
                 "id": pid, "revision": listed["revision"], "name": "Too late", "changes": []
             })

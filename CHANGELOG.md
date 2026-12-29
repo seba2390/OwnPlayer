@@ -6,6 +6,12 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Agent Mode lets local MCP clients browse your music, with separate permissions for playlists,
+  playback and song details. The sidebar shows recent activity and lets you undo the last change.
+  See [the setup guide](docs/MCP.md) to turn it on.
+
 ## [0.8.0] - 2026-12-29
 
 ### Security

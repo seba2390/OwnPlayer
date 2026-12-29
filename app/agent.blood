@@ -7,11 +7,13 @@ pub struct Agent {
     pub library: bool = false
     pub playback: bool = false
     pub generation: u64 = 0
+    reused: Map<i64, u64> = Map.new()
     pub expanded: bool = false
     pub mode: AgentMode = .Ambient
     pub task: str = ""
     pub pulse: u64 = 0
-    pub touched: Vec<str> = []
+    highlight: u64 = 0
+    touched: Set<str> = Set.new()
     pub undo: UndoAgent = .None
     pub history: Vec<str> = []
 }
@@ -21,8 +23,8 @@ struct Request {
     tool: str
     action: str = ""
     field: str = ""
-    value: str = ""
-    amount: u64 = 0
+    value: Option<str> = .None
+    amount: Option<u64> = .None
     name: Option<str> = .None
     revision: str = ""
     changes: Vec<Change> = []
@@ -86,7 +88,7 @@ priv fn matches_request(t: ownplayer.track.Track, q: Request) -> bool {
     (q.genre.is_empty() || q.genre == t.genre)
 }
 
-fn App.read_agent(a: App, q: Request) -> Result<str, str> {
+fn App.read_agent(a: App, q: Request) -> Result<AgentReply, str> {
     if q.limit == 0 || q.limit > 100 { return .Err("Limit must be 1 to 100") }
     let page = PageResult {}
     let last = q.offset.saturating_add(q.limit)
@@ -102,7 +104,7 @@ fn App.read_agent(a: App, q: Request) -> Result<str, str> {
         }
         "get_song" => {
             let .Some(i) = a.place_of(q.id) else { return .Err("Unknown song") }
-            return .Ok(std.json.encode(info_for(a.tracks[i])))
+            return q.reply(std.json.encode(info_for(a.tracks[i])))
         }
         "search_library" => {
             let f = ownplayer.search.find(a.tracks, a.artists, a.albums, q.query)
@@ -129,13 +131,31 @@ fn App.read_agent(a: App, q: Request) -> Result<str, str> {
                     } else if include { page.songs.push(SongInfo { id: p.songs[i].clone(), available: false }) }
                 }
                 if last < p.songs.len() { page.next_offset = .Some(last) }
-                return .Ok(std.json.encode(page))
+                return q.reply(std.json.encode(page))
             }
             return .Err("Unknown playlist")
         }
         _ => return .Err("Unknown tool")
     }
-    .Ok(std.json.encode(page))
+    q.reply(std.json.encode(page))
+}
+
+/// Keep the human-readable outcome separate from the JSON sent to the client.
+struct AgentReply { text: str, event: str }
+
+fn Request.reply(q: Request, move text: str) -> Result<AgentReply, str> {
+    .Ok(AgentReply { text, event: activity(q) })
+}
+
+/// A task is a single line of client text. Discard direction overrides and control characters.
+fn task_label(value: str) -> str {
+    let line = ""
+    for c in value.chars() {
+        if (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) { continue }
+        if c < 32 || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029 { line.push(" ") }
+        else { std.text.push_scalar(mut line, c) }
+    }
+    ownplayer.track.shorten(line.trim(), 60)
 }
 
 @derive(std.Json)
@@ -147,14 +167,19 @@ pub fn App.agent_request(
 ) -> str needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
     let .Ok(q) = try std.json.decode<Request>(line) else { return std.json.encode(AgentError { error: a.theme.tr("Malformed request") }) }
     if !a.agent.enabled { return std.json.encode(AgentError { error: a.theme.tr("Agent Mode disabled") }) }
-    let result = if q.tool == "begin_task" || q.tool == "update_task" || q.tool == "end_task" {
-        a.agent.task = if q.tool == "end_task" { "" } else { ownplayer.track.shorten(q.value.replace("\n", " ").replace("\r", " ").trim(), 60) }
-        Result<str, str>.Ok("{}")
-    } else if q.tool == "create_playlist" || q.tool == "edit_playlist" {
-        (try a.write_playlist(q)).ok() ?? Result<str, str>.Err("Playlist could not be saved")
-    } else if q.tool == "playback" || q.tool == "set_favorite" || q.tool == "edit_metadata" || q.tool == "similar_songs" || q.tool == "find_duplicates" {
-        (try a.control_agent(q, decode, scan, news)).ok() ?? Result<str, str>.Err("Player or library error. Check state before retrying")
-    } else { a.read_agent(q) }
-    a.agent.note(if result is .Ok(_) { activity(q) } else { "Request declined" })
-    match move result { .Ok(text) => text, .Err(error) => std.json.encode(AgentError { error: a.theme.tr(error) }) }
+    let result = match q.tool {
+        "begin_task" | "update_task" | "end_task" => {
+            a.agent.task = if q.tool == "end_task" { "" } else { task_label(q.value ?? "") }
+            q.reply("{}")
+        }
+        "create_playlist" | "edit_playlist" =>
+            (try a.write_playlist(q)).ok() ?? Result<AgentReply, str>.Err("Playlist could not be saved")
+        "playback" | "set_favorite" | "edit_metadata" | "similar_songs" | "find_duplicates" =>
+            (try a.control_agent(q, decode, scan, news)).ok() ?? Result<AgentReply, str>.Err("Player or library error. Check state before retrying")
+        _ => a.read_agent(q)
+    }
+    match move result {
+        .Ok(reply) => { a.agent.note(reply.event); reply.text }
+        .Err(error) => { a.agent.note("Request declined"); std.json.encode(AgentError { error: a.theme.tr(error) }) }
+    }
 }

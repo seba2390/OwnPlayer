@@ -11,10 +11,27 @@ pub enum UndoAgent {
     Details { id: str, before: ownplayer.edits.Edits, after: ownplayer.edits.Edits }
 }
 
+const AGENT_TICKS: u64 = 20
+
+/// Polling status must not prolong the highlight from an earlier edit.
+fn Agent.tick(mut g: Agent) {
+    g.pulse = g.pulse.saturating_sub(1)
+    if g.highlight > 0 {
+        g.highlight -= 1
+        if g.highlight == 0 { g.touched = Set.new() }
+    }
+}
+
+fn Agent.saved(mut g: Agent, move undo: UndoAgent, move touched: Set<str>) {
+    g.undo = move undo
+    g.touched = move touched
+    g.highlight = AGENT_TICKS
+}
+
 fn Agent.note(mut g: Agent, text: str) {
     if g.history.len() >= 4 { let _ = (try g.history.remove(0)).ok() }
     g.history.push(text.clone())
-    g.pulse = 20
+    g.pulse = AGENT_TICKS
 }
 
 fn activity(q: Request) -> str {
@@ -52,7 +69,7 @@ fn App.undo_agent(mut a: App) -> bool needs { sql.Db } fails { sql.Error } {
             } else {
                 ownplayer.playlists.delete(id)?
                 let _ = (try a.lists.all.remove(at)).ok()
-                a.agent.generation += 1
+                a.agent.deleted(id)
                 if a.at.page is .Playlist && a.at.open == "$id" { a.enter(.Home, "") }
             }
             a.glance.stale = true
@@ -75,6 +92,8 @@ fn App.undo_agent(mut a: App) -> bool needs { sql.Db } fails { sql.Error } {
         }
     }
     a.agent.undo = .None
+    a.agent.touched = Set.new()
+    a.agent.highlight = 0
     a.agent.note("Change undone")
     true
 }

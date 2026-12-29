@@ -19,7 +19,7 @@ pub layer Bridge.Local: Bridge needs { Native } {
     fn start(dir: str) -> bool { Native.start(std.bytes.of_str(dir)) == 1 }
     fn receive(mut room: [u8]) -> Option<str> {
         let n = Native.read(mut room)
-        if n == 0 { .None } else { .Some(std.text.from_utf8_lossy(room[0..n])) }
+        if n == 0 { .None } else { .Some((try std.text.from_utf8_slice(room[0..n])).ok() ?? "") }
     }
     fn reply(text: str) { Native.reply(std.bytes.of_str(text)) }
     fn stop() { Native.stop() }

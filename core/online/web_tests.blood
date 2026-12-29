@@ -139,8 +139,40 @@ test "the sources with a limit a minute are never asked more often" {
 }
 
 test "Apple's refusal closes it at once, so that others are asked" {
-    provide { std.sys.Clock.Fixed, std.tasks.PoolTasks, Web.Canned([("https://itunes.apple.com/", 403, "")]) } { provide { Web.Paced } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.tasks.PoolTasks, Web.Canned([("https://itunes.apple.com/", 403, "")]) } { provide { ownplayer.online.doors.Doors.Kept("/d") } { provide { Web.Paced } {
         assert Web.get(Ask { url: "https://itunes.apple.com/a" })?.status == 403
         assert (try Web.get(Ask { url: "https://itunes.apple.com/b" })) is .Err(_)
+    } } }
+}
+
+/// Refuses everything at Deezer. Whether it was asked shows in the files.
+layer Fence: Web needs { std.sys.Fs } {
+    fn get(ask: Ask) -> Answer fails { Unreachable } {
+        let n = ((try std.sys.Fs.read("/asked")).ok() ?? []).len()
+        let _ = try std.sys.Fs.write("/asked", std.bytes.of_str("x".repeat(n + 1)))
+        let bad = ask.url.contains("deezer.com") || ask.url.contains("p.dzcdn.net")
+        Answer { status: if bad { 403 } else { 200 }, body: std.bytes.of_str("{}") }
+    }
+}
+
+test "no site that refuses is asked again, also after a restart, and the others go on" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.tasks.PoolTasks } { provide { Fence } {
+        for _ in 0..2 {
+            provide { ownplayer.online.doors.Doors.Kept("/d") } { provide { Web.Paced } {
+                for n in 0..20u64 {
+                    assert (try json("https://api.deezer.com/artist/$n")) is .Err(_)
+                    assert (try Web.get(Ask { url: "https://api.deezer.com/track/$n", urgent: true })) is .Err(_)
+                    assert (try picture("https://cdn.dzcdn.net/$n.jpg")) is .Err(_)
+                }
+                assert json("https://a.org/")?.root().len() == 0
+            } }
+        }
+        // Deezer once, and the other site at each start.
+        assert std.sys.Fs.read("/asked")?.len() == 3
     } }
+}
+
+test "a wrong key and too many questions are told apart from a refusal" {
+    assert is_about_key(b"{\"error\":10,\"message\":\"Invalid API key\"}") && !is_about_key(b"<html>Access Denied</html>")
+    assert has_had_enough(b"{\"error\":{\"type\":\"Exception\",\"message\":\"Quota limit exceeded\",\"code\":4}}") && !has_had_enough(b"{\"data\":[]}")
 }

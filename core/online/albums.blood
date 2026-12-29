@@ -1,5 +1,5 @@
 /// The genre, year and cover of an album, from iTunes, Deezer and TheAudioDB. TheAudioDB
-/// is there for the albums the other two don't have. Deezer goes first, as Apple allows some 20 questions a minute.
+/// is there for the albums the other two don't have.
 namespace ownplayer.online.albums
 
 /// An album as the library has it.
@@ -26,8 +26,9 @@ pub struct Cover { pub data: Vec<u8>, pub url: str }
 const SURE: f64 = 0.86
 
 /// The year, and the genre too when it is wanted, asking further sources only for what is missing.
-pub fn facts(a: Album, genre: bool) -> Facts needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
-    gather(a, |f: Facts| -> bool { (!genre || !f.genre.is_empty()) && f.year > 0 })?
+/// `nth` spreads a library's albums over the sources, so that none carries them all.
+pub fn facts(a: Album, genre: bool, nth: u64) -> Facts needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    gather(a, order(nth), |f: Facts| -> bool { (!genre || !f.genre.is_empty()) && f.year > 0 })?
 }
 
 /// The cover, from the first source whose picture arrives. `known` are addresses that `facts` came across.
@@ -86,10 +87,14 @@ priv enum Source { Itunes, Deezer, AudioDb }
 
 const SOURCES: [Source; 3] = [.Deezer, .Itunes, .AudioDb]
 
-priv fn gather(a: Album, enough: Facts -> bool) -> Facts needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+/// Who is asked first, second and third. One question to Deezer serves all of an artist's albums, and artist news needs the
+/// same answer, so it steps in for the others before they do for each other. When it refuses, they share the albums.
+priv fn order(nth: u64) -> [Source; 3] { match nth % 3 { 0 => [.Itunes, .Deezer, .AudioDb], 1 => [.AudioDb, .Deezer, .Itunes], _ => [.Deezer, .AudioDb, .Itunes] } }
+
+priv fn gather(a: Album, sources: [Source], enough: Facts -> bool) -> Facts needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
     let all = Facts {}
     let trouble: Option<ownplayer.online.web.Unreachable> = .None
-    for source in SOURCES {
+    for source in sources {
         match try ask(source, a) {
             .Ok(f) => {
                 if all.genre.is_empty() { all.genre = f.genre.clone() }
@@ -143,21 +148,33 @@ priv fn itunes(a: Album) -> Facts needs { ownplayer.online.web.Web, std.sys.Cloc
     }
 }
 
+/// Goes by everything the artist released, which is asked for once for all their albums.
 priv fn deezer(a: Album) -> Facts needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
-    let doc = ownplayer.online.web.json(ownplayer.online.text.url("https://api.deezer.com/search/album", [("q", "${a.artist} ${a.name}"), ("limit", "8")]))?
-    let n = doc.root()
-    ownplayer.online.deezer.check(n)?
-    let .Some(i) = pick(n, "data", a, "artist.name", "title") else { return Facts {} }
-    let id = ownplayer.online.json.text(n, "data.$i.id")
-    let detail = ownplayer.online.web.json("https://api.deezer.com/album/$id")?
-    let d = detail.root()
-    ownplayer.online.deezer.check(d)?
-    let picture = ownplayer.online.json.text(n, "data.$i.cover_xl")
-    Facts {
-        genre: ownplayer.online.genre.tidy(ownplayer.online.json.text(d, "genres.data.0.name"))
-        year: ownplayer.track.parse_year(ownplayer.online.json.text(d, "release_date"))
-        covers: if ownplayer.online.deezer.is_placeholder(picture) { [] } else { [picture] }
+    // Nobody is called "Various Artists".
+    let .Some(who) = ownplayer.online.artists.artist(a.artist) else { return Facts {} }
+    if ownplayer.online.text.key(a.artist) == "various artists" { return Facts {} }
+    let all = ownplayer.online.deezer.shelf(who.lookups)?
+    let .Some(i) = pick_title([r.release.title.clone() for r in all], a.name) else { return Facts {} }
+    let r: view ownplayer.online.deezer.Record = all[i]
+    Facts { genre: r.genre.clone(), year: ownplayer.track.parse_year(r.release.date), covers: if r.cover.is_empty() { [] } else { [r.cover.clone()] } }
+}
+
+/// `pick` for one artist's titles.
+priv fn pick_title(titles: [str], name: str) -> Option<u64> {
+    let want = ownplayer.online.text.key(name)
+    if want.is_empty() { return .None }
+    let longer: Option<u64> = .None
+    let alike: Option<u64> = .None
+    let top = SURE
+    for i in 0..titles.len() {
+        let has = ownplayer.online.text.key(titles[i])
+        if has.is_empty() { continue }
+        if has == want { return .Some(i) }
+        if longer is .None && " $has ".contains(" $want ") { longer = .Some(i) }
+        let score = ownplayer.online.text.similarity(want, has)
+        if score >= top { top = score; alike = .Some(i) }
     }
+    if longer is .Some(_) { longer } else { alike }
 }
 
 priv fn audiodb(a: Album) -> Facts needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {

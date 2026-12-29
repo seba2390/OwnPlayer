@@ -1,0 +1,30 @@
+namespace ownplayer.online.kept
+
+const ALBUMS: str = "https://api.deezer.com/artist/1/albums?limit=100&index=0"
+
+priv fn says(url: str) -> str needs { ownplayer.online.web.Web } {
+    match try ownplayer.online.web.Web.get(ownplayer.online.web.Ask { url: url.clone() }) { .Ok(a) => std.text.from_utf8_lossy(a.body), .Err(_) => "nobody" }
+}
+
+test "an answer is kept over a restart until its day comes, and trouble isn't" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.tasks.PoolTasks } {
+        provide { ownplayer.online.web.Web.Canned([("https://api.deezer.com/artist/1/", 200, "{\"data\":[1]}"), ("https://api.deezer.com/artist/2/", 200, "{\"error\":{\"code\":4}}"), ("https://api.deezer.com/track/", 200, "{}")]) } { provide { ownplayer.online.web.Web.Kept("/a") } {
+            assert says(ALBUMS) == "{\"data\":[1]}" && says("https://api.deezer.com/artist/2/albums?limit=100&index=0").contains("error") && says("https://api.deezer.com/track/5") == "{}"
+        } }
+        assert std.sys.Fs.list("/a")?.len() == 1
+        provide { ownplayer.online.web.Web.Canned([]) } { provide { ownplayer.online.web.Web.Kept("/a") } {
+            assert says(ALBUMS) == "{\"data\":[1]}" && says("https://api.deezer.com/track/5") == "nobody"
+        } }
+        let name = std.sys.Fs.list("/a")?[0].name.clone()
+        assert find("/a", name, seconds() + 5 * DAY) is .Some(_) && find("/a", name, seconds() + 6 * DAY) is .None
+        // What is past its date goes when the program starts.
+        std.sys.Fs.write("/a/$name", std.bytes.of_str("0\n{}"))?
+        provide { ownplayer.online.web.Web.Canned([]) } { provide { ownplayer.online.web.Web.Kept("/a") } { assert says(ALBUMS) == "nobody" } }
+        assert std.sys.Fs.list("/a")?.is_empty()
+    }
+}
+
+test "songs aren't kept, as the addresses of their clips stop working" {
+    assert days_of("https://api.deezer.com/search?q=a") == 0 && days_of("https://api.deezer.com/album/3/tracks?limit=20") == 0 && days_of("https://example.org/search/artist?q=a") == 0
+    assert days_of("https://api.deezer.com/search/artist?q=a&limit=25") > 0
+}

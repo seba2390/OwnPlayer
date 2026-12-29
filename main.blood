@@ -35,7 +35,9 @@ pub fn main() -> u8 {
                     provide { ui.desktop.Host.Live } {
                         provide { ownplayer.folders.FolderPicker.Dialog, std.sys.Host, http.DnsLookup } {
                             provide { http.Client.Live } { provide { http.Client.Redirects(http.RedirectConfig {}) } { provide { http.Client.Decompress(ownplayer.online.web.MAX_BYTES) } {
-                                provide { ownplayer.online.web.OldTls.Curl } { provide { ownplayer.online.web.Web.Http } { provide { ownplayer.online.web.Web.Paced } { window(o, data)? } } }
+                                provide { ownplayer.online.web.OldTls.Curl } { provide { ownplayer.online.web.Web.Http } { provide { ownplayer.online.doors.Doors.Kept(data) } { provide { ownplayer.online.web.Web.Paced } {
+                                    provide { ownplayer.online.web.Web.Kept(std.path.join(cache, "answers")) } { window(o, data)? }
+                                } } } }
                             } } }
                         }
                     }
@@ -100,7 +102,7 @@ fn play_one(file: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, o
 fn window(o: Options, home: str) -> u8 needs {
     sql.Db, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks
     ownplayer.media.Foreign, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ui.WindowHost, ui.desktop.Host
-    ownplayer.online.web.Web, std.sys.Env, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System
+    ownplayer.online.web.Web, ownplayer.online.doors.Doors, std.sys.Env, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System
     ownplayer.listener.Listener, ownplayer.timing.download.Unpacker
 } fails { sql.Error } {
     let began = std.sys.Clock.now()
@@ -226,7 +228,7 @@ fn beside_timing(
     made: std.sync.Channel<ownplayer.artwork.Made>,
 ) needs {
     ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System
-    std.sys.Process, std.tasks.Tasks, ownplayer.media.Foreign, ownplayer.clips.ForeignClips, ownplayer.listener.Listener, ownplayer.online.web.Web, ownplayer.timing.download.Unpacker
+    std.sys.Process, std.tasks.Tasks, ownplayer.media.Foreign, ownplayer.clips.ForeignClips, ownplayer.listener.Listener, ownplayer.online.web.Web, ownplayer.online.doors.Doors, ownplayer.timing.download.Unpacker
 } {
     let folder = timing_folder(app.home)
     let words = std.sync.Channel.new<ownplayer.timing.worker.Job>(0)
@@ -297,7 +299,7 @@ fn run(
     suggest: std.sync.Channel<ownplayer.online.suggest.Job>,
     wanted: std.sync.Channel<ownplayer.artwork.Job>,
     made: std.sync.Channel<ownplayer.artwork.Made>,
-) needs { ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System } {
+) needs { ownplayer.online.doors.Doors, ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System } {
     let r = ui.app.Runner.open<Win, ownplayer.app.Msg>()
     defer r.close()
     let asked = std.sys.Clock.now()
@@ -328,6 +330,7 @@ fn run(
             if to_folder && a.typing is .Some(_) { cmds.focus(a.folder_id()) }
         }
     ) {
+        app.online.closed = ownplayer.online.doors.Doors.closed()
         app.send_online(quick, passes, orders)
         for job in move app.timing.take_jobs() { let _ = words.send(move job) }
         for job in move app.waves.take_jobs() { let _ = sketch.send(move job) }

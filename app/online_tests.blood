@@ -315,6 +315,48 @@ test "a source that was busy is asked again by itself, a few times" {
     } }
 }
 
+/// Any time will do, but news counts back from it.
+const LONG_PAST: u64 = 1_000_000_000
+
+test "what a site that refuses left over goes on by itself once it opens" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.online.chosen = true
+        r.app.online.closed = [ownplayer.online.doors.Closed { site: ownplayer.online.doors.DEEZER, until: LONG_PAST + 900 }]
+        assert r.app.deezer_closed_until() == .Some(LONG_PAST + 900)
+        r.send(.Online { step: .Fill })
+        assert r.app.online.running
+        hear(mut r, .Facts { key: "k", ids: [], facts: .Found { it: ownplayer.online.albums.Facts { year: 1999, partly: true } } })
+        hear(mut r, .Ended)
+        // The half that was found doesn't keep the other from being looked for.
+        assert !ownplayer.online.store.missed("facts", 1)?.contains("k")
+        r.app.now = LONG_PAST + 900
+        r.app.ask_again()?
+        assert !r.app.online.running && r.app.deezer_closed_until() is .None
+        r.app.now = LONG_PAST + 900 + OPENED_S
+        r.app.ask_again()?
+        assert r.app.online.running
+        // One that everybody answered leaves nothing.
+        hear(mut r, .Ended)
+        r.app.now = LONG_PAST * 2
+        r.app.ask_again()?
+        assert !r.app.online.running
+        // Without a site that says when, it is an hour, and longer each time, but not for ever.
+        r.app.online.closed = []
+        for n in 0..LEFT_TRIES {
+            r.send(.Online { step: .Fill })
+            hear(mut r, .Photo { artist: "ann", photo: .Unasked })
+            hear(mut r, .Ended)
+            assert r.app.online.left_at == LEFT_S << n
+        }
+        r.send(.Online { step: .Fill })
+        hear(mut r, .Photo { artist: "ann", photo: .Unasked })
+        hear(mut r, .Ended)
+        assert r.app.online.left_at == 0
+    } }
+}
+
 test "a reissue's year gives way to the first one, once, and can be brought back" {
     provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
         let r = rig()?

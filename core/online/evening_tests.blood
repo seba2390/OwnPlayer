@@ -1,0 +1,129 @@
+/// How many questions a first evening costs Deezer, with a library and sites that are made up.
+namespace ownplayer.online.evening
+
+/// Counts by the first part of the address.
+shareable service Tally {
+    fn add(what: str)
+    fn all() -> Map<str, u64>
+}
+
+layer Tally.Here: Tally {
+    let counts: std.sync.Mutex<Map<str, u64>> = std.sync.Mutex.new<Map<str, u64>>(Map.new())
+    defer drop_counts(move counts)
+
+    fn add(what: str) { std.sync.Mutex.with(counts) { mut all: Map<str, u64> => let n = ((try all.get(what)).ok() ?? 0) + 1; let _ = all.insert(what.clone(), n) } }
+    fn all() -> Map<str, u64> { std.sync.Mutex.with(counts) { mut all: Map<str, u64> => all.clone() } }
+}
+
+priv fn drop_counts(move counts: std.sync.Mutex<Map<str, u64>>) { let _ = std.sync.Mutex.into_inner(move counts) }
+
+const ARTISTS: u64 = 293
+const ALBUMS: u64 = 391
+const SONGS: u64 = 808
+
+priv fn artist(n: u64) -> str { "Zaq${n}x" }
+priv fn album(n: u64) -> str { "Record${n}y" }
+priv fn song(n: u64) -> str { "Tune${n}z" }
+
+/// The number between `from` and `to`, if there is one.
+priv fn between(url: str, from: str, to: str) -> Option<u64> {
+    let .Ok(i) = try url.find(from) else { return .None }
+    let rest: str = url[i + from.len()..url.len()].clone()
+    let .Ok(end) = try rest.find(to) else { return .None }
+    (try { std.num.parse_u64(rest[0..end])? }).ok()
+}
+
+/// Every artist is on Deezer, one in seven with a namesake. Apple has two albums of three, and TheAudioDB one of two.
+/// MusicBrainz knows six songs of seven as they are written.
+priv fn answer(url: str) -> str {
+    let host = ownplayer.online.web.host_of(url)
+    if host == "api.deezer.com" {
+        if url.contains("/search/artist?") {
+            let .Some(n) = between(url, "Zaq", "x") else { return "{\"data\":[]}" }
+            let twin = if n % 7 == 0 { ",{\"id\":${n + 5_000},\"name\":\"${artist(n)}\",\"nb_fan\":150,\"picture_xl\":\"https://p.dzcdn.net/$n.jpg\"}" } else { "" }
+            return "{\"data\":[{\"id\":$n,\"name\":\"${artist(n)}\",\"nb_fan\":9000,\"picture_xl\":\"https://p.dzcdn.net/$n.jpg\"}$twin]}"
+        }
+        if url.contains("/search/album?") {
+            let (.Some(n), .Some(by)) = (between(url, "Record", "y"), between(url, "Zaq", "x")) else { return "{\"data\":[]}" }
+            return "{\"data\":[{\"id\":$n,\"title\":\"${album(n)}\",\"artist\":{\"name\":\"${artist(by)}\"}}]}"
+        }
+        if url.contains("/album/") { return "{\"release_date\":\"2016-01-01\",\"genres\":{\"data\":[{\"name\":\"Rock\"}]}}" }
+        if url.contains("/albums?") {
+            let n = between(url, "/artist/", "/albums") ?? 0
+            let all = [k for k in 0..ALBUMS if k % ARTISTS == n]
+            return "{\"data\":[${std.text.join(["{\"id\":$k,\"title\":\"${album(k)}\",\"release_date\":\"2016-01-01\",\"genre_id\":152,\"cover_xl\":\"https://p.dzcdn.net/r$k.jpg\"}" for k in all], ",")}]}"
+        }
+        return "{\"data\":[]}"
+    }
+    if host == "itunes.apple.com" {
+        if between(url, "Record", "y") is .Some(n) && n % 3 > 0 { return "{\"results\":[{\"artistName\":\"${artist(n % ARTISTS)}\",\"collectionName\":\"${album(n)}\",\"primaryGenreName\":\"Rock\",\"releaseDate\":\"2016\",\"artworkUrl100\":\"https://a.org/100x100bb.jpg\"}]}" }
+        return "{\"results\":[]}"
+    }
+    if host == "www.theaudiodb.com" {
+        if between(url, "Record", "y") is .Some(n) && n % 2 > 0 { return "{\"album\":[{\"strArtist\":\"${artist(n % ARTISTS)}\",\"strAlbum\":\"${album(n)}\",\"strGenre\":\"Rock\",\"intYearReleased\":\"2016\"}]}" }
+        return "{\"album\":null,\"artists\":null}"
+    }
+    if host == "musicbrainz.org" && url.contains("/recording") {
+        let all = [k for k in 0..SONGS if k % 7 > 0 && url.contains(song(k))]
+        return "{\"recordings\":[${std.text.join(["{\"title\":\"${song(k)}\",\"artist-credit\":[{\"name\":\"${artist(k % ARTISTS)}\"}]}" for k in all], ",")}]}"
+    }
+    "{}"
+}
+
+/// Answers for every site, and counts what it is asked.
+layer Everyone: ownplayer.online.web.Web needs { Tally } {
+    fn get(ask: ownplayer.online.web.Ask) -> ownplayer.online.web.Answer fails { ownplayer.online.web.Unreachable } {
+        let host = ownplayer.online.web.host_of(ask.url)
+        Tally.add(host)
+        let body = if ask.url.ends_with(".jpg") { ownplayer.online.web.sample_picture() } else { answer(ask.url) }
+        ownplayer.online.web.Answer { status: 200, body: std.bytes.of_str(body) }
+    }
+}
+
+priv fn count(what: str) -> u64 needs { Tally } { (try Tally.all().get(what)).ok() ?? 0 }
+
+/// The library's look-ups, and then what artist news asks. Answers what Deezer was asked by then.
+priv fn evening() -> [u64; 2] needs { Tally, std.sys.Clock, std.sys.Fs, std.tasks.Tasks, ownplayer.online.web.Web } fails { ownplayer.online.web.Unreachable } {
+    let people: Vec<ownplayer.online.artists.Artist> = [ownplayer.online.artists.artist(artist(n)) ?? ownplayer.online.artists.Artist { id: "", name: "", lookups: [] } for n in 0..ARTISTS]
+    let jobs: Vec<ownplayer.online.worker.AlbumJob> = [ownplayer.online.worker.AlbumJob { key: "$n", album: ownplayer.online.albums.Album { artist: artist(n % ARTISTS), name: album(n) }, ids: ["$n"], path: "/none" } for n in 0..ALBUMS]
+    let pass = ownplayer.online.worker.Pass {
+        facts: jobs.clone(), covers: jobs, photos: people.clone(), profiles: [(p.clone(), "") for p in people]
+        checks: [ownplayer.online.worker.SongJob { id: "$n", path: "/none", song: ownplayer.online.lyrics.Song { title: song(n), artist: artist(n % ARTISTS), duration_ms: 200_000 } } for n in 0..SONGS]
+    }
+    let out: [u64; 2] = [0; 2]
+    let news = std.sync.Channel.new<ownplayer.worker.News>(0)
+    let passes = std.sync.Channel.new<ownplayer.online.worker.Pass>(0)
+    let orders = std.sync.Channel.new<ownplayer.online.worker.Order>(0)
+    scope {
+        let a = fork { ownplayer.online.worker.library(passes, orders, news) }
+        let _ = passes.send(pass)
+        wait(news, { n => n is .Online { item } && item is .Ended })
+        out[0] = count("api.deezer.com")
+        passes.close()
+        std.tasks.Task.join_ok(move a)
+    }
+    std.sync.Channel.release(move news)
+    std.sync.Channel.release(move passes)
+    std.sync.Channel.release(move orders)
+    // Who each artist is and what they released, which artist news asks.
+    for n in 0..ARTISTS { let _ = ownplayer.online.ids.on_deezer(people[n], ownplayer.online.ids.Works { albums: [ownplayer.online.discography.title_key(album(n))] })? }
+    out[1] = count("api.deezer.com")
+    out
+}
+
+priv fn wait(news: std.sync.Channel<ownplayer.worker.News>, is_it: ownplayer.worker.News -> bool) {
+    loop {
+        let .Ok(n) = try news.recv() else { return }
+        if is_it(n) { return }
+    }
+}
+
+test "a library's look-ups and artist news share Deezer's answers, and doing it all again asks nothing new" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.tasks.PoolTasks, Tally.Here } { provide { Everyone } { provide { ownplayer.online.web.Web.Kept("/a") } {
+        let first = evening()?
+        // Two for each artist, some for namesakes, and one for each song that MusicBrainz doesn't know.
+        assert first[1] < 800
+        // Only those songs are looked for again, which the app doesn't do for a month.
+        assert evening()?[1] - first[1] < 130
+    } } }
+}

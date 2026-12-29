@@ -1,0 +1,78 @@
+/// Keeps what Deezer said, so that look-ups, artist news and suggestions share one answer and nothing is asked twice.
+namespace ownplayer.online.kept
+
+const DAY: u64 = 86_400
+
+/// How many days the answer from an address is good for, or 0 when it isn't kept. Those with songs in them have
+/// clips whose addresses only work for minutes.
+priv fn days_of(url: str) -> u64 {
+    let .Ok(path) = try url.strip_prefix("https://api.deezer.com/") else { return 0 }
+    if path.starts_with("search/artist?") { return 90 }
+    if path.starts_with("search/album?") { return 30 }
+    if !path.starts_with("artist/") { return 0 }
+    // New releases are looked for once a week.
+    if path.contains("/albums?") { 6 } else if path.contains("/related?") { 45 } else if path.contains("/top?") { 20 } else { 0 }
+}
+
+/// Goes around the layer that asks. `folder` is for its files alone.
+pub layer ownplayer.online.web.Web.Kept(folder: str): ownplayer.online.web.Web needs { ownplayer.online.web.Web, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    // What is being asked now. Two that want the same share the answer.
+    let asking: std.sync.Mutex<Vec<str>> = opened(folder)
+    defer drop_asking(move asking)
+
+    fn get(ask: ownplayer.online.web.Ask) -> ownplayer.online.web.Answer fails { ownplayer.online.web.Unreachable } {
+        let days = days_of(ask.url)
+        if days == 0 { return ownplayer.online.web.Web.get(ask)? }
+        let name = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(ask.url)))
+        let now = seconds()
+        if find(folder, name, now) is .Some(body) { return ownplayer.online.web.Answer { status: 200, body } }
+        // The listener doesn't wait for a question that may be last in line.
+        let first = ask.urgent || std.sync.Mutex.with(asking) { mut all: Vec<str> => if all.contains(name) { false } else { all.push(name.clone()); true } }
+        if !first {
+            for _ in 0..WAITS {
+                if !ownplayer.online.web.rests(WAIT_NS) { fail ownplayer.online.web.Unreachable { why: "stopped", gone: true } }
+                let still = std.sync.Mutex.with(asking) { mut all: Vec<str> => all.contains(name) }
+                if !still { break }
+            }
+            if find(folder, name, now) is .Some(body) { return ownplayer.online.web.Answer { status: 200, body } }
+        }
+        let asked = try ownplayer.online.web.Web.get(ask)
+        if asked is .Ok(got) { keep(folder, name, got, now + days * DAY) }
+        if first && !ask.urgent { std.sync.Mutex.with(asking) { mut all: Vec<str> => all.retain(|n: str| -> bool { n != name }) } }
+        match move asked { .Ok(got) => got, .Err(e) => fail e }
+    }
+}
+
+const WAIT_NS: u64 = 200_000_000
+const WAITS: u64 = 300
+
+priv fn keep(folder: str, name: str, got: ownplayer.online.web.Answer, until: u64) needs { std.sys.Fs } {
+    // Trouble also comes as an ordinary answer.
+    let text = got.body.view_of()
+    if got.status != 200 || !text.starts_with(b"{") || text.starts_with(b"{\"error\"") { return }
+    let body = std.bytes.of_str("$until\n")
+    for b in got.body { body.push(b) }
+    let _ = try std.sys.Fs.make_dir_all(folder)
+    let _ = try std.sys.Fs.write_atomic(std.path.join(folder, name), body)
+}
+
+priv fn seconds() -> u64 needs { std.sys.Clock } { std.num.max(std.sys.Clock.wall().ns, 0).to_u64() / 1_000_000_000 }
+
+/// The first line of a file says until when it is good.
+priv fn find(folder: str, name: str, now: u64) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let .Ok(all) = try std.sys.Fs.read(std.path.join(folder, name)) else { return .None }
+    let .Some(end) = all.find_index({ b => b == '\n' }) else { return .None }
+    let until = std.num.parse_u64(std.text.from_utf8_lossy(all[0..end])) ?? 0
+    // A date further off than any comes from a clock that was wrong.
+    if until <= now || until > now + 91 * DAY { return .None }
+    .Some(all[end + 1..all.len()].to_vec())
+}
+
+/// Lets go of what is past its date, before anything is asked.
+priv fn opened(folder: str) -> std.sync.Mutex<Vec<str>> needs { std.sys.Fs, std.sys.Clock } {
+    let now = seconds()
+    if (try std.sys.Fs.list(folder)) is .Ok(all) { for f in all { if find(folder, f.name, now) is .None { let _ = try std.sys.Fs.remove(std.path.join(folder, f.name)) } } }
+    std.sync.Mutex.new<Vec<str>>([])
+}
+
+priv fn drop_asking(move asking: std.sync.Mutex<Vec<str>>) { let _ = std.sync.Mutex.into_inner(move asking) }

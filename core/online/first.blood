@@ -60,19 +60,18 @@ pub fn songs(all: [Song]) -> Vec<u64> needs { ownplayer.online.web.Web, std.sys.
 /// is surely right.
 pub fn corrects(had: u64, found: u64) -> bool { found > 0 && (had == 0 || found + 1 < had) }
 
-/// Whether there are recordings with the title and artist `old`, and with those of `new`, spelled just so.
-pub fn knows(old: (str, str), new: (str, str)) -> (bool, bool) needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
-    let doc = ownplayer.online.web.json(address("recording", "recording", [(old.0.clone(), old.1.clone()), (new.0.clone(), new.1.clone())]))?
+/// Which of up to `SONGS` titles and artists there are recordings of, spelled just so.
+pub fn knows(asked: [(str, str)]) -> Vec<bool> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let doc = ownplayer.online.web.json(address("recording", "recording", asked))?
     let n = doc.root()
-    let found = (false, false)
+    let found: Vec<bool> = Vec.filled(asked.len(), false)
     for i in 0..ownplayer.online.json.count(n, "recordings") {
         let title = ownplayer.online.fixes.spelled(plain(ownplayer.online.json.text(n, "recordings.$i.title")))
         for k in 0..ownplayer.online.json.count(n, "recordings.$i.artist-credit") {
             // Artists are credited under names of their own choosing on some records.
             for name in [ownplayer.online.json.text(n, "recordings.$i.artist-credit.$k.name"), ownplayer.online.json.text(n, "recordings.$i.artist-credit.$k.artist.name")] {
                 let artist = ownplayer.online.fixes.spelled(name)
-                if title == ownplayer.online.fixes.spelled(old.0) && artist == ownplayer.online.fixes.spelled(old.1) { found.0 = true }
-                if title == ownplayer.online.fixes.spelled(new.0) && artist == ownplayer.online.fixes.spelled(new.1) { found.1 = true }
+                for q in 0..asked.len() { if title == ownplayer.online.fixes.spelled(asked[q].0) && artist == ownplayer.online.fixes.spelled(asked[q].1) { found[q] = true } }
             }
         }
     }

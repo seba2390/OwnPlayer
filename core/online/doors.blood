@@ -1,0 +1,152 @@
+/// Which sites refuse to answer, and until when, and how much one has been asked. It is kept in a file, so that
+/// starting the program again doesn't start all over with a site that has had enough.
+namespace ownplayer.online.doors
+
+/// A site that is left alone, by the name `site_of` gives it, until this time in seconds since 1970.
+@derive(Eq, Show)
+pub struct Closed { pub site: str, pub until: u64 }
+
+/// Who asks: something nobody waits for, a pass through the library, or the listener.
+@derive(Copy, Eq, Show)
+pub enum Rank { Idle, Pass, Listener }
+
+pub shareable service Doors {
+    /// Whether `site` may be asked right now. A yes counts as a question.
+    fn enter(site: str, rank: Rank) -> bool
+    /// Whether it will not be, without counting anything.
+    fn is_shut(site: str) -> bool
+    /// The site refused to answer.
+    fn refused(site: str)
+    fn answered(site: str)
+    /// The sites that are left alone now.
+    fn closed() -> Vec<Closed>
+}
+
+pub const DEEZER: str = "deezer"
+/// Its pictures and clips come from other computers, which are also left alone when Deezer refuses.
+pub const DEEZER_FILES: str = "deezer files"
+
+/// The site that a host belongs to.
+pub fn site_of(host: str) -> str {
+    if host == "deezer.com" || host.ends_with(".deezer.com") { DEEZER } else if host.ends_with(".dzcdn.net") { DEEZER_FILES } else { host.clone() }
+}
+
+/// How long a site is left alone the first time. It doubles with every refusal, up to a day.
+const FIRST_S: u64 = 900
+const MOST_S: u64 = 86_400
+/// After this long without a refusal it starts from the beginning.
+const FORGOTTEN_S: u64 = 7 * 86_400
+/// One file that is refused says little about the others.
+const FILES: u64 = 3
+
+/// Deezer allows 50 questions in 5 seconds, but turns an address away for a while that asks for long. How many it takes
+/// isn't published, so these are guesses on the safe side: the most questions in an hour and in a day, by who asks.
+/// Those with more patience leave room for the others.
+priv fn most(r: Rank) -> (u64, u64) { match r { .Idle => (450, 1_500), .Pass => (650, 2_000), .Listener => (800, 2_500) } }
+
+/// Questions are counted for ten minutes at a time.
+const SPAN_S: u64 = 600
+const HOUR: u64 = 6
+const A_DAY: u64 = 144
+
+@derive(Eq, Show, std.Json)
+struct Door {
+    site: str
+    until: u64 = 0
+    /// Refusals in a row, and when the last one was.
+    times: u64 = 0
+    last: u64 = 0
+    files: u64 = 0
+    asked: Vec<Span> = []
+}
+
+/// How many questions there were in one span.
+@derive(Eq, Show, std.Json)
+struct Span { at: u64, n: u64 }
+
+fn Door.is_shut(d: Door, now: u64) -> bool { d.until > now }
+
+fn Door.enter(mut d: Door, rank: Rank, now: u64) -> bool {
+    if d.is_shut(now) { return false }
+    if d.site != DEEZER { return true }
+    let span = now / SPAN_S
+    // A clock that was set back must not lock the door.
+    d.asked = [a.clone() for a in d.asked if a.at <= span && a.at + A_DAY > span]
+    let (hour, day): (u64, u64) = (0, 0)
+    for a in d.asked { day += a.n; if a.at + HOUR > span { hour += a.n } }
+    let limit = most(rank)
+    if hour >= limit.0 || day >= limit.1 { return false }
+    if d.asked.find_index({ a => a.at == span }) is .Some(i) { d.asked[i].n += 1 } else { d.asked.push(Span { at: span, n: 1 }) }
+    true
+}
+
+fn Door.refuse(mut d: Door, now: u64) {
+    // Those that were under way when it closed are no news.
+    if d.is_shut(now) { return }
+    if d.site == DEEZER_FILES { d.files += 1; if d.files < FILES { return } }
+    if d.last + FORGOTTEN_S < now { d.times = 0 }
+    d.until = now + std.num.min(FIRST_S << std.num.min(d.times, 10), MOST_S)
+    d.times += 1
+    d.last = now
+    d.files = 0
+}
+
+const FILE: str = "sites.json"
+
+/// Keeps what it knows in `folder`.
+pub layer Doors.Kept(folder: str): Doors needs { std.sys.Fs, std.sys.Clock } {
+    let doors: std.sync.Mutex<Vec<Door>> = kept(folder)
+    defer drop_doors(move doors)
+
+    fn enter(site: str, rank: Rank) -> bool {
+        let now = seconds()
+        std.sync.Mutex.with(doors) { mut all: Vec<Door> =>
+            if site == DEEZER_FILES && all.any({ d => d.site == DEEZER && d.is_shut(now) }) { false } else {
+                let i = place(mut all, site)
+                let yes = all[i].enter(rank, now)
+                if yes && site == DEEZER { write(folder, all) }
+                yes
+            }
+        }
+    }
+
+    fn is_shut(site: str) -> bool {
+        let now = seconds()
+        std.sync.Mutex.with(doors) { mut all: Vec<Door> => all.any({ d => d.is_shut(now) && (d.site == site || (d.site == DEEZER && site == DEEZER_FILES)) }) }
+    }
+
+    fn refused(site: str) {
+        let now = seconds()
+        std.sync.Mutex.with(doors) { mut all: Vec<Door> => let i = place(mut all, site); all[i].refuse(now); write(folder, all) }
+    }
+
+    fn answered(site: str) { std.sync.Mutex.with(doors) { mut all: Vec<Door> => for d in mut all { if d.site == site { d.files = 0 } } } }
+
+    fn closed() -> Vec<Closed> {
+        let now = seconds()
+        std.sync.Mutex.with(doors) { mut all: Vec<Door> => [Closed { site: d.site.clone(), until: d.until } for d in all if d.is_shut(now)] }
+    }
+}
+
+priv fn drop_doors(move doors: std.sync.Mutex<Vec<Door>>) { let _ = std.sync.Mutex.into_inner(move doors) }
+
+priv fn seconds() -> u64 needs { std.sys.Clock } { std.num.max(std.sys.Clock.wall().ns, 0).to_u64() / 1_000_000_000 }
+
+priv fn place(mut all: Vec<Door>, site: str) -> u64 {
+    if all.find_index({ d => d.site == site }) is .Some(i) { return i }
+    all.push(Door { site: site.clone() })
+    all.len() - 1
+}
+
+priv fn kept(folder: str) -> std.sync.Mutex<Vec<Door>> needs { std.sys.Fs } { std.sync.Mutex.new<Vec<Door>>(read(folder)) }
+
+priv fn read(folder: str) -> Vec<Door> needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read(std.path.join(folder, FILE)) else { return [] }
+    match move (try std.json.decode<Vec<Door>>(std.text.from_utf8_lossy(bytes))) { .Ok(all) => all, .Err(_) => [] }
+}
+
+priv fn write(folder: str, all: [Door]) needs { std.sys.Fs } {
+    // Without the file it is only forgotten when the program ends.
+    let _ = try std.sys.Fs.make_dir_all(folder)
+    let _ = try std.sys.Fs.write_atomic(std.path.join(folder, FILE), std.bytes.of_str(std.json.encode(all.to_vec())))
+}

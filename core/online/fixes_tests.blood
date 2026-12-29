@@ -40,3 +40,10 @@ test "a name stays when the sources don't agree, or only its style differs" {
     assert found("Flourescent Adolescent", "Arctic Monkeys", hit("Fluorescent Adolescent", "Arctic Monkeys", 240), known("Fluorescent Adolescent", "Arctic Monkeys"))?.is_empty()
     assert found("I Need a Win", "Mamas Gun", hit("I Need a Girl", "Diddy", 177), known("I Need a Girl", "Diddy"))?.is_empty()
 }
+
+test "only songs that MusicBrainz doesn't know as they are written are looked into" {
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([(MB, 200, known("Known", "Ann"))]) } {
+        let songs = [ownplayer.online.lyrics.Song { title: t.clone(), artist: "Ann", duration_ms: 1_000 } for t in ["Knwon", "Known", ""]]
+        assert doubtful(songs)? == [true, false, false]
+    }
+}

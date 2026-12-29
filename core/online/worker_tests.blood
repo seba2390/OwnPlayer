@@ -163,7 +163,7 @@ priv fn status_of(url: str) -> u64 needs { ownplayer.online.web.Web } {
 }
 
 test "stopping lets go of a site that doesn't answer, tells nothing more, and the next pass runs at once" {
-    provide { std.sys.Clock.Live, std.sys.MemFs, std.tasks.PoolTasks, Slow } { provide { ownplayer.online.web.Web.Paced } {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.tasks.PoolTasks, Slow } { provide { ownplayer.online.doors.Doors.Kept("/d") } { provide { ownplayer.online.web.Web.Paced } {
         let slow = Pass { songs: [SongJob { id: "$n", path: "/none", song: ownplayer.online.lyrics.Song { title: "T$n", artist: "A" } } for n in 0..60u64], sites: [.Lrclib], bios: [someone("Ann")] }
         let passes = std.sync.Channel.new<Pass>(0)
         let orders = std.sync.Channel.new<Order>(0)
@@ -199,7 +199,7 @@ test "stopping lets go of a site that doesn't answer, tells nothing more, and th
         std.sync.Channel.release(move passes)
         std.sync.Channel.release(move orders)
         std.sync.Channel.release(move news)
-    } }
+    } } }
 }
 
 /// Deezer knows every album but one, TheAudioDB knows that one, Apple refuses, and MusicBrainz never answers.
@@ -211,15 +211,15 @@ layer Moody: ownplayer.online.web.Web needs { std.tasks.Tasks } {
             fail ownplayer.online.web.Unreachable { why: "too long", gone: true, late: true }
         }
         if host == "itunes.apple.com" { return ownplayer.online.web.Answer { status: 403, body: [] } }
-        let body = if host == "www.theaudiodb.com" { "{\"album\":[{\"strArtist\":\"A\",\"strAlbum\":\"Rare\",\"intYearReleased\":\"1999\",\"strGenre\":\"Rock\"}]}" } else if ask.url.contains("/search/album") && ask.url.contains("Known") {
-            "{\"data\":[{\"id\":1,\"title\":\"Known\",\"artist\":{\"name\":\"A\"}}]}"
-        } else if ask.url.contains("/album/1") { "{\"release_date\":\"2016-01-01\",\"genres\":{\"data\":[{\"name\":\"Rock\"}]}}" } else { "{\"data\":[]}" }
+        let body = if host == "www.theaudiodb.com" { "{\"album\":[{\"strArtist\":\"A\",\"strAlbum\":\"Rare\",\"intYearReleased\":\"1999\",\"strGenre\":\"Rock\"}]}" } else if ask.url.contains("/search/artist") {
+            "{\"data\":[{\"id\":1,\"name\":\"A\",\"nb_fan\":5000,\"picture_xl\":\"https://cdn.org/a.jpg\"}]}"
+        } else if ask.url.contains("/artist/1/albums") { "{\"data\":[{\"id\":1,\"title\":\"Known\",\"release_date\":\"2016-01-01\",\"genre_id\":152}]}" } else { "{\"data\":[]}" }
         ownplayer.online.web.Answer { status: 200, body: std.bytes.of_str(body) }
     }
 }
 
 test "genres come at once while MusicBrainz is silent and Apple refuses" {
-    provide { std.sys.Clock.Live, std.sys.MemFs, std.tasks.PoolTasks, Moody } { provide { ownplayer.online.web.Web.Paced } {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.tasks.PoolTasks, Moody } { provide { ownplayer.online.doors.Doors.Kept("/d") } { provide { ownplayer.online.web.Web.Paced } { provide { ownplayer.online.web.Web.Kept("/a") } {
         let all: Vec<AlbumJob> = [AlbumJob { key: "k$n", album: ownplayer.online.albums.Album { artist: "A", name: if n == 5 { "Rare" } else { "Known" } }, ids: ["s$n"], songs: [ownplayer.online.first.Song { id: "s$n", title: "T", artist: "A" }] } for n in 0..12u64]
         let passes = std.sync.Channel.new<Pass>(0)
         let orders = std.sync.Channel.new<Order>(0)
@@ -234,7 +234,7 @@ test "genres come at once while MusicBrainz is silent and Apple refuses" {
                 let .Online { item } = n else { continue }
                 match item { .Ended => break, .Facts { facts: .Found { it }, .. } => if it.genre == "Rock" { found += 1 }, _ => {} }
             }
-            // Some 25 questions to Deezer, a tenth of a second apart.
+            // Two questions to Deezer answer for all its albums.
             assert found == 12 && std.sys.Clock.now() - began < 6_000_000_000
             passes.close()
             news.close()
@@ -243,5 +243,5 @@ test "genres come at once while MusicBrainz is silent and Apple refuses" {
         std.sync.Channel.release(move passes)
         std.sync.Channel.release(move orders)
         std.sync.Channel.release(move news)
-    } }
+    } } } }
 }

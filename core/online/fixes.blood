@@ -90,11 +90,29 @@ const SECONDS: f64 = 3.0
 /// Shorter names than this, in letters, are too easily another name.
 const SHORTEST: u64 = 5
 
-/// The corrections to a song's title and artist that both sources stand behind.
-pub fn check(s: ownplayer.online.lyrics.Song) -> Vec<Fix> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+/// The title and artist to look for, or `.None` when a song says too little.
+priv fn plainly(s: ownplayer.online.lyrics.Song) -> Option<(str, str)> {
     let title = ownplayer.online.first.plain(ownplayer.online.artists.without_guests(s.title))
     let artist = ownplayer.online.artists.without_guests(s.artist)
-    if title.is_empty() || artist.is_empty() || s.duration_ms == 0 || !s.title.starts_with(title) || !s.artist.starts_with(artist) { return [] }
+    if title.is_empty() || artist.is_empty() || s.duration_ms == 0 || !s.title.starts_with(title) || !s.artist.starts_with(artist) { .None } else { .Some((title, artist)) }
+}
+
+/// Which of up to `ownplayer.online.first.SONGS` songs may be misspelled. MusicBrainz knows most of a library as it is
+/// written, and tells of several at once, so that Deezer is only asked about the few others.
+pub fn doubtful(songs: [ownplayer.online.lyrics.Song]) -> Vec<bool> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let asked: Vec<(str, str)> = []
+    let from: Vec<u64> = []
+    for i in 0..songs.len() { if plainly(songs[i]) is .Some(p) { asked.push(p); from.push(i) } }
+    let out: Vec<bool> = Vec.filled(songs.len(), false)
+    if asked.is_empty() { return out }
+    let known = ownplayer.online.first.knows(asked)?
+    for k in 0..from.len() { out[from[k]] = !known[k] }
+    out
+}
+
+/// The corrections to a song's title and artist that both sources stand behind.
+pub fn check(s: ownplayer.online.lyrics.Song) -> Vec<Fix> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let .Some((title, artist)) = plainly(s) else { return [] }
     let doc = ownplayer.online.web.json(ownplayer.online.text.url("https://api.deezer.com/search", [("q", "$artist $title"), ("limit", "10")]))?
     let n = doc.root()
     ownplayer.online.deezer.check(n)?
@@ -108,8 +126,8 @@ pub fn check(s: ownplayer.online.lyrics.Song) -> Vec<Fix> needs { ownplayer.onli
         if better is .None && fits { better = .Some(has) }
     }
     let .Some(b) = better else { return [] }
-    let (old, new) = ownplayer.online.first.knows((title.clone(), artist.clone()), (b.0.clone(), b.1.clone()))?
-    if old || !new { return [] }
+    let known = ownplayer.online.first.knows([(title.clone(), artist.clone()), (b.0.clone(), b.1.clone())])?
+    if known[0] || !known[1] { return [] }
     if is_one(b.0, title) { [Fix { field: .Artist, was: s.artist.clone(), now: "${b.1}${s.artist[artist.len()..s.artist.len()]}" }] } else { [Fix { field: .Title, was: s.title.clone(), now: "${b.0}${s.title[title.len()..s.title.len()]}" }] }
 }
 

@@ -130,6 +130,12 @@ pub struct Online {
     pub cut_short: u64 = 0
     again_at: u64 = 0
     retries: u64 = 0
+    /// The sites that are left alone because they refuse, and until when. The window's own loop keeps it up to date.
+    pub closed: Vec<ownplayer.online.doors.Closed> = []
+    /// Whether this pass couldn't ask about something, when to go on with that by itself, or 0, and how often that was done.
+    left: bool = false
+    left_at: u64 = 0
+    left_tries: u64 = 0
     pub keys: ownplayer.online.gather.Keys = ownplayer.online.gather.Keys {}
     pub singing: Singing = Singing {}
     pub person: Person = Person {}
@@ -172,6 +178,12 @@ pub struct Online {
 pub fn Online.is_on(o: Online, s: Source) -> bool {
     for i in 0..SOURCES.len() { if SOURCES[i] == s { return o.chosen && o.on[i] } }
     false
+}
+
+/// Until when Deezer is left alone, in seconds since 1970, if it is.
+pub fn App.deezer_closed_until(a: App) -> Option<u64> {
+    for c in a.online.closed { if c.site == ownplayer.online.doors.DEEZER && c.until > a.now { return .Some(c.until) } }
+    .None
 }
 
 /// The first kind that is being looked up. Up to three run at once.
@@ -510,6 +522,7 @@ priv fn App.stop_pass(mut a: App) {
     a.online.doing = []
     a.online.wanted = false
     a.online.cut_short = 0
+    a.online.left = false
     a.put_strip_away()
 }
 
@@ -597,6 +610,8 @@ fn App.fill(mut a: App, what: Fill) needs { sql.Db, std.sys.Clock } fails { sql.
     a.online.leaving = .None
     a.online.cut_short = 0
     a.online.again_at = 0
+    a.online.left = false
+    a.online.left_at = 0
     a.online.start.push(p)
     // The line at the top takes room from the page.
     a.filter()
@@ -729,6 +744,7 @@ fn App.album_named(a: App, g: ownplayer.browse.Group) -> ownplayer.online.albums
 fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let now = seconds()
     if a.online.stopping && a.hear_stopped(item) { return }
+    if a.online.running && !a.online.stopping && is_left(item) { a.online.left = true }
     if a.online.running && !a.online.stopping && has_found(item) is .Some(which) { for i in 0..a.online.steps.len() { if a.online.steps[i].step == which { a.online.steps[i].found += 1 } } }
     match move item {
         .Lyrics { id, words, own, partly } => a.hear_lyrics(id, words, own, partly, now)?
@@ -820,6 +836,7 @@ fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs {
                 a.online.again_at = now + RETRY_S[a.online.retries]
                 a.online.retries += 1
             }
+            a.go_on_later(now)
             a.online.leaving = .None
             for i in 0..a.online.steps.len() { if !a.online.steps[i].ended { a.online.steps[i].ended = true; a.online.steps[i].note = "Skipped" } }
             a.offer_deeper(now)?
@@ -859,7 +876,7 @@ priv fn App.hear_facts(mut a: App, key: str, ids: [str], facts: ownplayer.online
             }
             ownplayer.online.store.save_gaps(found)?
             // An album that only gave half of it isn't asked about at every start.
-            if it.genre.is_empty() || it.year == 0 { if it.partly { ownplayer.online.store.miss_partly("facts", key, now)? } else { ownplayer.online.store.miss("facts", key, now)? } }
+            if it.genre.is_empty() || it.year == 0 { if it.partly { if a.online.left_tries >= LEFT_TRIES { ownplayer.online.store.miss_partly("facts", key, now)? } } else { ownplayer.online.store.miss("facts", key, now)? } }
         }
         .Nothing => ownplayer.online.store.miss("facts", key, now)?
         .Unasked => {}
@@ -953,8 +970,41 @@ priv fn App.undo_fix(mut a: App, nth: u64) needs { sql.Db } fails { sql.Error } 
 /// How long to wait before each new try at a source that was busy, in seconds.
 const RETRY_S: [u64; 3] = [330, 1_200, 3_600]
 
-/// Goes back to the sources that were busy.
+/// How often to go on by itself with what nobody could be asked about, how long to wait when no site says, and
+/// how long after one opens.
+const LEFT_TRIES: u64 = 6
+const LEFT_S: u64 = 3_600
+const OPENED_S: u64 = 20
+
+/// Notes when to go on with what this pass couldn't ask about: once the sites that refuse are open again.
+priv fn App.go_on_later(mut a: App, now: u64) {
+    if !a.online.left { a.online.left_tries = 0; return }
+    a.online.left = false
+    if a.online.left_tries >= LEFT_TRIES { return }
+    let until: u64 = 0
+    for c in a.online.closed { until = std.num.max(until, c.until) }
+    a.online.left_at = if until > now { until + OPENED_S } else { now + (LEFT_S << a.online.left_tries) }
+    a.online.left_tries += 1
+}
+
+/// Whether nobody could be asked about something, or not everyone who may know the rest of it.
+priv fn is_left(item: ownplayer.online.worker.Found) -> bool {
+    match item {
+        .Facts { facts, .. } => match facts { .Unasked => true, .Found { it } => it.partly && (it.genre.is_empty() || it.year == 0), .Nothing => false }
+        .Fixed { fixes, .. } => fixes is .Unasked
+        .Cover { cover, .. } => cover is .Unasked
+        .Photo { photo, .. } => photo is .Unasked
+        .Bio { bio, deep, .. } => !deep && bio is .Unasked
+        _ => false
+    }
+}
+
+/// Goes back to the sources that were busy or refused.
 fn App.ask_again(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if a.online.left_at > 0 && a.now >= a.online.left_at && !a.online.running && a.scanning is .None && a.online.asking is .None {
+        a.online.left_at = 0
+        a.fill(if a.online.again_at > 0 { .Details } else { .Missing })?
+    }
     if a.online.again_at == 0 || a.now < a.online.again_at || a.online.running { return }
     a.online.again_at = 0
     a.fill(.Details)?

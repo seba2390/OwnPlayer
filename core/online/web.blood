@@ -10,6 +10,8 @@ pub struct Ask {
     pub urgent: bool = false
     /// Nobody waits for it, so it goes after everything else that the source is asked.
     pub idle: bool = false
+    /// It is a picture or the like, where being refused says nothing about the site.
+    pub file: bool = false
 }
 
 pub struct Answer {
@@ -82,6 +84,8 @@ priv struct Lane {
     name: str
     next: u64 = 0
     last: Option<u64> = .None
+    /// When the latest one that the listener waits for goes.
+    urged: Option<u64> = .None
     rest_until: u64 = 0
     failures: u64 = 0
     closed_until: u64 = 0
@@ -96,12 +100,12 @@ const SILENCE: u64 = 4
 const CLOSED_NS: u64 = 60_000_000_000
 const CLOSED_MOST_NS: u64 = 240_000_000_000
 
+/// The least time between two requests that the listener waits for.
+const URGED_NS: u64 = 250_000_000
+
 /// How long a host that says it is busy is left alone when it doesn't say, and at most, in seconds.
 const BUSY_S: u64 = 2
 const BUSY_MOST_S: u64 = 60
-
-/// Refuses for a while after too many questions, and then others are asked instead.
-const APPLE: str = "itunes.apple.com"
 
 /// How often a source may be asked. `at_once` requests may come `apart_ms` after each other when it was left
 /// alone for a while, and the rest `gap_ms`.
@@ -111,26 +115,31 @@ priv fn Pace.lead(p: Pace) -> u64 { p.at_once * p.gap_ms * 1_000_000 }
 
 /// How often a source may be asked: its name, and the least time between two requests in milliseconds.
 /// MusicBrainz, Discogs and Wikimedia state their limits, and Wikimedia's 200 a minute is for Wikipedia in
-/// every language and Wikidata together. Deezer allows 50 requests in 5 seconds; the rest is good manners.
+/// every language and Wikidata together. Deezer says 50 requests in 5 seconds, but turned an address away after some
+/// minutes of that; `doors` also limits how much it is asked in an hour. The rest is good manners.
 priv fn pace_of(host: str) -> Pace {
     if host.ends_with(".wikipedia.org") || host.ends_with(".wikidata.org") { return Pace { name: "wikimedia", gap_ms: 350 } }
     // LRCLIB allows some 90 requests a minute, and asks for 200 ms between two.
     if host == "lrclib.net" { return Pace { name: host.clone(), gap_ms: 750, at_once: 8, apart_ms: 200 } }
     // Apple allows some 20 a minute.
-    if host == APPLE { return Pace { name: host.clone(), gap_ms: 4_000, at_once: 5, apart_ms: 200 } }
+    if host == "itunes.apple.com" { return Pace { name: host.clone(), gap_ms: 4_000, at_once: 5, apart_ms: 200 } }
+    // Which of Deezer's picture computers it is makes no difference.
+    if host.ends_with(".dzcdn.net") { return Pace { name: ownplayer.online.doors.DEEZER_FILES, gap_ms: 400 } }
     // TheAudioDB allows 30 a minute, and turns everything away for a minute after that.
     if host == "www.theaudiodb.com" { return Pace { name: host.clone(), gap_ms: 2_500, at_once: 6, apart_ms: 100 } }
-    Pace { name: host.clone(), gap_ms: match host { "musicbrainz.org" => 1_100, "api.discogs.com" => 2_500, "api.deezer.com" => 105, "music.163.com" => 100, "unison.betterlyrics.org" => 120, "upload.wikimedia.org" => 250, _ => 25 } }
+    Pace { name: host.clone(), gap_ms: match host { "musicbrainz.org" => 1_100, "api.discogs.com" => 2_500, "api.deezer.com" => 1_500, "coverartarchive.org" => 500, "music.163.com" => 100, "unison.betterlyrics.org" => 120, "upload.wikimedia.org" => 250, _ => 100 } }
 }
 
-/// Spaces out the requests to each host, and stops asking one that keeps failing.
-pub layer Web.Paced: Web needs { Web, std.sys.Clock, std.tasks.Tasks } {
+/// Spaces out the requests to each host, and stops asking one that keeps failing or refuses.
+pub layer Web.Paced: Web needs { Web, std.sys.Clock, std.tasks.Tasks, ownplayer.online.doors.Doors } {
     let lanes: std.sync.Mutex<Vec<Lane>> = std.sync.Mutex.new<Vec<Lane>>([])
     defer drop_lanes(move lanes)
 
     fn get(ask: Ask) -> Answer fails { Unreachable } {
         let host = host_of(ask.url)
         let pace = pace_of(host)
+        let site = ownplayer.online.doors.site_of(host)
+        if ownplayer.online.doors.Doors.is_shut(site) { fail Unreachable { why: "$host refuses for now", gone: true } }
         // Others may keep a source busy for minutes, but not for ever.
         for _ in 0..IDLE_TRIES {
             if !ask.idle || ask.urgent { break }
@@ -144,15 +153,32 @@ pub layer Web.Paced: Web needs { Web, std.sys.Clock, std.tasks.Tasks } {
         let .Some(start) = turn else { fail Unreachable { why: "$host is not answering", gone: true } }
         // One that nobody waits for any more isn't sent, and says nothing about the source.
         if !rests(start - now) || is_dropped() { fail Unreachable { why: "stopped", gone: true } }
+        // It may have closed while this one waited.
+        if !ownplayer.online.doors.Doors.enter(site, if ask.urgent { .Listener } else if ask.idle { .Idle } else { .Pass }) { fail Unreachable { why: "$host is left alone for now", gone: true } }
         let got = try Web.get(ask)
         if is_dropped() { fail Unreachable { why: "stopped", gone: true } }
-        let failures: u64 = match got { .Ok(a) => if host == APPLE && a.status == 403 { GIVE_UP_AFTER } else if is_trouble(a.status) { 1 } else { 0 }, .Err(e) => if e.late { SILENCE } else { 1 } }
-        let wait = match got { .Ok(a) => if is_busy(a.status) { std.num.clamp(a.wait_s, BUSY_S, BUSY_MOST_S) } else { 0 }, .Err(_) => 0 }
+        let full = got is .Ok(a) && site == ownplayer.online.doors.DEEZER && has_had_enough(a.body)
+        let failures: u64 = match got { .Ok(a) => if full || is_trouble(a.status) { 1 } else { 0 }, .Err(e) => if e.late { SILENCE } else { 1 } }
+        let wait = match got { .Ok(a) => if full { FULL_S } else if is_busy(a.status) { std.num.clamp(a.wait_s, BUSY_S, BUSY_MOST_S) } else { 0 }, .Err(_) => 0 }
         let then = std.sys.Clock.now()
         std.sync.Mutex.with(lanes) { mut all: Vec<Lane> => settle(mut all, pace, failures, wait, then) }
+        if got is .Ok(a) {
+            // For a file it may mean that one alone, unless it is Deezer's, where `doors` counts them.
+            let refused = a.status == 403 && (!ask.file || site == ownplayer.online.doors.DEEZER_FILES) && !is_about_key(a.body)
+            if refused { ownplayer.online.doors.Doors.refused(site) } else if a.status == 200 { ownplayer.online.doors.Doors.answered(site) }
+        }
         match move got { .Ok(a) => a, .Err(e) => fail e }
     }
 }
+
+/// Last.fm refuses a wrong key, which the listener may put right.
+priv fn is_about_key(body: [u8]) -> bool { body.starts_with(b"{") && std.text.from_utf8_lossy(body).contains("Invalid API key") }
+
+/// How long to rest after Deezer's own word for too many questions.
+const FULL_S: u64 = 10
+
+/// Deezer's own word for too many questions, which comes as an ordinary answer.
+priv fn has_had_enough(body: [u8]) -> bool { body.starts_with(b"{\"error\"") && std.text.from_utf8_lossy(body).contains("\"code\":4}") }
 
 /// Whether the look-up that asks was cancelled.
 priv fn is_dropped() -> bool needs { std.tasks.Tasks } { scope { std.tasks.scope_token().is_cancelled() } }
@@ -161,7 +187,7 @@ priv fn is_dropped() -> bool needs { std.tasks.Tasks } { scope { std.tasks.scope
 const NAP_NS: u64 = 100_000_000
 
 /// Waits `ns`, and says whether the look-up is still wanted. The clock's own sleep doesn't hear that it was cancelled.
-priv fn rests(ns: u64) -> bool needs { std.sys.Clock, std.tasks.Tasks } {
+fn rests(ns: u64) -> bool needs { std.sys.Clock, std.tasks.Tasks } {
     let left = ns
     while left > 0 {
         if is_dropped() { return false }
@@ -206,9 +232,10 @@ priv fn take_turn(mut all: Vec<Lane>, pace: Pace, urgent: bool, now: u64) -> Opt
     if i == all.len() { all.push(Lane { name: pace.name.clone() }) }
     if all[i].closed_until > now { return .None }
     // One that is urgent takes a turn like the others, but they wait for it instead of it for them.
-    let turn = if urgent { all[i].rest_until } else { std.num.max(all[i].next.saturating_sub(pace.lead()), if all[i].last is .Some(t) { t + pace.apart_ms * 1_000_000 } else { 0 }) }
+    // Even the listener's own questions don't all go in one instant.
+    let turn = if urgent { std.num.max(all[i].rest_until, if all[i].urged is .Some(t) { t + URGED_NS } else { 0 }) } else { std.num.max(all[i].next.saturating_sub(pace.lead()), if all[i].last is .Some(t) { t + pace.apart_ms * 1_000_000 } else { 0 }) }
     let start = std.num.max(now, turn)
-    if !urgent { all[i].last = .Some(start) }
+    if urgent { all[i].urged = .Some(start) } else { all[i].last = .Some(start) }
     all[i].next = std.num.max(all[i].next, now) + pace.gap_ms * 1_000_000
     .Some(start)
 }
@@ -285,7 +312,7 @@ pub fn text(url: str) -> str needs { Web, std.sys.Clock } fails { Unreachable } 
 
 /// `most` bytes of the file at `url` from `from` on, or fewer at its end. For files too large to fetch at once.
 pub fn part(url: str, from: u64, most: u64) -> Vec<u8> needs { Web, std.sys.Clock } fails { Unreachable } {
-    let a = ask_well(Ask { url: url.clone(), headers: [("range", "bytes=$from-${from + most - 1}")], timeout_ms: PART_MS })?
+    let a = ask_well(Ask { url: url.clone(), headers: [("range", "bytes=$from-${from + most - 1}")], timeout_ms: PART_MS, file: true })?
     if a.status != 206 { fail Unreachable { why: "${host_of(url)} answered ${a.status}", gone: true } }
     a.body
 }
@@ -297,7 +324,7 @@ const PART_MS: u64 = 120_000
 /// says nothing about the picture: Deezer refuses for a while after many requests.
 pub fn picture(url: str) -> Option<Vec<u8>> needs { Web, std.sys.Clock } fails { Unreachable } {
     if !url.starts_with("https://") { return .None }
-    let a = ask_well(Ask { url: url.clone(), timeout_ms: 10_000 })?
+    let a = ask_well(Ask { url: url.clone(), timeout_ms: 10_000, file: true })?
     if a.status == 403 { fail Unreachable { why: "${host_of(url)} refused", gone: true } }
     if a.status == 200 && a.body.len() >= 100 && is_picture(a.body) { .Some(a.body) } else { .None }
 }

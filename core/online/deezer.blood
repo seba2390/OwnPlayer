@@ -1,4 +1,4 @@
-/// Artist pictures from Deezer.
+/// Artists on Deezer: their pictures and what they released.
 namespace ownplayer.online.deezer
 
 /// Deezer reports being asked too often as an ordinary answer with an error inside.
@@ -78,8 +78,38 @@ pub fn namesakes(name: str) -> Vec<Namesake> needs { ownplayer.online.web.Web, s
 }
 
 /// Everything an artist released.
-pub fn albums(id: str) -> Vec<ownplayer.online.profile.Release> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
-    let out: Vec<ownplayer.online.profile.Release> = []
+pub fn albums(id: str) -> Vec<ownplayer.online.profile.Release> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } { [r.release.clone() for r in records(id)?] }
+
+/// A release with what Deezer says besides.
+@derive(Eq, Show)
+pub struct Record { pub release: ownplayer.online.profile.Release, pub genre: str, pub cover: str }
+
+/// Everything by the artist with this name. Many albums share one answer, which costs far less than asking about each.
+pub fn shelf(names: [str]) -> Vec<Record> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    for name in names {
+        let doc = ownplayer.online.web.json(ownplayer.online.text.url("https://api.deezer.com/search/artist", [("q", name.clone()), ("limit", "25")]))?
+        let n = doc.root()
+        check(n)?
+        if choose(n, name) is .Some(i) { return records(ownplayer.online.json.text(n, "data.$i.id"))? }
+    }
+    []
+}
+
+/// The genres an album has a number for.
+const GENRES: [(str, str); 25] = [
+    ("2", "African"), ("12", "Arabic"), ("16", "Asian"), ("65", "Traditional Mexicano"), ("67", "Salsa"), ("75", "Brazilian"), ("81", "Indian"), ("84", "Country"), ("85", "Alternative")
+    ("95", "Kids"), ("98", "Classical"), ("106", "Electro"), ("113", "Dance"), ("116", "Hip Hop"), ("122", "Reggaeton"), ("129", "Jazz"), ("132", "Pop"), ("144", "Reggae")
+    ("152", "Rock"), ("153", "Blues"), ("165", "R&B"), ("169", "Soul & Funk"), ("173", "Films/Games"), ("197", "Latin"), ("464", "Metal")
+]
+
+priv fn genre_of(id: str) -> str {
+    if id == "466" { return "Folk" }
+    for g in GENRES { if g.0 == id { return ownplayer.online.genre.tidy(g.1) } }
+    ""
+}
+
+priv fn records(id: str) -> Vec<Record> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let out: Vec<Record> = []
     let at: u64 = 0
     while at < 500 {
         let doc = ownplayer.online.web.json("https://api.deezer.com/artist/$id/albums?limit=100&index=$at")?
@@ -91,15 +121,17 @@ pub fn albums(id: str) -> Vec<ownplayer.online.profile.Release> needs { ownplaye
             let title = ownplayer.online.json.text(n, "data.$i.title")
             if album.is_empty() || title.is_empty() { continue }
             let cover = ownplayer.online.json.text(n, "data.$i.cover_medium")
-            out.push(ownplayer.online.profile.Release {
+            let large = ownplayer.online.json.text(n, "data.$i.cover_xl")
+            let release = ownplayer.online.profile.Release {
                 key: "deezer:$album", title, kind: kind_of(ownplayer.online.json.text(n, "data.$i.record_type")), date: ownplayer.online.json.text(n, "data.$i.release_date")
                 page: "https://www.deezer.com/album/$album", cover: if is_placeholder(cover) { "" } else { cover }
-            })
+            }
+            out.push(Record { release, genre: genre_of(ownplayer.online.json.text(n, "data.$i.genre_id")), cover: if is_placeholder(large) { "" } else { large } })
         }
         at += page
         if page < 100 { break }
     }
-    out.sort_by(|a: ownplayer.online.profile.Release, b: ownplayer.online.profile.Release| -> Ordering { a.date.cmp(b.date) })
+    out.sort_by(|a: Record, b: Record| -> Ordering { a.release.date.cmp(b.release.date) })
     out
 }
 

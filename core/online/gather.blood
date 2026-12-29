@@ -166,9 +166,8 @@ pub fn handful(artists: [ownplayer.online.artists.Artist]) -> Handful needs { ow
     Handful { pages, entries, cut_short: trouble is .Some(_) }
 }
 
-/// The profile of the artist at `i` of a handful, for a pass through the library. MusicBrainz and TheAudioDB are left
-/// out: they allow so few questions that a library would take a quarter of an hour. They are asked when the
-/// artist is opened.
+/// The profile of the artist at `i` of a handful, for a pass through the library. The others are left
+/// out: they allow few questions, and a library has many artists. They are asked when the artist is opened.
 pub fn brief(a: ownplayer.online.artists.Artist, h: Handful, i: u64, short: str) -> Gathered needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
     let trouble: Option<ownplayer.online.web.Unreachable> = .None
     let parts: Vec<ownplayer.online.profile.Part> = []
@@ -183,9 +182,6 @@ pub fn brief(a: ownplayer.online.artists.Artist, h: Handful, i: u64, short: str)
             if w.mbids.len() == 1 { part.mbid = w.mbids[0].clone() }
             parts.push(part)
         }
-    }
-    if hear(mut trouble, try ownplayer.online.deezer.releases(a.lookups), .None) is .Some(d) {
-        parts.push(ownplayer.online.profile.Part { from: .Deezer, page: d.0.clone(), releases: d.1.clone() })
     }
     if parts.is_empty() { if trouble is .Some(e) { fail e.clone() } }
     if !short.is_empty() { parts.push(ownplayer.online.profile.Part { from: .Library, summary: short.clone() }) }

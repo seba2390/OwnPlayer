@@ -1,0 +1,70 @@
+namespace ownplayer.online.doors
+
+const NOW: u64 = 1_800_000_000
+
+test "a site that refuses is left alone, longer each time, and starts afresh after a good while" {
+    let d = Door { site: "a.org" }
+    assert d.enter(.Pass, NOW)
+    d.refuse(NOW)
+    // One that was under way comes back refused too.
+    d.refuse(NOW + 1)
+    assert !d.enter(.Listener, NOW + FIRST_S - 1) && d.enter(.Pass, NOW + FIRST_S)
+    d.refuse(NOW + FIRST_S)
+    assert d.until == NOW + FIRST_S * 3
+    let now = d.until
+    for _ in 0..20 { d.refuse(now); now = d.until }
+    assert d.until - d.last == MOST_S
+    now += FORGOTTEN_S + 1
+    d.refuse(now)
+    assert d.until == now + FIRST_S
+}
+
+test "one file that is refused says little, and three in a row do" {
+    let d = Door { site: DEEZER_FILES }
+    d.refuse(NOW)
+    d.refuse(NOW)
+    assert !d.is_shut(NOW)
+    d.refuse(NOW)
+    assert d.is_shut(NOW)
+}
+
+test "Deezer is only asked so much in an hour and in a day, and the listener goes last without" {
+    let d = Door { site: DEEZER }
+    let asked: u64 = 0
+    while d.enter(.Idle, NOW) { asked += 1 }
+    assert asked == most(.Idle).0 && !d.enter(.Idle, NOW + SPAN_S)
+    assert d.enter(.Pass, NOW) && d.enter(.Listener, NOW)
+    while d.enter(.Pass, NOW) {}
+    assert d.enter(.Listener, NOW)
+    // An hour later there is room again, until the day is full.
+    let now = NOW
+    for _ in 0..20 { now += 3_600 + SPAN_S; while d.enter(.Pass, now) { asked += 1 } }
+    let sum: u64 = 0
+    for a in d.asked { sum += a.n }
+    assert sum <= most(.Pass).1 && d.asked.len() <= A_DAY
+    // Nor does a clock that was set back lock it.
+    assert d.enter(.Idle, NOW - 100 * 86_400)
+    let other = Door { site: "a.org" }
+    for _ in 0..5_000 { assert other.enter(.Idle, NOW) }
+}
+
+test "a refusal is still known after a restart, and holds for Deezer's pictures too" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs } {
+        provide { Doors.Kept("/d") } {
+            assert Doors.enter(DEEZER, .Pass) && Doors.closed().is_empty()
+            Doors.refused(DEEZER)
+        }
+        provide { Doors.Kept("/d") } {
+            assert !Doors.enter(DEEZER, .Listener) && Doors.is_shut(DEEZER) && Doors.is_shut(DEEZER_FILES) && !Doors.enter(DEEZER_FILES, .Pass)
+            assert Doors.enter("itunes.apple.com", .Pass)
+            let all = Doors.closed()
+            assert all.len() == 1 && all[0].site == DEEZER
+        }
+        std.sys.Fs.write("/d/$FILE", std.bytes.of_str("not JSON"))?
+        provide { Doors.Kept("/d") } { assert Doors.enter(DEEZER, .Pass) }
+    }
+}
+
+test "Deezer goes by two names" {
+    assert site_of("api.deezer.com") == DEEZER && site_of("e-cdns-images.dzcdn.net") == DEEZER_FILES && site_of("notdeezer.com") == "notdeezer.com"
+}

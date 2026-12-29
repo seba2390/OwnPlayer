@@ -331,7 +331,7 @@ priv fn look_up_albums(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, new
     step(.Facts, p.facts.len(), p.facts.len(), TOGETHER, halt, orders, news) { i =>
         let j = p.facts[i].clone()
         if !halt.begin(.Facts, j.key, j.album.name, orders, news) { return }
-        let r: Got<ownplayer.online.albums.Facts> = match try ownplayer.online.albums.facts(j.album, j.genre) {
+        let r: Got<ownplayer.online.albums.Facts> = match try ownplayer.online.albums.facts(j.album, j.genre, i) {
             .Ok(f) => {
                 std.sync.Mutex.with(seen) { mut all: Map<str, Vec<str>> => let _ = all.insert(j.key.clone(), f.covers.clone()) }
                 if f.genre.is_empty() && f.year == 0 { .Nothing } else { .Found { it: f } }
@@ -357,14 +357,29 @@ priv fn look_up_albums(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, new
         halt.over(.Covers, j.key, !bad, news)
     }
     let _ = std.sync.Mutex.into_inner(move seen)
-    step(.Fixes, p.checks.len(), p.checks.len(), TOGETHER, halt, orders, news) { i =>
-        let s = p.checks[i].clone()
-        if !halt.begin(.Fixes, s.id, s.song.title, orders, news) { return }
-        let r: Got<Vec<ownplayer.online.fixes.Fix>> = match try ownplayer.online.fixes.check(s.song) { .Ok(all) => if all.is_empty() { .Nothing } else { .Found { it: all } }, .Err(_) => .Unasked }
-        let bad = is_unasked(r)
-        halt.tell(news, .Fixed { id: s.id.clone(), fixes: r })
-        halt.over(.Fixes, s.id, !bad, news)
+    let few = ownplayer.online.first.SONGS
+    step(.Fixes, (p.checks.len() + few - 1) / few, p.checks.len(), TOGETHER, halt, orders, news) { n =>
+        let some = p.checks[n * few..std.num.min((n + 1) * few, p.checks.len())]
+        if halt.failed(.Fixes) >= PATIENCE || !halt.lets(.Fixes, orders, news) { return }
+        halt.tell(news, .Begun { step: .Fixes, id: "", name: some[0].song.title.clone() })
+        let doubts = try ownplayer.online.fixes.doubtful([s.song.clone() for s in some])
+        halt.tell(news, .Over { step: .Fixes, id: "" })
+        for i in 0..some.len() {
+            let s = some[i].clone()
+            if !halt.begin(.Fixes, s.id, s.song.title, orders, news) { return }
+            let r = checked(s.song, if doubts is .Ok(all) { .Some(all[i]) } else { .None })
+            let bad = is_unasked(r)
+            halt.tell(news, .Fixed { id: s.id.clone(), fixes: r })
+            halt.over(.Fixes, s.id, !bad, news)
+        }
     }
+}
+
+/// What is wrong with a song. `doubt` says whether it may be misspelled, if anyone could say.
+priv fn checked(s: ownplayer.online.lyrics.Song, doubt: Option<bool>) -> Got<Vec<ownplayer.online.fixes.Fix>> needs { std.sys.Clock, ownplayer.online.web.Web } {
+    let .Some(may_be) = doubt else { return .Unasked }
+    if !may_be { return .Nothing }
+    match try ownplayer.online.fixes.check(s) { .Ok(all) => if all.is_empty() { .Nothing } else { .Found { it: all } }, .Err(_) => .Unasked }
 }
 
 // The years that albums and songs first came out in

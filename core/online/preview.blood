@@ -97,7 +97,7 @@ const MOST_BYTES: u64 = 4_000_000
 /// Fetches a clip into `folder` and gets it ready to play. It takes the place of the one before.
 pub fn fetch(o: Of, folder: str) -> Option<(Clip, ownplayer.tape.Tape)> needs { ownplayer.online.web.Web, std.sys.Clock, std.sys.Fs, ownplayer.media.Foreign } fails { ownplayer.online.web.Unreachable, ownplayer.media.Error } {
     let .Some(c) = find(o)? else { return .None }
-    let got = ownplayer.online.web.Web.get(ownplayer.online.web.Ask { url: c.sound.clone(), timeout_ms: 15_000, urgent: true })?
+    let got = ownplayer.online.web.Web.get(ownplayer.online.web.Ask { url: c.sound.clone(), timeout_ms: 15_000, urgent: true, file: true })?
     if got.status != 200 || got.body.is_empty() || got.body.len() > MOST_BYTES { return .None }
     let path = std.path.join(folder, "preview.mp3")
     try { std.sys.Fs.make_dir_all(folder)?; std.sys.Fs.write(path, got.body)? } catch { e => fail ownplayer.media.Error.Unreadable { detail: "$e" } }

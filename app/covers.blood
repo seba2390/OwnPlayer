@@ -1,5 +1,6 @@
-/// The pictures the window holds. Drawing says which ones it wants, and between frames `hang` fetches
-/// those and lets go of the ones not seen for longest.
+/// The pictures the window holds. Drawing says which ones it wants, and between frames `hang` puts those up and lets
+/// go of the ones not seen for longest. `held` has a small copy of every cover and photo, so that they are up before
+/// a page's first frame; only what has no copy yet is made in the background.
 namespace ownplayer.app
 
 /// Pixels across, for covers in lists and shelves and for the full-screen player.
@@ -8,24 +9,57 @@ const LARGE_PX: u32 = 1120
 /// And for the pictures on genre cards.
 const GENRE_PX: u32 = 560
 
-/// Pictures kept, seen or not. The window can hold 256 at most.
-const KEEP: u64 = 180
+/// Pictures kept, seen or not. The window can hold 256 at most. Any other is back at once from its small copy.
+const KEEP: u64 = 120
 const MOST: u64 = 250
 
 /// Which sizes of a picture the last frame drew.
 const DREW_SMALL: u32 = 1
 const DREW_LARGE: u32 = 2
 
+/// How long the window may be kept waiting for small copies to be unpacked: for the first frame of a page, and while
+/// one is scrolled. What is left follows in the next frame.
+const FIRST_NS: u64 = 30_000_000
+const NEXT_NS: u64 = 8_000_000
+/// Copies unpacked side by side before the clock is looked at again.
+const TOGETHER: u64 = 8
+
 @derive(Copy)
 priv struct Hung { image: ui.ImageId, seen: u64, tone: u32 = 0 }
+
+/// A small copy, and when it was last put up.
+struct SmallCopy { thumb: ownplayer.thumbs.Thumb, seen: u64 }
+
+/// What a page shows. When this changes, the next frame is another page.
+@derive(Eq)
+priv struct View { at: Place, tiles: bool, sort: Sort, albums: AlbumSort }
 
 pub struct Covers {
     /// By name; no image means that there is no picture to be had.
     hung: Map<str, Hung> = Map.new()
     asked: Set<str> = Set.new()
+    /// The small copies, by the same names.
+    held: Map<str, SmallCopy> = Map.new()
+    held_bytes: u64 = 0
+    /// Whether those from last time are still being read.
+    pub loading: bool = false
+    /// Goes through the library for copies that are missing or out of date. See `App.tend_covers`.
+    round: Round = Round {}
+    /// Goes up when everything is taken down, so that what comes from before then isn't put up.
+    epoch: u64 = 0
+    /// What the last frame showed.
+    view: Option<View> = .None
+    /// The next frame may want other pictures than the last one did.
+    soon: bool = false
+    /// The window should look again right after its next frame, rather than at the next tick.
+    pub hurry: bool = false
+    /// More is on screen than the window can hold.
+    crowded: bool = false
+    /// How many were drawn since the last look, so that those at the top come first.
+    count: Vec<std.sync.Atomic<u32>> = Vec.zeroed_atomic_u32(1)
     /// What was drawn: a slot for each album, then for each artist, then for each song, then for each
-    /// genre. Atomic because
-    /// drawing only borrows the app.
+    /// genre. The sizes are in the lowest two bits, and above them its turn. Atomic because drawing only borrows
+    /// the app.
     drawn: Vec<std.sync.Atomic<u32>> = []
     turn: u64 = 0
     /// Names of stored pictures that a page can draw with `App.stored_picture`, and where each is among them.
@@ -42,10 +76,12 @@ const STORED: u64 = 1_000
 
 /// What the pictures are of.
 @derive(Copy)
-priv enum Subject { Album { at: u64 }, Artist { at: u64 }, Song { at: u64 }, Genre { at: u64 }, Release { at: u64 }, Stored { at: u64 } }
+enum Subject { Album { at: u64 }, Artist { at: u64 }, Song { at: u64 }, Genre { at: u64 }, Release { at: u64 }, Stored { at: u64 } }
 
 /// Makes room to note what is drawn. Runs whenever the library's groups change.
 fn App.frame_covers(mut a: App) {
+    a.covers.round.at = 0
+    a.covers.round.over = false
     a.covers.drawn = Vec.zeroed_atomic_u32(a.albums.len() + a.artists.len() + a.tracks.len() + a.genres.len() + RELEASES + STORED)
     // They say which of the library's albums they are.
     a.story.forget()
@@ -116,7 +152,9 @@ fn App.stored_picture(a: App, name: str) -> ui.ImageId {
 priv fn App.hung_as(a: App, of: Subject, large: bool) -> ui.ImageId {
     let slot = a.slot(of)
     if slot < a.covers.drawn.len() {
-        let _ = a.covers.drawn[slot].fetch_or(if large { DREW_LARGE } else { DREW_SMALL }, .Relaxed)
+        let size = if large { DREW_LARGE } else { DREW_SMALL }
+        if a.covers.drawn[slot].load(.Relaxed) == 0 { a.covers.drawn[slot].store(a.covers.count[0].fetch_add(1, .Relaxed) << 2, .Relaxed) }
+        let _ = a.covers.drawn[slot].fetch_or(size, .Relaxed)
     }
     let key = a.cover_key(of)
     if large { if (try a.covers.hung.get(large_name(key))) is .Ok(h) { if !h.image.is_none() { return h.image } } }
@@ -136,14 +174,14 @@ priv fn App.slot(a: App, of: Subject) -> u64 {
     }
 }
 
-priv fn App.subject(a: App, slot: u64) -> Subject {
+fn App.subject(a: App, slot: u64) -> Subject {
     let (albums, artists) = (a.albums.len(), a.artists.len())
     let stored = albums + artists + a.tracks.len() + a.genres.len() + RELEASES
     if slot >= stored { return .Stored { at: slot - stored } }
     if slot < albums { .Album { at: slot } } else if slot < albums + artists { .Artist { at: slot - albums } } else if slot < albums + artists + a.tracks.len() { .Song { at: slot - albums - artists } } else if slot < albums + artists + a.tracks.len() + a.genres.len() { .Genre { at: slot - albums - artists - a.tracks.len() } } else { .Release { at: slot - albums - artists - a.tracks.len() - a.genres.len() } }
 }
 
-priv fn App.cover_key(a: App, of: Subject) -> str {
+fn App.cover_key(a: App, of: Subject) -> str {
     match of {
         .Album { at } => "album:${a.albums[at].key}"
         .Artist { at } => "artist:${a.artists[at].key}"
@@ -193,6 +231,10 @@ fn App.picture_came(mut a: App, name: str) {
 
 /// Looks again for a picture that wasn't there, because now it may be.
 pub fn App.forget_cover(mut a: App, key: str) {
+    a.covers.let_go(key)
+    let _ = a.covers.round.done.remove(key)
+    a.covers.round.at = 0
+    a.covers.round.over = false
     for name in [key.clone(), large_name(key)] {
         if (try a.covers.hung.get(name)) is .Ok(h) { if h.image.is_none() { let _ = a.covers.hung.remove(name) } }
     }
@@ -201,44 +243,149 @@ pub fn App.forget_cover(mut a: App, key: str) {
 /// Looks for every picture anew, because those from the web are gone. Until then the ones on screen stay up.
 fn App.take_down_covers(mut a: App) { a.covers.down = true }
 
-/// Runs between frames: asks for what was drawn without a picture, and hangs the pictures that came.
-pub fn App.hang(mut a: App, mut w: ui.Window, jobs: std.sync.Channel<ownplayer.artwork.Job>, made: std.sync.Channel<ownplayer.artwork.Made>) needs { ui.WindowHost, sql.Db } {
+/// Runs between frames: puts up what was drawn without a picture, or asks for it, and hangs the pictures that came.
+/// True when the window has to be drawn again.
+pub fn App.hang(mut a: App, mut w: ui.Window, jobs: std.sync.Channel<ownplayer.artwork.Job>, made: std.sync.Channel<ownplayer.artwork.Made>) -> bool needs { ui.WindowHost, sql.Db, std.tasks.Tasks } {
+    let changed = false
     if a.covers.down {
         a.covers.down = false
         for (_, h) in a.covers.hung.entries() { if !h.image.is_none() { w.release_image(h.image) } }
         a.covers.hung = Map.new()
+        a.covers.asked = Set.new()
+        a.covers.held = Map.new()
+        a.covers.held_bytes = 0
+        a.covers.round = Round {}
+        a.covers.epoch += 1
+        let _ = jobs.send(ownplayer.artwork.Job { key: "", edge: 0, care: .Tidy, epoch: a.covers.epoch })
         a.awake = AWAKE
     }
     a.covers.turn += 1
+    while move made.try_recv() is .Ok(m) { if m.epoch == a.covers.epoch && a.hang_made(move m, mut w) { changed = true } }
+    let fresh = a.look_ahead()
+    if a.put_up(if fresh { FIRST_NS } else { NEXT_NS }, mut w, jobs) { changed = true; a.covers.soon = true }
+    a.covers.hurry = a.covers.soon
+    a.covers.soon = false
+    a.tend_covers(jobs)
+    changed
+}
+
+/// Takes in what the painter made. True when it changes what is on screen.
+priv fn App.hang_made(mut a: App, move m: ownplayer.artwork.Made, mut w: ui.Window) -> bool needs { ui.WindowHost } {
     let turn = a.covers.turn
-    for slot in 0..a.covers.drawn.len() {
-        if a.covers.drawn[slot].load(.Relaxed) == 0 { continue }
-        let sizes = a.covers.drawn[slot].swap(0, .Relaxed)
+    if move m.loaded is .Some(all) {
+        a.covers.loading = false
+        for (key, thumb) in move all { if !a.covers.held.contains(key) { a.covers.hold(key, move thumb, 0, true) } }
+        return false
+    }
+    if m.later {
+        a.covers.round.out = a.covers.round.out.saturating_sub(1)
+        if m.same || m.key.is_empty() { return false }
+        // Nothing was there, and still isn't. Knowing that saves looking once it is drawn.
+        if m.thumb is .None && !a.covers.held.contains(m.key) {
+            if !a.covers.hung.contains(m.key) { let _ = a.covers.hung.insert(m.key.clone(), Hung { image: ui.ImageId.none(), seen: turn }) }
+            return false
+        }
+        let old = (try a.covers.hung.get(m.key)).ok()
+        let picture: Option<image.Image> = .None
+        if old is .Some(_) && m.thumb is .Some(t) { picture = ownplayer.thumbs.unpack(t) }
+        a.covers.let_go(m.key)
+        if move m.thumb is .Some(t) { a.covers.hold(m.key, move t, 0, true) }
+        let .Some(h) = old else { return false }
+        if picture is .Some(p) && !h.image.is_none() {
+            let image = w.replace_image(h.image, p.pixels, p.w.to_u64(), p.h.to_u64())
+            let _ = a.covers.hung.insert(m.key.clone(), Hung { image, seen: h.seen, tone: tone_of(p.pixels) })
+        } else {
+            if !h.image.is_none() { w.release_image(h.image) }
+            let _ = a.covers.hung.remove(m.key)
+        }
+        return true
+    }
+    let _ = a.covers.asked.remove(m.key)
+    if move m.thumb is .Some(t) { a.covers.hold(m.key, move t, turn, false) }
+    if m.picture is .Some(p) { return a.covers.put(m.key, p, mut w) }
+    let _ = a.covers.hung.insert(m.key.clone(), Hung { image: ui.ImageId.none(), seen: turn })
+    false
+}
+
+/// Draws a page that was just opened where nobody sees it, to learn which pictures its first frame wants. True when
+/// it did.
+priv fn App.look_ahead(mut a: App) -> bool {
+    let view = View { at: Place { page: a.at.page, open: a.at.open.clone(), query: a.query.clone() }, tiles: a.tiles, sort: a.sort, albums: a.album_sort }
+    if a.covers.view is .Some(v) && v == view { return false }
+    a.covers.view = .Some(move view)
+    // The map shows covers only from close by.
+    if a.at.page is .Map { return false }
+    let scrolls = a.scrolls.noted.get()
+    let unseen = ui.Scene.open<Msg>(64, a.w, a.h)
+    let shell = ui.FakeShell {}
+    let _ = unseen.step_with(a, mut shell, ui.OutlineText {}, draw)
+    a.scrolls.noted.set(scrolls)
+    true
+}
+
+/// Puts up the small copies of what was drawn, for `time` at most, and asks for the rest. True when any went up or
+/// are still to come.
+priv fn App.put_up(mut a: App, time: u64, mut w: ui.Window, jobs: std.sync.Channel<ownplayer.artwork.Job>) -> bool needs { ui.WindowHost, sql.Db, std.tasks.Tasks } {
+    let turn = a.covers.turn
+    a.covers.crowded = false
+    let drawn: Vec<(u32, u64)> = []
+    for slot in 0..a.covers.drawn.len() { if a.covers.drawn[slot].load(.Relaxed) != 0 { drawn.push((a.covers.drawn[slot].swap(0, .Relaxed), slot)) } }
+    a.covers.count[0].store(0, .Relaxed)
+    drawn.sort_by(|x: (u32, u64), y: (u32, u64)| -> Ordering { x.0.cmp(y.0) })
+    let ready: Vec<str> = []
+    let asks: Vec<ownplayer.artwork.Job> = []
+    for (note, slot) in drawn {
         let of = a.subject(slot)
         // Another artist was opened since.
         if of is .Release { at } && at >= a.story.records.len() { continue }
         let key = a.cover_key(of)
-        for (bit, edge, name) in [(DREW_SMALL, SMALL_PX, key.clone()), (DREW_LARGE, LARGE_PX, large_name(key))] {
-            if sizes & bit == 0 { continue }
+        for (bit, name) in [(DREW_SMALL, key.clone()), (DREW_LARGE, large_name(key))] {
+            if note & bit == 0 { continue }
             if (try a.covers.hung.get(name)) is .Ok(h) { let _ = a.covers.hung.insert(name.clone(), Hung { seen: turn, ..h }); continue }
-            if !a.covers.asked.insert(name.clone()) { continue }
-            if of is .Genre { at } {
-                let (p, color) = ownplayer.genres.picture_for(a.genres[at].title)
-                let _ = jobs.send(ownplayer.artwork.Job { key: name.clone(), shapes: p.shapes, color, edge: GENRE_PX })
-            } else { let _ = jobs.send(ownplayer.artwork.Job { key: name.clone(), paths: a.carriers(of), bytes: a.found_online(of), edge }) }
+            if a.covers.asked.contains(name) { continue }
+            if bit == DREW_SMALL && a.covers.has_copy(name) { ready.push(name.clone()); continue }
+            let job = a.job_for(of)
+            // An artist without a photo. One that comes later says so.
+            if job.paths.is_empty() && job.bytes.is_empty() && job.shapes.is_empty() {
+                let _ = a.covers.hung.insert(name.clone(), Hung { image: ui.ImageId.none(), seen: turn })
+                continue
+            }
+            let _ = a.covers.asked.insert(name.clone())
+            if bit == DREW_LARGE { job.key = name.clone(); job.edge = LARGE_PX; job.care = .Forget }
+            asks.push(move job)
         }
     }
-    while move made.try_recv() is .Ok(m) {
-        let _ = a.covers.asked.remove(m.key)
-        let image = ui.ImageId.none()
-        let tone: u32 = 0
-        if m.picture is .Some(p) {
-            if !a.covers.make_room(mut w) { continue }
-            image = w.upload_image(p.pixels, p.w.to_u64(), p.h.to_u64())
-            tone = tone_of(p.pixels)
+    // The painter begins with the last.
+    while move (try asks.pop()) is .Ok(job) { let _ = jobs.send(move job) }
+    if ready.is_empty() { return false }
+    let from = std.perf.now_ns()
+    let at: u64 = 0
+    while at < ready.len() && (at == 0 || std.perf.now_ns() - from < time) {
+        let some = ready.view_of()[at..std.num.min(at + TOGETHER, ready.len())]
+        let copies: Vec<ownplayer.thumbs.Thumb> = []
+        for name in some { if move a.covers.held.remove(name) is .Some(h) { copies.push(move h.thumb) } }
+        let pictures = std.tasks.par_map(copies.view_of(), |t: ownplayer.thumbs.Thumb| -> Option<image.Image> { ownplayer.thumbs.unpack(t) })
+        let k: u64 = 0
+        for thumb in move copies {
+            let name = some[k]
+            // A copy that can't be read is made anew.
+            if pictures[k] is .Some(p) {
+                let _ = a.covers.held.insert(name.clone(), SmallCopy { thumb: move thumb, seen: turn })
+                if !a.covers.put(name, p, mut w) { return at > 0 || k > 0 }
+            } else { a.covers.held_bytes -= thumb.data.len() }
+            k += 1
         }
-        let _ = a.covers.hung.insert(m.key.clone(), Hung { image, seen: turn, tone })
+        at += TOGETHER
     }
+    true
+}
+
+/// Hands a finished picture to the window. False when there is no room for it.
+priv fn Covers.put(mut c: Covers, name: str, p: image.Image, mut w: ui.Window) -> bool needs { ui.WindowHost } {
+    if !c.make_room(mut w) { c.crowded = true; return false }
+    let image = w.upload_image(p.pixels, p.w.to_u64(), p.h.to_u64())
+    let _ = c.hung.insert(name.clone(), Hung { image, seen: c.turn, tone: tone_of(p.pixels) })
+    true
 }
 
 /// Lets go of the picture not seen for longest once there are many. False when all of them are on screen.
@@ -258,4 +405,112 @@ priv fn Covers.make_room(mut c: Covers, mut w: ui.Window) -> bool needs { ui.Win
         return true
     }
     count < MOST
+}
+
+// Small copies
+
+/// A way through the library, some at a time.
+priv struct Round {
+    /// The place of the next, as in `drawn`.
+    at: u64 = 0
+    /// How many the painter has yet to answer.
+    out: u64 = 0
+    over: bool = false
+    /// Whose copies were looked after, or needn't be.
+    done: Set<str> = Set.new()
+    /// Whether the copies of what has left the library were thrown away.
+    tidied: bool = false
+}
+
+/// Jobs for the painter at once, and places looked at.
+const ROUND_JOBS: u64 = 32
+const ROUND_LOOKS: u64 = 400
+
+/// Whether pictures for the screen are on their way.
+fn Covers.is_awaited(c: Covers) -> bool { !c.asked.is_empty() && !c.crowded }
+fn Covers.is_busy(c: Covers) -> bool { !c.asked.is_empty() || c.loading || c.round.out > 0 }
+
+/// Whether there is a small copy in memory.
+fn Covers.has_copy(c: Covers, name: str) -> bool { if c.held.get_view(name) is .Some(h) { !h.thumb.data.is_empty() } else { false } }
+
+/// Keeps a small copy. When memory is full, one that `can_wait` stays on disk, and others take the place of those
+/// not put up for longest.
+fn Covers.hold(mut c: Covers, name: str, move thumb: ownplayer.thumbs.Thumb, seen: u64, can_wait: bool) {
+    c.let_go(name)
+    if can_wait && c.held_bytes + thumb.data.len() > ownplayer.thumbs.HELD { thumb.data = [] }
+    c.held_bytes += thumb.data.len()
+    let _ = c.held.insert(name.clone(), SmallCopy { thumb: move thumb, seen })
+    if c.held_bytes <= ownplayer.thumbs.HELD { return }
+    let all: Vec<(u64, str)> = []
+    for (key, h) in c.held.entries() { if !h.thumb.data.is_empty() && key != name { all.push((h.seen, key.clone())) } }
+    all.sort_by(|x: (u64, str), y: (u64, str)| -> Ordering { x.0.cmp(y.0) })
+    for (_, key) in all {
+        // Some room for the next ones, so that this isn't done for each.
+        if c.held_bytes <= ownplayer.thumbs.HELD / 10 * 9 { break }
+        if move c.held.remove(key) is .Some(h) {
+            c.held_bytes -= h.thumb.data.len()
+            let _ = c.held.insert(key.clone(), SmallCopy { thumb: ownplayer.thumbs.Thumb { print: h.thumb.print.clone(), data: [] }, seen: h.seen })
+        }
+    }
+}
+
+priv fn Covers.let_go(mut c: Covers, name: str) { if move c.held.remove(name) is .Some(h) { c.held_bytes -= h.thumb.data.len() } }
+
+/// What the copy of a picture that isn't in music files is marked with, or "" for one that is, if anywhere.
+priv fn App.print_for(a: App, of: Subject) -> str needs { sql.Db } {
+    if of is .Genre { at } { let (p, color) = ownplayer.genres.picture_for(a.genres[at].title); return "drawn ${p.shapes.len()} $color" }
+    let name = a.stored_name(of)
+    if !a.online.pictures.contains(name) { return "" }
+    "web ${ownplayer.online.store.picture_date(name) ?? 0}"
+}
+
+/// The work of making a picture the size it has in lists.
+priv fn App.job_for(a: App, of: Subject) -> ownplayer.artwork.Job needs { sql.Db } {
+    let job = ownplayer.artwork.Job { key: a.cover_key(of), edge: SMALL_PX, care: .Use, print: a.print_for(of), epoch: a.covers.epoch }
+    if of is .Genre { at } {
+        let (p, color) = ownplayer.genres.picture_for(a.genres[at].title)
+        job.shapes = p.shapes.clone()
+        job.color = color
+        job.edge = GENRE_PX
+        return job
+    }
+    job.paths = a.carriers(of)
+    job.bytes = a.found_online(of)
+    if job.bytes.is_empty() { job.print = "" }
+    job
+}
+
+/// Sees to it, while nothing on screen waits, that every cover and photo has a small copy that is up to date.
+priv fn App.tend_covers(mut a: App, jobs: std.sync.Channel<ownplayer.artwork.Job>) needs { sql.Db } {
+    if a.covers.round.over || a.covers.round.out > 0 || a.covers.loading || !a.covers.asked.is_empty() || a.scanning is .Some(_) { return }
+    let end = a.albums.len() + a.artists.len() + a.tracks.len() + a.genres.len()
+    let looks: u64 = 0
+    while a.covers.round.at < end + RELEASES + a.covers.stored.len() {
+        if a.covers.round.out >= ROUND_JOBS || looks >= ROUND_LOOKS { return }
+        let of = a.subject(a.covers.round.at)
+        a.covers.round.at = if of is .Release { .. } { end + RELEASES } else { a.covers.round.at + 1 }
+        if of is .Release { .. } { continue }
+        // Songs on an album show its cover.
+        if of is .Song { at } && a.tracks[at].album != ownplayer.track.UNKNOWN_ALBUM { continue }
+        let key = a.cover_key(of)
+        if a.covers.round.done.contains(key) { continue }
+        looks += 1
+        let print = a.print_for(of)
+        if print.is_empty() && a.carriers(of).is_empty() { continue }
+        let _ = a.covers.round.done.insert(key.clone())
+        let known = if a.covers.held.get_view(key) is .Some(h) { h.thumb.print.clone() } else { "" }
+        if !print.is_empty() && known == print { continue }
+        let job = a.job_for(of)
+        job.care = .Check { known }
+        job.later = true
+        a.covers.round.out += 1
+        let _ = jobs.send(move job)
+    }
+    a.covers.round.over = true
+    if a.covers.round.tidied || a.tracks.is_empty() { return }
+    a.covers.round.tidied = true
+    let keys = [k.clone() for k in a.covers.round.done.items_view()]
+    for k in a.online.pictures.items_view() { keys.push(k.clone()); keys.push("stored:$k") }
+    a.covers.round.out += 1
+    let _ = jobs.send(ownplayer.artwork.Job { key: "", edge: 0, care: .Tidy, later: true, keys, epoch: a.covers.epoch })
 }

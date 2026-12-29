@@ -36,7 +36,7 @@ pub fn main() -> u8 {
                         provide { ownplayer.folders.FolderPicker.Dialog, std.sys.Host, http.DnsLookup } {
                             provide { http.Client.Live } { provide { http.Client.Redirects(http.RedirectConfig {}) } { provide { http.Client.Decompress(ownplayer.online.web.MAX_BYTES) } {
                                 provide { ownplayer.online.web.OldTls.Curl } { provide { ownplayer.online.web.Web.Http } { provide { ownplayer.online.doors.Doors.Kept(data) } { provide { ownplayer.online.web.Web.Paced } {
-                                    provide { ownplayer.online.web.Web.Kept(std.path.join(cache, "answers")) } { window(o, data)? }
+                                    provide { ownplayer.online.web.Web.Kept(std.path.join(cache, "answers")) } { window(o, data, cache)? }
                                 } } } }
                             } } }
                         }
@@ -99,13 +99,18 @@ fn play_one(file: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, o
     }
 }
 
-fn window(o: Options, home: str) -> u8 needs {
-    sql.Db, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks
+/// How much of the library file is kept in memory between questions.
+const PAGES_KB: u64 = 8_000
+
+fn window(o: Options, home: str, cache: str) -> u8 needs {
+    sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks
     ownplayer.media.Foreign, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ui.WindowHost, ui.desktop.Host
     ownplayer.online.web.Web, ownplayer.online.doors.Doors, std.sys.Env, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System
     ownplayer.listener.Listener, ownplayer.timing.download.Unpacker
 } fails { sql.Error } {
     let began = std.sys.Clock.now()
+    // Otherwise every photo that is read out of the library stays in memory.
+    sql.sqlite.Sqlite.pragma_exec("cache_size = -$PAGES_KB")?
     let app = ownplayer.app.App.open()?
     app.home = home.clone()
     let _ = app.sit_on(ownplayer.system.System.language(), ownplayer.system.System.dark())
@@ -130,6 +135,7 @@ fn window(o: Options, home: str) -> u8 needs {
     let orders = std.sync.Channel.new<ownplayer.online.worker.Order>(0)
     let wanted = std.sync.Channel.new<ownplayer.artwork.Job>(0)
     let made = std.sync.Channel.new<ownplayer.artwork.Made>(0)
+    let pictures = std.path.join(cache, "pictures")
     // Arranging the map mustn't wait for a song to be heard, so it has its own worker.
     let hear = std.sync.Channel.new<ownplayer.listen.Job>(0)
     let arrange = std.sync.Channel.new<ownplayer.listen.Job>(0)
@@ -139,7 +145,9 @@ fn window(o: Options, home: str) -> u8 needs {
         let scanning = fork { ownplayer.worker.scanner(scan, news) }
         let answering = fork { ownplayer.online.worker.answer(quick, news) }
         let filling = fork { ownplayer.online.worker.library(passes, orders, news) }
-        let painting = fork { ownplayer.artwork.painter(wanted, made) }
+        app.covers.loading = true
+        let loading = fork { ownplayer.artwork.loader(pictures, made) }
+        let painting = fork { ownplayer.artwork.painter(pictures, wanted, made) }
         let hearing: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for _ in 0..app.map.ears { hearing.push(fork { ownplayer.listen.worker(hear, news) }) }
         let arranging = fork { ownplayer.listen.worker(arrange, news) }
@@ -160,6 +168,7 @@ fn window(o: Options, home: str) -> u8 needs {
         std.tasks.Task.join_ok(move scanning)
         std.tasks.Task.join_ok(move answering)
         std.tasks.Task.join_ok(move filling)
+        std.tasks.Task.join_ok(move loading)
         std.tasks.Task.join_ok(move painting)
         std.tasks.Task.join_ok(move arranging)
         for t in move hearing { std.tasks.Task.join_ok(move t) }
@@ -299,7 +308,7 @@ fn run(
     suggest: std.sync.Channel<ownplayer.online.suggest.Job>,
     wanted: std.sync.Channel<ownplayer.artwork.Job>,
     made: std.sync.Channel<ownplayer.artwork.Made>,
-) needs { ownplayer.online.doors.Doors, ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System } {
+) needs { ownplayer.online.doors.Doors, ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System, std.tasks.Tasks } {
     let r = ui.app.Runner.open<Win, ownplayer.app.Msg>()
     defer r.close()
     let asked = std.sys.Clock.now()
@@ -344,7 +353,10 @@ fn run(
             if app.sit_on(ownplayer.system.System.language(), ownplayer.system.System.dark()) { r.invalidate(.Main) }
         }
         if ownplayer.pinch.Pinch.take() is .Some(p) { if app.pinch(p) { r.invalidate(.Main) } }
-        let _ = r.with_window(.Main, |mut w: ui.Window| { app.hang(mut w, wanted, made) })
+        let hung = false
+        let _ = r.with_window(.Main, |mut w: ui.Window| { hung = app.hang(mut w, wanted, made) })
+        if hung { r.invalidate(.Main) }
+        if app.covers.hurry { r.wake_now() }
         measure_scrolls(mut app, mut r)
     }
 }

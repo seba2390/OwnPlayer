@@ -41,7 +41,7 @@ test "the painter answers every job, the newest first" {
         let _ = jobs.send(Job { key: "new", bytes: picture, edge: 8 })
         let got: Vec<(str, bool)> = []
         scope {
-            let work = fork { painter(jobs, made) }
+            let work = fork { painter("/pictures", jobs, made) }
             for _ in 0..2u64 { if move (try made.recv()) is .Ok(m) { got.push((m.key.clone(), m.picture is .Some(_))) } }
             jobs.close()
             std.tasks.Task.join_ok(move work)
@@ -49,5 +49,43 @@ test "the painter answers every job, the newest first" {
         assert got == [("new", true), ("old", false)]
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move made)
+    }
+}
+
+/// What the painter answers to one job.
+priv fn answer(move job: Job) -> Made needs { std.sys.Fs, std.tasks.Tasks } {
+    let jobs = std.sync.Channel.new<Job>(0)
+    let made = std.sync.Channel.new<Made>(0)
+    let out = Made { key: "nothing" }
+    let _ = jobs.send(move job)
+    scope {
+        let work = fork { painter("/pictures", jobs, made) }
+        if move (try made.recv()) is .Ok(m) { out = move m }
+        jobs.close()
+        std.tasks.Task.join_ok(move work)
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move made)
+    out
+}
+
+test "a small copy is made once, and anew when the cover beside the songs changes" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/m")?
+        std.sys.write_text("/m/a.mp3", "no tags")?
+        std.sys.Fs.write("/m/cover.png", png(40, 40, 40)?)?
+        let first = answer(Job { key: "k", paths: ["/m/a.mp3"], edge: 16, care: .Use })
+        let .Some(t) = first.thumb else { assert false; return }
+        assert first.picture is .Some(p) && p.w == 16
+        assert answer(Job { key: "k", paths: ["/m/a.mp3"], edge: 16, care: .Check { known: t.print.clone() }, later: true }).same
+        // Nobody told it which copy is there, so it looks.
+        assert answer(Job { key: "k", paths: ["/m/a.mp3"], edge: 16, care: .Check { known: "" }, later: true }).thumb == .Some(t.clone())
+        std.sys.Fs.write("/m/cover.png", png(50, 50, 0)?)?
+        let anew = answer(Job { key: "k", paths: ["/m/a.mp3"], edge: 16, care: .Check { known: t.print.clone() }, later: true })
+        assert !anew.same && anew.picture is .None && anew.thumb is .Some(n) && n.print != t.print
+        // A disk that isn't there leaves the picture.
+        assert answer(Job { key: "k", paths: ["/gone/a.mp3"], edge: 16, care: .Check { known: "x" }, later: true }).same
+        let _ = answer(Job { key: "", edge: 0, care: .Tidy })
+        assert ownplayer.thumbs.load("/pictures", "k") is .None
     }
 }

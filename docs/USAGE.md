@@ -47,6 +47,7 @@ ownplayer --measure           # how long opening, searching and starting a song 
 ## Files
 
 The library is `ownplayer-blood/library.db` in your configuration folder (`~/.config` on macOS and
-Linux), and decoded copies go in `ownplayer-blood` in your cache folder (`~/.cache`). `--data DIR`
+Linux), and decoded copies and small copies of covers and photos go in `ownplayer-blood` in your
+cache folder (`~/.cache`), where they can be thrown away at any time. `--data DIR`
 keeps both in `DIR` instead. `OWNPLAYER_FFMPEG_PATH` and `OWNPLAYER_FFPROBE_PATH` choose another
 ffmpeg, and `OWNPLAYER_MODEL` another place for the sound map's model.

@@ -13,6 +13,7 @@ pub fn App.on(
     news: std.sync.Channel<ownplayer.worker.News>,
 ) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
     a.awake = if msg is .Tick { a.awake.saturating_sub(1) } else { AWAKE }
+    if !(msg is .Tick) { a.covers.soon = true }
     // Whatever else is done, the menu is done with.
     if a.menu is .Some(_) && !(msg is .Tick || msg is .Menu { .. }) { a.menu = .None }
     let quiets = is_louder(msg)

@@ -343,16 +343,21 @@ const COVER_NAMES: [str; 6] = ["cover", "folder", "front", "album", "artwork", "
 /// The picture kept in the song's folder, as "cover.jpg" and the like.
 pub fn folder_picture(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
     let dir = (std.path.parent(path) ?? "")
-    let .Ok(entries) = try std.sys.Fs.list(dir) else { return .None }
-    for name in COVER_NAMES { for ext in ["jpg", "jpeg", "png", "webp"] {
-        for e in entries {
-            if e.name.eq_ignore_ascii_case("$name.$ext") {
-                let data = std.sys.Fs.read(std.path.join(dir, e.name)) ?? []
-                if data.len() >= 100 { return .Some(data) }
-            }
-        }
-    } }
+    for name in picture_files(dir) {
+        let data = std.sys.Fs.read(std.path.join(dir, name)) ?? []
+        if data.len() >= 100 { return .Some(data) }
+    }
     .None
+}
+
+/// The names of the files in a folder that can be its picture, the likeliest first.
+pub fn picture_files(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let .Ok(entries) = try std.sys.Fs.list(dir) else { return out }
+    for name in COVER_NAMES { for ext in ["jpg", "jpeg", "png", "webp"] {
+        for e in entries { if e.name.eq_ignore_ascii_case("$name.$ext") { out.push(e.name.clone()) } }
+    } }
+    out
 }
 
 /// Lyrics in a file named like the song. One called just "lyrics" counts when the song is alone in its folder.

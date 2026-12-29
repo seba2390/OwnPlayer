@@ -1,0 +1,96 @@
+/// Small copies of covers and photos, ready to be put up at once: a file each in the cache folder, and in memory
+/// while the app runs. Making one anew takes some 8 ms, unpacking a copy less than half of one. They can be
+/// thrown away at any time.
+namespace ownplayer.thumbs
+
+/// `print` tells what the copy was made from, so that a changed cover is noticed. `data` is a JPEG, or a QOI when
+/// parts of the picture can be seen through. It is empty when the copy is only on disk.
+@derive(Eq)
+pub struct Thumb { pub print: str, pub data: Vec<u8> }
+
+/// How much of them is kept in memory at most. A cover takes about 25 KB.
+pub const HELD: u64 = 24_000_000
+
+/// The first line of each file. Another number leaves the files of earlier versions behind.
+const MARK: str = "OwnPlayer picture 1"
+const QUALITY: u32 = 90
+
+/// The copy of a finished picture.
+pub fn pack(of: image.Image, print: str) -> Option<Thumb> {
+    let clear = false
+    let at: u64 = 3
+    while at < of.pixels.len() { if of.pixels[at] != 255 { clear = true; break }; at += 4 }
+    let data = if clear { (try image.qoi_encode(of)).ok() } else { (try image.jpeg_encode_420(of, QUALITY)).ok() }
+    // The encoder leaves room for several times as much, which would stay taken for as long as the copy is kept.
+    match move data { .Some(d) => .Some(Thumb { print: print.clone(), data: d.view_of().to_vec() }), .None => .None }
+}
+
+pub fn unpack(t: Thumb) -> Option<image.Image> { (try image.decode(t.data, image.Caps.default())).ok() }
+
+/// What a picture made from these songs depends on: them, and the picture files beside them. "" when the songs
+/// can't be reached, such as on a disk that isn't there.
+pub fn print_of(paths: [str]) -> str needs { std.sys.Fs } {
+    let parts: Vec<str> = []
+    for i in 0..std.num.min(paths.len(), ownplayer.artwork.TRIES) {
+        if (try std.sys.Fs.stat(paths[i])) is .Ok(s) { parts.push("${s.len}:${s.modified.ns}") }
+    }
+    if parts.is_empty() { return "" }
+    let dir = std.path.parent(paths[0]) ?? ""
+    for name in ownplayer.extras.picture_files(dir) {
+        if (try std.sys.Fs.stat(std.path.join(dir, name))) is .Ok(s) { parts.push("$name:${s.len}:${s.modified.ns}") }
+    }
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(std.text.join(parts, "|"))))
+}
+
+priv fn file_of(folder: str, key: str) -> str { std.path.join(folder, "${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(key)))}.op") }
+
+pub fn save(folder: str, key: str, t: Thumb) needs { std.sys.Fs } {
+    if key.contains("\n") { return }
+    let all = std.bytes.of_str("$MARK\n$key\n${t.print}\n")
+    for b in t.data { all.push(b) }
+    let _ = try std.sys.Fs.make_dir_all(folder)
+    let _ = try std.sys.Fs.write_atomic(file_of(folder, key), all)
+}
+
+pub fn drop(folder: str, key: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove(file_of(folder, key)) }
+
+pub fn load(folder: str, key: str) -> Option<Thumb> needs { std.sys.Fs } {
+    match move read(file_of(folder, key)) { .Some(f) => if f.0 == key { .Some(f.1) } else { .None }, .None => .None }
+}
+
+priv fn read(file: str) -> Option<(str, Thumb)> needs { std.sys.Fs } {
+    let .Ok(all) = try std.sys.Fs.read(file) else { return .None }
+    let lines: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..std.num.min(all.len(), 4_000) {
+        if all[i] != '\n' { continue }
+        lines.push(std.text.from_utf8_lossy(all[from..i]))
+        from = i + 1
+        if lines.len() == 3 { break }
+    }
+    if lines.len() < 3 || lines[0] != MARK { return .None }
+    .Some((lines[1].clone(), Thumb { print: lines[2].clone(), data: all[from..all.len()].to_vec() }))
+}
+
+/// All of them. Those that there is no room for in memory come without their data.
+pub fn load_all(folder: str, room: u64) -> Vec<(str, Thumb)> needs { std.sys.Fs } {
+    let out: Vec<(str, Thumb)> = []
+    let size: u64 = 0
+    for f in std.sys.Fs.list(folder) ?? [] {
+        let .Some(t) = move read(std.path.join(folder, f.name)) else { continue }
+        if size + t.1.data.len() > room { t.1.data = [] }
+        size += t.1.data.len()
+        out.push(move t)
+    }
+    out
+}
+
+/// Lets go of the files of everything but `keys`.
+pub fn tidy(folder: str, keys: [str]) needs { std.sys.Fs } {
+    let keep: Set<str> = Set.new()
+    for k in keys { let _ = keep.insert(file_of(folder, k)) }
+    for f in std.sys.Fs.list(folder) ?? [] {
+        let file = std.path.join(folder, f.name)
+        if !keep.contains(file) { let _ = try std.sys.Fs.remove(file) }
+    }
+}

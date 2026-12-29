@@ -1,0 +1,50 @@
+namespace ownplayer.thumbs
+
+priv fn plain(edge: u32, alpha: u8) -> image.Image {
+    let pixels: Vec<u8> = []
+    for _ in 0..edge * edge { for b in [200u8, 40, 40, alpha] { pixels.push(b) } }
+    image.Image { w: edge, h: edge, pixels }
+}
+
+test "a copy comes back from disk as it was, and only under its own name" {
+    provide { std.sys.MemFs } {
+        let .Some(t) = pack(plain(40, 255), "web 7") else { assert false; return }
+        save("/p", "album:a", t)
+        assert load("/p", "album:a") == .Some(t.clone()) && load("/p", "album:b") is .None
+        let .Some(back) = unpack(t) else { assert false; return }
+        assert back.w == 40 && back.pixels[0] > 190 && back.pixels[1] < 60 && back.pixels[3] == 255
+        // What can be seen through stays so.
+        let .Some(clear) = pack(plain(8, 100), "") else { assert false; return }
+        assert unpack(clear) is .Some(p) && p.pixels[3] == 100
+        drop("/p", "album:a")
+        assert load("/p", "album:a") is .None
+    }
+}
+
+test "copies that there is no room for in memory come without their data, and those of nobody go" {
+    provide { std.sys.MemFs } {
+        let .Some(t) = pack(plain(40, 255), "x") else { assert false; return }
+        for k in ["a", "b", "c"] { save("/p", k, t) }
+        std.sys.Fs.write("/p/junk", [1, 2, 3])?
+        let all = load_all("/p", t.data.len() * 2)
+        let full: u64 = 0
+        for (_, one) in all { assert one.print == "x"; if !one.data.is_empty() { full += 1 } }
+        assert all.len() == 3 && full == 2
+        tidy("/p", ["b"])
+        assert std.sys.Fs.list("/p")?.len() == 1 && load("/p", "b") is .Some(_)
+    }
+}
+
+test "a song or a picture beside it that changes is noticed, and one that can't be reached isn't a change" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/m")?
+        std.sys.Fs.write("/m/a.mp3", [1, 2])?
+        let first = print_of(["/m/a.mp3"])
+        assert !first.is_empty() && print_of(["/m/a.mp3"]) == first && print_of(["/gone/a.mp3"]).is_empty()
+        std.sys.Fs.write("/m/cover.jpg", [1, 2, 3])?
+        let second = print_of(["/m/a.mp3"])
+        assert second != first
+        std.sys.Fs.write("/m/a.mp3", [1, 2, 3])?
+        assert print_of(["/m/a.mp3"]) != second
+    }
+}

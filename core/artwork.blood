@@ -12,33 +12,110 @@ pub struct Job {
     pub color: u32 = 0
     /// How many pixels wide and high it has to be.
     pub edge: u32
+    pub care: Care = .Forget
+    /// What a small copy of `bytes` or `shapes` is marked with. For songs it is found out.
+    pub print: str = ""
+    /// Nothing on screen waits for it.
+    pub later: bool = false
+    /// Jobs from before everything was thrown away have an earlier one.
+    pub epoch: u64 = 0
+    /// For `Tidy`: whose copies stay.
+    pub keys: Vec<str> = []
+}
+
+/// What is done about the small copy of a picture.
+pub enum Care {
+    /// None is wanted.
+    Forget
+    /// One that is there will do, and otherwise it is made.
+    Use
+    /// The copy marked `known` is looked after: made anew only when that no longer fits.
+    Check { known: str }
+    /// All but those of `keys` are thrown away. There is no picture to make.
+    Tidy
 }
 
 /// The finished picture, or none when the songs have none that can be read.
-pub struct Made { pub key: str, pub picture: Option<image.Image> }
+pub struct Made {
+    pub key: str
+    pub picture: Option<image.Image> = .None
+    pub thumb: Option<ownplayer.thumbs.Thumb> = .None
+    /// The copy that was looked after still fits.
+    pub same: bool = false
+    pub later: bool = false
+    pub epoch: u64 = 0
+    /// The copies from last time, which come once and by themselves.
+    pub loaded: Option<Vec<(str, ownplayer.thumbs.Thumb)>> = .None
+}
 
 /// Songs of one album that are opened before giving up.
-const TRIES: u64 = 3
+pub const TRIES: u64 = 3
 
-/// Runs until `jobs` closes. The newest job comes first: it is for what is on screen now.
-pub fn painter(jobs: std.sync.Channel<Job>, made: std.sync.Channel<Made>) needs { std.sys.Fs } {
+/// Pictures made side by side: for the screen, and for later.
+const HANDS: u64 = 4
+const SPARE_HANDS: u64 = 2
+
+/// Reads the copies from last time.
+pub fn loader(folder: str, made: std.sync.Channel<Made>) needs { std.sys.Fs } {
+    let _ = made.send(Made { key: "", loaded: .Some(ownplayer.thumbs.load_all(folder, ownplayer.thumbs.HELD)) })
+}
+
+/// Runs until `jobs` closes. The newest job comes first: it is for what is on screen now. What nothing waits for
+/// comes last. Small copies are kept in `folder`.
+pub fn painter(folder: str, jobs: std.sync.Channel<Job>, made: std.sync.Channel<Made>) needs { std.sys.Fs, std.tasks.Tasks } {
     let waiting: Vec<Job> = []
+    let later: Vec<Job> = []
     loop {
-        if waiting.is_empty() {
+        if waiting.is_empty() && later.is_empty() {
             let .Ok(first) = try jobs.recv() else { return }
-            waiting.push(move first)
+            if first.later { later.push(move first) } else { waiting.push(move first) }
         }
-        while move jobs.try_recv() is .Ok(newer) { waiting.push(move newer) }
+        while move jobs.try_recv() is .Ok(newer) {
+            // Everything goes, so what was asked for before has no use any more.
+            if newer.care is .Tidy && !newer.later { waiting = []; later = [] }
+            if newer.later { later.push(move newer) } else { waiting.push(move newer) }
+        }
         if jobs.is_closed() { return }
-        if move (try waiting.pop()) is .Ok(job) {
-            if !job.shapes.is_empty() {
-                if made.send(Made { key: job.key.clone(), picture: .Some(ownplayer.drawing.paint(job.shapes, job.color, job.edge)) }) is .Err(_) { return }
-                continue
+        let batch: Vec<Job> = []
+        let from_later = waiting.is_empty()
+        while batch.len() < (if from_later { SPARE_HANDS } else { HANDS }) {
+            let next = if from_later { try later.pop() } else { try waiting.pop() }
+            if move next is .Ok(job) { batch.push(move job) } else { break }
+        }
+        let done = std.tasks.par_map(batch.view_of(), |job: Job| -> Made { make(folder, job) })
+        for m in move done { if made.send(move m) is .Err(_) { return } }
+    }
+}
+
+priv fn make(folder: str, job: Job) -> Made needs { std.sys.Fs } {
+    let out = Made { key: job.key.clone(), later: job.later, epoch: job.epoch }
+    let print = job.print.clone()
+    match job.care {
+        .Tidy => { ownplayer.thumbs.tidy(folder, job.keys); return out }
+        .Forget => {}
+        .Use => if move ownplayer.thumbs.load(folder, job.key) is .Some(t) {
+            // Whether songs still have the same picture is looked into later.
+            if print.is_empty() || t.print == print {
+                if move ownplayer.thumbs.unpack(t) is .Some(p) { out.picture = .Some(move p); out.thumb = .Some(move t); return out }
             }
-            let bytes = if job.bytes.is_empty() { find(job.paths) } else { job.bytes.clone() }
-            if made.send(Made { key: job.key.clone(), picture: square(bytes, job.edge) }) is .Err(_) { return }
+        }
+        .Check { known } => {
+            if print.is_empty() { print = ownplayer.thumbs.print_of(job.paths) }
+            if known.is_empty() && move ownplayer.thumbs.load(folder, job.key) is .Some(t) && t.print == print { out.thumb = .Some(move t); return out }
+            // Songs on a disk that isn't there keep the picture they had.
+            if print == known || (print.is_empty() && !known.is_empty()) { out.same = true; return out }
         }
     }
+    let picture = if !job.shapes.is_empty() { Option<image.Image>.Some(ownplayer.drawing.paint(job.shapes, job.color, job.edge)) } else {
+        square(if job.bytes.is_empty() { find(job.paths) } else { job.bytes.clone() }, job.edge)
+    }
+    if !(job.care is .Forget) {
+        if print.is_empty() { print = ownplayer.thumbs.print_of(job.paths) }
+        if picture is .Some(p) && !print.is_empty() { out.thumb = ownplayer.thumbs.pack(p, print) }
+        if out.thumb is .Some(t) { ownplayer.thumbs.save(folder, job.key, t) } else { ownplayer.thumbs.drop(folder, job.key) }
+    }
+    if !job.later { out.picture = move picture }
+    out
 }
 
 /// The picture inside one of the songs, or else a cover file in the folder. Empty when there is neither.

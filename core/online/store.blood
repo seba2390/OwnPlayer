@@ -38,6 +38,9 @@ pub fn release_key(key: str) -> str { "release:$key" }
 
 pub fn picture(key: str) -> Option<Vec<u8>> needs { sql.Db } fails { sql.Error } { sql"SELECT image FROM pictures WHERE key = $key".scalar_opt<Vec<u8>>()? }
 
+/// When a picture was stored, or 0.
+pub fn picture_date(key: str) -> u64 needs { sql.Db } fails { sql.Error } { sql"SELECT found_at FROM pictures WHERE key = $key".scalar_opt<u64>()? ?? 0 }
+
 pub fn save_picture(key: str, url: str, image: Vec<u8>, now: u64) needs { sql.Db } fails { sql.Error } {
     let _ = sql"INSERT INTO pictures(key, url, image, found_at) VALUES($key, $url, $image, $now) ON CONFLICT(key) DO UPDATE SET url = excluded.url, image = excluded.image, found_at = excluded.found_at".exec()?
 }

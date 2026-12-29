@@ -63,7 +63,7 @@ const FEW_FRAMES: u64 = 4
 fn crash_card(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     if !a.shows_crash() { return }
     let .Some(r) = a.trouble.crash else { return }
-    in_front(mut v, "crash", CRASH_W, t, trouble_msg(.Leave), trouble_msg(.Leave)) { mut v =>
+    in_front_blurred(mut v, "crash", CRASH_W, t, trouble_msg(.Leave), trouble_msg(.Leave)) { mut v =>
         v.col("head", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
             let badge = v.style(ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.selected)) })
             v.row("badge", ui.Box { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 48.0 }, align: .Center, justify: .Center, style: badge }) { mut v =>

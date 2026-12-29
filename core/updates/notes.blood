@@ -1,0 +1,76 @@
+/// The changelog of a release in parts that can be drawn: what is new, changed and fixed, each a list.
+namespace ownplayer.updates.notes
+
+@derive(Eq, Show)
+pub enum Kind { New, Changed, Fixed, Removed, Security, Other { name: str } }
+
+/// One change. `title` is what it starts with in bold, or "".
+@derive(Eq, Show)
+pub struct Entry { pub title: str, pub text: str }
+
+@derive(Eq, Show)
+pub struct Section { pub kind: Kind, pub entries: Vec<Entry> }
+
+priv fn kind_of(heading: str) -> Kind {
+    match std.text.lower(heading.trim()) {
+        "added" | "new" => .New
+        "changed" => .Changed
+        "fixed" => .Fixed
+        "removed" => .Removed
+        "security" => .Security
+        _ => .Other { name: heading.trim().clone() }
+    }
+}
+
+/// The changes in the text of a release, without what comes before them about installing it.
+pub fn of_release(body: str) -> Vec<Section> {
+    let lines = body.replace("\r\n", "\n").split("\n")
+    let from: u64 = 0
+    for i in 0..lines.len() { if lines[i].starts_with("## What's new") { from = i + 1 } }
+    let out: Vec<Section> = []
+    // The lines of the item that is being read, made one.
+    let item = ""
+    for i in from..lines.len() {
+        let line = lines[i].trim()
+        let starts = lines[i].starts_with("- ") || lines[i].starts_with("* ")
+        if starts || line.is_empty() || line.starts_with("#") { finish(mut out, std.mem.take(mut item)) }
+        if line.starts_with("### ") { out.push(Section { kind: kind_of(line[4..line.len()]), entries: [] }) }
+        else if starts { item = line[2..line.len()].trim().clone() }
+        else if !item.is_empty() && !line.is_empty() { item = "$item $line" }
+    }
+    finish(mut out, move item)
+    out.retain(|s: Section| -> bool { !s.entries.is_empty() })
+    out
+}
+
+priv fn finish(mut out: Vec<Section>, move item: str) {
+    if item.is_empty() { return }
+    if out.is_empty() { out.push(Section { kind: .Other { name: "" }, entries: [] }) }
+    let last = out.len() - 1
+    out[last].entries.push(entry(item))
+}
+
+priv fn entry(item: str) -> Entry {
+    if item.starts_with("**") && (try item.find_from("**", 2)) is .Ok(end) {
+        let title = item[2..end].trim().clone()
+        while title.ends_with(".") || title.ends_with(":") { title = title[0..title.len() - 1].clone() }
+        return Entry { title: plain(title), text: plain(item[end + 2..item.len()].trim()) }
+    }
+    Entry { title: "", text: plain(item) }
+}
+
+/// Without the marks of Markdown: bold, code, and the addresses of links.
+fn plain(text: str) -> str {
+    let out = ""
+    let rest = text.replace("**", "").replace("`", "")
+    loop {
+        let .Ok(open) = try rest.find("[") else { break }
+        let .Ok(middle) = try rest.find_from("](", open) else { break }
+        let .Ok(end) = try rest.find_from(")", middle) else { break }
+        out.push(rest[0..open])
+        out.push(rest[open + 1..middle])
+        rest = rest[end + 1..rest.len()].clone()
+    }
+    out.push(rest)
+    out
+}

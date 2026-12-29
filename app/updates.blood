@@ -1,0 +1,88 @@
+/// A newer version of the app: looking for it, offering it, and how far installing it is. The work is in core/updates.
+namespace ownplayer.app
+
+@derive(Copy, Eq, Show)
+pub enum UpdateStep {
+    /// Asked for in the settings, so the answer is told whatever it is.
+    Check
+    Install
+    /// Closes the card until the next start.
+    Later
+}
+
+pub enum Offer {
+    Nothing
+    /// `ready` says whether the app can install it itself.
+    There { release: ownplayer.updates.Release, ready: bool }
+}
+
+@derive(Eq, Show)
+pub enum Installing { Idle, Working { step: ownplayer.updates.install.Step }, Over, Failed { why: str } }
+
+@derive(Eq, Show)
+pub enum Checked { NotYet, Looking, Newest, Newer, Failed { why: str } }
+
+pub struct Update {
+    /// The version to compare with.
+    pub mine: str = VERSION
+    pub offer: Offer = .Nothing
+    pub open: bool = false
+    pub state: Installing = .Idle
+    pub checked: Checked = .NotYet
+    /// Whether the listener asked, so that trouble is told.
+    asked: bool = false
+    pub ask: Vec<ownplayer.updates.worker.Job> = []
+}
+
+/// Has the worker look for a newer version.
+pub fn Update.look(mut u: Update, asked: bool) {
+    if asked { u.asked = true }
+    if u.checked is .Looking || u.is_working() { return }
+    u.checked = .Looking
+    u.ask.push(.Check { mine: u.mine.clone() })
+}
+
+fn Update.is_checking(u: Update) -> bool { u.checked is .Looking && u.asked }
+fn Update.is_working(u: Update) -> bool { u.state is .Working { .. } }
+/// Whether the new version waits for this one to quit.
+pub fn Update.is_over(u: Update) -> bool { u.state is .Over }
+/// Whether the worker still has something to do.
+pub fn Update.is_busy(u: Update) -> bool { u.checked is .Looking || u.is_working() }
+
+/// Whether the card with the newer version is in front of the window. It waits for the one about a crash.
+pub fn App.shows_update(a: App) -> bool { !a.shows_crash() && a.update.open && a.update.offer is .There { .. } }
+
+/// What the settings say about it.
+fn Update.said(u: Update, t: ownplayer.themes.Theme) -> str {
+    if u.offer is .There { release, .. } { return t.put("OwnPlayer {1} is ready.", [release.version.clone()]) }
+    match u.checked {
+        .Newest => t.tr("You have the newest version.")
+        .Failed { why } => if u.asked { t.put("GitHub couldn't be asked: {1}", [why.clone()]) } else { "" }
+        _ => ""
+    }
+}
+
+fn App.on_update(mut a: App, step: UpdateStep) {
+    match step {
+        .Check => a.update.look(true)
+        .Later => if !a.update.is_working() && !a.update.is_over() { a.update.open = false; a.update.state = .Idle }
+        .Install => {
+            if a.update.is_working() || a.update.is_over() { return }
+            let .There { release, ready } = a.update.offer else { return }
+            if !ready { a.online.visit = .Some(release.page.clone()); a.update.open = false; return }
+            a.update.ask.push(.Install { release: release.clone() })
+            a.update.state = .Working { step: .Downloading { done: 0, all: 0 } }
+        }
+    }
+}
+
+fn App.hear_update(mut a: App, move item: ownplayer.updates.worker.News) {
+    match move item {
+        .Found { release, ready } => { a.update.checked = .Newer; a.update.offer = .There { release, ready }; a.update.open = true; a.update.asked = false }
+        .Newest => a.update.checked = .Newest
+        .Unchecked { why } => a.update.checked = .Failed { why }
+        .Step { step } => if a.update.is_working() { a.update.state = .Working { step } }
+        .Installed => a.update.state = .Over
+        .Failed { why } => a.update.state = .Failed { why }
+    }
+}

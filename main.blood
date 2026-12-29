@@ -28,7 +28,7 @@ pub fn main() -> u8 {
             ownplayer.embedder.Embedder.Clmr(model_file()), ownplayer.earlier.Earlier.Sqlite3, ownplayer.output.Native, ownplayer.output.AudioOut.Miniaudio(o.silent)
             ownplayer.pinch.Native, ownplayer.pinch.Pinch.System, ownplayer.system.Native, ownplayer.system.System.Computer
             ownplayer.machine.Native, ownplayer.machine.Stderr.File, ownplayer.journal.Journal.Kept(data, home)
-            ownplayer.listener.NativeOrt, ownplayer.timing.download.Unpacker.Tar, ownplayer.listener.Listener.Omnilingual(timing_folder(data), ears_for_words())
+            ownplayer.listener.NativeOrt, ownplayer.timing.download.Unpacker.Tar, ownplayer.updates.install.Programs.System(std.sys.Env.var("HOME") ?? ""), ownplayer.listener.Listener.Omnilingual(timing_folder(data), ears_for_words())
         } {
             defer ownplayer.output.AudioOut.close()
             if o.play is .Some(file) { return play_one(file) }
@@ -128,13 +128,15 @@ fn window(o: Options, home: str, cache: str, person: str) -> u8 needs {
     sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks
     ownplayer.media.Foreign, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ui.WindowHost, ui.desktop.Host
     ownplayer.online.web.Web, ownplayer.online.doors.Doors, std.sys.Env, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System
-    ownplayer.listener.Listener, ownplayer.timing.download.Unpacker, ownplayer.journal.Journal
+    ownplayer.listener.Listener, ownplayer.timing.download.Unpacker, ownplayer.updates.install.Programs, ownplayer.journal.Journal
 } fails { sql.Error } {
     let began = std.sys.Clock.now()
     // Otherwise every photo that is read out of the library stays in memory.
     sql.sqlite.Sqlite.pragma_exec("cache_size = -$PAGES_KB")?
     let app = ownplayer.app.App.open()?
     app.home = home.clone()
+    // Another version to compare with, for trying the update out.
+    if std.sys.Env.var("OWNPLAYER_PRETEND_VERSION") is .Some(version) { app.update.mine = version }
     let _ = app.sit_on(ownplayer.system.System.language(), ownplayer.system.System.dark())
     if o.measure { return measure(mut app, o.folder, began) }
     app.earlier = earlier_databases()
@@ -143,6 +145,7 @@ fn window(o: Options, home: str, cache: str, person: str) -> u8 needs {
     app.map.model = ownplayer.embedder.Embedder.model()
     app.map.ears = ears()
     app.open_timing(ownplayer.listener.Listener.model(), ownplayer.listener.Listener.is_here())?
+    if app.prefs.updates { app.update.look(false) }
     if o.theme is .Some(key) { app.dress(key) }
     if o.page is .Some(page) { app.start_on(page) }
     if o.folder is .Some(dir) {
@@ -282,7 +285,7 @@ fn beside_timing(
     made: std.sync.Channel<ownplayer.artwork.Made>,
 ) needs {
     ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System
-    std.sys.Process, std.tasks.Tasks, ownplayer.media.Foreign, ownplayer.clips.ForeignClips, ownplayer.listener.Listener, ownplayer.online.web.Web, ownplayer.online.doors.Doors, ownplayer.timing.download.Unpacker, ownplayer.journal.Journal, std.sys.Env
+    std.sys.Process, std.tasks.Tasks, ownplayer.media.Foreign, ownplayer.clips.ForeignClips, ownplayer.listener.Listener, ownplayer.online.web.Web, ownplayer.online.doors.Doors, ownplayer.timing.download.Unpacker, ownplayer.updates.install.Programs, ownplayer.journal.Journal, std.sys.Env
 } {
     let folder = timing_folder(app.home)
     let words = std.sync.Channel.new<ownplayer.timing.worker.Job>(0)
@@ -291,11 +294,13 @@ fn beside_timing(
     let previews = std.sync.Channel.new<ownplayer.online.preview.Of>(0)
     let releases = std.sync.Channel.new<ownplayer.online.news.Job>(0)
     let suggest = std.sync.Channel.new<ownplayer.online.suggest.Job>(0)
+    let updates = std.sync.Channel.new<ownplayer.updates.worker.Job>(0)
     let clips = std.path.join(app.home, "preview")
     // When the window's loop last came round, for noticing that it is stuck.
     let beat: std.sync.Atomic<u64> = std.sync.Atomic.new(std.sys.Clock.now())
     let stop = std.sync.Channel.new<bool>(0)
     let ice = ownplayer.crash.freeze_file(app.home, std.sys.Process.pid().to_u64())
+    let own = app.home.clone()
     scope {
         let watching = fork { ownplayer.watch.worker(beat, stop, ice) }
         let timing = fork { ownplayer.timing.worker.worker(folder, words, news) }
@@ -304,19 +309,22 @@ fn beside_timing(
         let previewing = fork { ownplayer.online.preview.worker(previews, clips, news) }
         let looking = fork { ownplayer.online.news.worker(releases, news) }
         let suggesting = fork { ownplayer.online.suggest.worker(suggest, news) }
-        run(mut app, beat, decode, scan, news, quick, passes, orders, hear, arrange, words, sketch, gauge, previews, releases, suggest, wanted, made)
+        let updating = fork { ownplayer.updates.worker.worker(own, updates, news) }
+        run(mut app, beat, decode, scan, news, quick, passes, orders, hear, arrange, words, sketch, gauge, previews, releases, suggest, updates, wanted, made)
         // The window is closed. What is left to do can't be lost.
         stop.close()
         std.tasks.Task.join_ok(move watching)
         ownplayer.journal.info("start", "closed")
         ownplayer.crash.quit(app.home)
-        if app.timing.is_busy() || app.waves.is_busy() || app.evenness.is_busy() || app.news.is_busy() || app.suggested.is_busy() { ownplayer.output.AudioOut.close(); std.sys.Process.exit(0) }
+        if app.update.is_busy() || app.timing.is_busy() || app.waves.is_busy() || app.evenness.is_busy() || app.news.is_busy() || app.suggested.is_busy() { ownplayer.output.AudioOut.close(); std.sys.Process.exit(0) }
         words.close()
         sketch.close()
         gauge.close()
         previews.close()
         releases.close()
         suggest.close()
+        updates.close()
+        std.tasks.Task.join_ok(move updating)
         std.tasks.Task.join_ok(move previewing)
         std.tasks.Task.join_ok(move suggesting)
         std.tasks.Task.join_ok(move timing)
@@ -329,6 +337,7 @@ fn beside_timing(
     std.sync.Channel.release(move gauge)
     std.sync.Channel.release(move previews)
     std.sync.Channel.release(move suggest)
+    std.sync.Channel.release(move updates)
     std.sync.Channel.release(move words)
     std.sync.Channel.release(move stop)
 }
@@ -363,6 +372,7 @@ fn run(
     previews: std.sync.Channel<ownplayer.online.preview.Of>,
     releases: std.sync.Channel<ownplayer.online.news.Job>,
     suggest: std.sync.Channel<ownplayer.online.suggest.Job>,
+    updates: std.sync.Channel<ownplayer.updates.worker.Job>,
     wanted: std.sync.Channel<ownplayer.artwork.Job>,
     made: std.sync.Channel<ownplayer.artwork.Made>,
 ) needs { ownplayer.online.doors.Doors, ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System, std.tasks.Tasks, std.sys.Process, std.sys.Env, ownplayer.journal.Journal } {
@@ -391,6 +401,8 @@ fn run(
             // The system's dialog holds this loop up for as long as the listener looks around in it.
             if to_folder { beat.store(ownplayer.watch.RESTING, .Relaxed) }
             a.on(move msg, decode, scan, news)
+            // The new version opens as soon as this one is gone.
+            if a.update.is_over() { cmds.quit() }
             for job in move a.map.take_jobs() {
                 let _ = if job is .Hear { .. } { hear.send(move job) } else { arrange.send(move job) }
             }
@@ -411,6 +423,7 @@ fn run(
         for of in move std.mem.take(mut app.preview.ask) { let _ = previews.send(move of) }
         for job in move app.news.take_jobs() { let _ = releases.send(move job) }
         for job in move std.mem.take(mut app.suggested.ask) { let _ = suggest.send(move job) }
+        for job in move std.mem.take(mut app.update.ask) { let _ = updates.send(move job) }
         errands(mut app, r.window_handle(.Main))
         if app.prefs.log != logs { logs = app.prefs.log; ownplayer.journal.Journal.keep(logs) }
         for n in move std.mem.take(mut app.trouble.notes) { ownplayer.journal.Journal.write(n.level, n.part, n.text) }

@@ -185,6 +185,14 @@ test "every tab of the settings lays out in every language, in a small window an
                     for what in [Option<Doomed>.None, .Some(.Settings), .Some(.Pictures)] { a.doomed = what; let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw) }
                 }
                 for page in [Page.Info, .Home, .Map, .Player] { a.start_on(page); let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw) }
+                for ready in [true, false] {
+                    a.hear_update(.Found { release: offered(), ready })
+                    let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw)
+                }
+                for step in [ownplayer.updates.install.Step.Homebrew, .Downloading { done: 1, all: 3 }, .Installing] { a.update.state = .Working { step }; let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw) }
+                a.update.state = .Failed { why: "no room" }
+                let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw)
+                a.update = Update {}
             }
         }
     } }

@@ -36,7 +36,11 @@ fn App.can_follow_agent(a: App) -> bool {
 
 fn App.write_playlist(mut a: App, q: Request) -> Result<AgentReply, str> needs { sql.Db } fails { sql.Error } {
     if !a.agent.playlists { return .Err("Enable --allow-playlists in OwnPlayer") }
-    if q.changes.len() > 500 { return .Err("At most 500 changes per request") }
+    // create_playlist names its songs; they are added first, in order.
+    let requested: Vec<Change> = []
+    for song in q.songs { requested.push(Change { action: "add", song: song.clone() }) }
+    for c in q.changes { requested.push(c.clone()) }
+    if requested.len() > 500 { return .Err("At most 500 changes per request") }
     let creating = q.tool == "create_playlist"
     let at = a.lists.all.len()
     let p = ownplayer.playlists.Playlist { id: 1, name: "" }
@@ -54,7 +58,7 @@ fn App.write_playlist(mut a: App, q: Request) -> Result<AgentReply, str> needs {
     let skipped: Vec<str> = []
     let changes: Vec<Change> = []
     let touched: Set<str> = Set.new()
-    for c in q.changes {
+    for c in requested {
         if c.action == "add" {
             if a.place_of(c.song) is .None { return .Err("Unknown song") }
             if p.songs.contains(c.song) { skipped.push(c.song.clone()); continue }

@@ -26,10 +26,12 @@ struct Request {
     action: str = ""
     field: str = ""
     value: Option<str> = .None
+    label: Option<str> = .None
     amount: Option<u64> = .None
     name: Option<str> = .None
     revision: str = ""
     changes: Vec<Change> = []
+    songs: Vec<str> = []
     preview: bool = false
     id: str = ""
     query: str = ""
@@ -172,7 +174,7 @@ pub fn App.agent_request(
     a.agent.quiet = 0
     let result = match q.tool {
         "begin_task" | "update_task" | "end_task" => {
-            a.agent.task = if q.tool == "end_task" { "" } else { task_label(q.value ?? "") }
+            a.agent.task = if q.tool == "end_task" { "" } else { task_label(q.label ?? "") }
             q.reply("{}")
         }
         "create_playlist" | "edit_playlist" =>

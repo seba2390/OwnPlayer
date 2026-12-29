@@ -6,6 +6,8 @@ extern service Native {
     fn read(mut into: [u8]) -> u64 = "op_agent_read"
     fn reply(bytes: [u8]) = "op_agent_reply"
     fn stop() = "op_agent_close"
+    fn call(dir: [u8], request: [u8], mut into: [u8]) -> i64 = "op_agent_call"
+    fn launch(args: [u8]) -> i32 = "op_agent_launch"
 }
 
 pub service Bridge {
@@ -23,4 +25,31 @@ pub layer Bridge.Local: Bridge needs { Native } {
     }
     fn reply(text: str) { Native.reply(std.bytes.of_str(text)) }
     fn stop() { Native.stop() }
+}
+
+/// How long a player started for the client may take to listen.
+const LAUNCH_MS: i64 = 30_000
+
+/// Asks the player listening in `dir`. When none does, starts one with `args` and waits for it.
+pub layer Player.Socket(dir: str, args: Vec<str>): Player needs { Native, std.sys.Clock } {
+    fn ask(request: str) -> Result<str, str> {
+        let line = std.bytes.of_str("$request\n")
+        let room: Vec<u8> = Vec.filled(REPLY_BYTES, 0u8)
+        let n = Native.call(std.bytes.of_str(dir), line, mut room)
+        if n == -1 {
+            let packed: Vec<u8> = []
+            for a in args { for b in std.bytes.of_str(a) { packed.push(b) }; packed.push(0u8) }
+            if Native.launch(packed) != 1 { return .Err("OwnPlayer could not be started") }
+            let waited: i64 = 0
+            while n == -1 && waited < LAUNCH_MS {
+                std.time.sleep(std.time.millis(250))
+                waited += 250
+                n = Native.call(std.bytes.of_str(dir), line, mut room)
+            }
+        }
+        if n == -1 { return .Err("OwnPlayer did not start listening. Close other OwnPlayer windows and try again") }
+        if n == -3 { return .Err("The agent directory must be private to your user") }
+        if n < 0 { return .Err("No reply from OwnPlayer. Check its state before retrying") }
+        match try std.text.from_utf8_slice(room[0..n.to_u64()]) { .Ok(text) => .Ok(text), .Err(_) => .Err("OwnPlayer replied with invalid text") }
+    }
 }

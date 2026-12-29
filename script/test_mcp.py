@@ -6,6 +6,9 @@
 
 import asyncio
 import json
+import os
+import signal
+import subprocess
 import sys
 import tempfile
 import wave
@@ -24,22 +27,21 @@ async def smoke(binary: str, root: Path, writable: bool):
             track.writeframes(bytes(88200))
     directory = root / "socket"
     grants = ["--allow-playlists", "--allow-library", "--allow-playback"] if writable else []
-    app = await asyncio.create_subprocess_exec(
-        binary, "--data", str(root / "data"), "--folder", str(music), "--silent",
-        "--agent", str(directory), *grants, "--frames", "600",
-    )
+    options = ["--data", str(root / "data"), "--folder", str(music), "--silent",
+               "--agent", str(directory), *grants, "--frames", "600"]
+    # The writable run starts the player itself; in the other, `--mcp` has to start it.
+    app = await asyncio.create_subprocess_exec(binary, *options) if writable else None
     try:
-        for _ in range(100):
+        for _ in range(100 if app else 0):
             if (directory / "player.sock").exists():
                 break
             assert app.returncode is None, app.returncode
             await asyncio.sleep(.1)
-        server = StdioServerParameters(command=sys.executable, args=[
-            str(Path(__file__).with_name("ownplayer_mcp.py")), "--directory", str(directory)])
+        server = StdioServerParameters(command=binary, args=["--mcp", *options])
         async with stdio_client(server) as streams, ClientSession(*streams) as client:
             await client.initialize()
             tools = await client.list_tools()
-            print([t.name for t in tools.tools])
+            assert len(tools.tools) == 15, [t.name for t in tools.tools]
 
             async def call(tool, **args):
                 result = await client.call_tool(tool, args)
@@ -107,9 +109,14 @@ async def smoke(binary: str, root: Path, writable: bool):
             assert (await call("list_playlists"))["playlists"][0]["count"] == 2
             await call("end_task")
     finally:
-        if app.returncode is None:
+        if app and app.returncode is None:
             app.terminate()
-        await app.wait()
+            await app.wait()
+        # A player that `--mcp` started outlives it; only the one with this run's folder is stopped.
+        found = subprocess.run(["pgrep", "-f", str(directory)], capture_output=True, text=True).stdout
+        for pid in found.split():
+            if int(pid) != os.getpid():
+                os.kill(int(pid), signal.SIGTERM)
 
 
 if __name__ == "__main__":

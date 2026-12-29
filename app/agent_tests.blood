@@ -78,7 +78,7 @@ test "agent panel follows saved lists and undo refuses newer edits" {
         r.send(.AgentPanel)
         r.send(.AgentMode { mode: .Follow })
         assert r.app.agent.expanded && r.app.agent.mode == .Follow
-        let _ = r.ask("{\"tool\":\"begin_task\",\"value\":\"Building\"}")
+        let _ = r.ask("{\"tool\":\"begin_task\",\"label\":\"Building\"}")
         assert r.app.agent.task == "Building"
         r.app.agent.tick(TASK_IDLE_MS - 1)
         let _ = r.ask(r#"{"tool":"list_playlists"}"#)
@@ -208,7 +208,7 @@ test "agent revisions reject a recreated playlist and task labels stay on one li
         assert first.playlist.id == next.playlist.id && first.revision != next.revision
         let old = Request { tool: "edit_playlist", id: first.playlist.id, revision: first.revision, name: .Some("Old") }
         assert r.app.write_playlist(old)? is .Err(_)
-        let _ = r.ask(r#"{"tool":"begin_task","value":"  Mix\tfor\nSunday\u202e "}"#)
+        let _ = r.ask(r#"{"tool":"begin_task","label":"  Mix\tfor\nSunday\u202e "}"#)
         assert r.app.agent.task == "Mix for Sunday"
     } }
 }
@@ -261,4 +261,16 @@ test "agent feedback lasts the same time at any tick rate and a forgotten task e
     assert g.task == "Mix"
     g.tick(1)
     assert g.task.is_empty()
+}
+
+test "create_playlist takes its songs by name, in order, as MCP sends them" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.agent = Agent { enabled: true, playlists: true }
+        let x = r.app.tracks[0].id.clone()
+        let y = r.app.tracks[1].id.clone()
+        let made = std.json.decode<SavedList>(r.ask("{\"tool\":\"create_playlist\",\"name\":\"Rain\",\"songs\":[\"$y\",\"$x\",\"$y\"],\"preview\":false}"))?
+        assert made.order == [y.clone(), x.clone()] && made.skipped == [y]
+    } }
 }

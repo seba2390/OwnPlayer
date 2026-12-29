@@ -14,6 +14,10 @@ pub fn main() -> u8 {
             return 2
         }
         if o.help { say(HELP); return 0 }
+        if o.mcp {
+            let dir = o.agent ?? std.path.join(std.sys.Env.var("HOME") ?? ".", ".ownplayer-agent")
+            provide { ownplayer.agent.Native } { return serve_mcp(player_args(std.os.args(), dir), dir) }
+        }
         if o.folder is .Some(dir) {
             provide { std.sys.FsSys } { o.folder = .Some(absolute(std.sys.cwd() ?? "", dir)) }
         }
@@ -448,5 +452,26 @@ fn run(
         if hung { r.invalidate(.Main) }
         if app.covers.hurry { r.wake_now() }
         measure_scrolls(mut app, mut r)
+    }
+}
+
+/// `--mcp`: answers one MCP client, a line at a time, until its input ends.
+fn serve_mcp(args: Vec<str>, dir: str) -> u8 needs { std.sys.Stdio, std.sys.Clock, ownplayer.agent.Native } {
+    provide { ownplayer.agent.Player.Socket(dir, args) } {
+        let pending = std.bytes.Bytes.new()
+        while true {
+            let .Ok(n) = try std.sys.Stdio.read_in(mut pending) else { return 1 }
+            let start: u64 = 0
+            for i in 0..pending.len() {
+                if pending.byte(i) != 10u8 { continue }
+                if (try pending.to_str_range(start, i)) is .Ok(line) {
+                    if !line.trim().is_empty() && ownplayer.agent.answer(line) is .Some(reply) { say(reply) }
+                }
+                start = i + 1
+            }
+            pending.consume(start)
+            if n == 0 { return 0 }
+        }
+        0
     }
 }

@@ -63,7 +63,7 @@ priv fn news_title(a: App, on: bool, t: ownplayer.themes.Theme, mut v: ui.View<M
     v.row("title_row", ui.Box { w: .Fill, h: .Fixed { pt: TITLE_H }, gap: 14.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 18.0 }, align: .Center }) { mut v =>
         v.col("titles", ui.Box { w: .Fill, h: .Hug }) { mut v =>
             words(mut v, "title", t.tr("Artist news"), .Fill, 32.0, ui.FACE_BOLD, t.text)
-            words(mut v, "under", a.news_note(), .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+            under_title(mut v, a.news_note(), a.is_asking_news(), t)
         }
         // As wide on both sides of it, so it is in the middle.
         if on && !a.news_cards().is_empty() { news_search(a, std.num.clamp(a.page_w() * 0.32, 190.0, 380.0), t, mut v) }

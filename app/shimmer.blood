@@ -79,6 +79,11 @@ fn shimmer(mut v: ui.View<Msg>, key: str, text: str, pt: f32, weight: u8, t: own
     }
 }
 
+/// The line under a page's title. Light sweeps through it while it says what is being `worked` on.
+fn under_title(mut v: ui.View<Msg>, text: str, worked: bool, t: ownplayer.themes.Theme) {
+    if worked { shimmer(mut v, "under", text, 14.0, ui.FACE_REGULAR, t) } else { words(mut v, "under", text, .Fill, 14.0, ui.FACE_REGULAR, t.soft) }
+}
+
 /// The part of the line at `x`, `y` that is `w` by `h`, in one color.
 priv fn piece(mut v: ui.View<Msg>, i: u64, text: str, font: ui.Font, x: f32, y: f32, w: f32, h: f32, all_w: f32, all_h: f32, ink: ui.Color, clip: ui.StyleId) {
     v.row_ix(i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: clip }) { mut v =>
@@ -88,5 +93,5 @@ priv fn piece(mut v: ui.View<Msg>, i: u64, text: str, font: ui.Font, x: f32, y: 
 
 /// Whether such a line is in sight, so the window has to be drawn often.
 fn App.is_shimmering(a: App) -> bool {
-    (a.at.page is .Story && a.online.person.profile is .Looking) || (a.player.loading is .Some(_) && a.waves.waited > SAY_LOADING) || (a.is_filling() && a.online.form.open.finding)
+    (a.at.page is .Suggested && a.is_suggesting()) || (a.at.page is .News && a.is_asking_news()) || (a.at.page is .Story && a.online.person.profile is .Looking) || (a.player.loading is .Some(_) && a.waves.waited > SAY_LOADING) || (a.is_filling() && a.online.form.open.finding)
 }

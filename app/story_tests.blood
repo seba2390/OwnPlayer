@@ -97,6 +97,39 @@ test "light moves over the line that says what is being looked up, and stops wit
     } }
 }
 
+test "the line under Artist news and Suggested for you shimmers while they are working, and only there" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.suggested.on = .Some(true)
+        r.app.news.switched = .Some(true)
+        let shell = ui.FakeShell {}
+        for page in [Page.News, .Suggested] {
+            r.send(.Show { page })
+            for working in [false, true] {
+                r.app.news.checking = working && page is .News
+                r.app.suggested.making = if working && page is .Suggested { .Some((0, 292)) } else { .None }
+                assert r.app.is_shimmering() == working
+                for calm in [false, true] {
+                    r.app.theme.calm = calm
+                    let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+                    for _ in 0..3u64 { w.invalidate(); let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw) }
+                    let under = ui.key("root").child("window").child("main").child("content").child("under").child("page").child("title_row").child("titles").child("under")
+                    assert w.rect_of(under) is .Some(_)
+                    // Only the sweeping line is made of pieces.
+                    assert (w.rect_of(under.child("letters")) is .Some(_)) == (working && !calm)
+                }
+            }
+            // Work for a page that isn't in sight draws nothing.
+            r.app.news.checking = page is .Suggested
+            r.app.suggested.making = if page is .News { .Some((0, 292)) } else { .None }
+            assert !r.app.is_shimmering()
+            r.app.news.checking = false
+            r.app.suggested.making = .None
+        }
+    } }
+}
+
 test "a band's page has its members, a few of them until all are asked for" {
     provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
         let r = rig()?

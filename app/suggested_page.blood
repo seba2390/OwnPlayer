@@ -51,7 +51,7 @@ priv fn pick_title(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         else if s.thin && !s.picks.is_empty() { t.tr("This is only a start. More of your artists are looked at in a few minutes.") }
         else if s.unfinished > 0 && !s.picks.is_empty() { t.tr("Your first list. It gets better over the next days, as more of your artists are looked at.") }
         else { t.tr("Made from what you play, with a new list every Monday") }
-    title_row(mut v, t.tr("Suggested for you"), under, t) { mut v =>
+    working_title_row(mut v, t.tr("Suggested for you"), under, a.is_suggesting(), t) { mut v =>
         if a.suggests() && s.making is .None && !s.picks.is_empty() { pill(mut v, "again", t.tr("New list now"), .Some(.Restore), false, 42.0, t, .Suggest { step: .Again }) }
         else { v.spacer("none", .Fixed { pt: 0.0 }, .Fixed { pt: 1.0 }) }
     }

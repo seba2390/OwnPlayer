@@ -2,7 +2,7 @@
 /// `{1}` and `{2}` are where values go, and may change places.
 namespace ownplayer.words.danish
 
-pub const TEXTS: [(str, str); 737] = [
+pub const TEXTS: [(str, str); 739] = [
     ("A Chinese streaming service that knows much music from everywhere.", "En kinesisk streamingtjeneste, der kender meget musik fra hele verden.")
     ("A few lines about each artist", "Et par linjer om hver kunstner")
     ("A few lines about each artist.", "Et par linjer om hver kunstner.")
@@ -115,7 +115,6 @@ pub const TEXTS: [(str, str); 737] = [
     ("Create", "Opret")
     ("DJ", "DJ")
     ("Dark themes", "Mørke temaer")
-    ("Date", "Dato")
     ("December", "december")
     ("Deeper biographies", "Dybere biografier")
     ("Delete", "Slet")
@@ -331,6 +330,7 @@ pub const TEXTS: [(str, str); 737] = [
     ("Nothing has \"{1}\" in its title, artist or album.", "Ingen har \"{1}\" i titel, kunstner eller album.")
     ("Nothing here any more", "Her er ikke mere")
     ("Nothing here has \"{1}\" in its title, artist or album.", "Intet her har \"{1}\" i titel, kunstner eller album.")
+    ("Nothing here matches “{1}”", "Intet her passer til “{1}”")
     ("Nothing here yet", "Her er ikke noget endnu")
     ("Nothing in your library is like \"{1}\".", "Intet i dit bibliotek ligner \"{1}\".")
     ("Nothing is missing", "Intet mangler")
@@ -447,6 +447,7 @@ pub const TEXTS: [(str, str); 737] = [
     ("Scanning", "Gennemser")
     ("Scroll", "Rul")
     ("Search", "Søg")
+    ("Search artist news", "Søg i nyt fra kunstnere")
     ("Search deeper", "Søg dybere")
     ("Search deeper for biographies?", "Søg dybere efter biografier?")
     ("Search your music", "Søg i din musik")
@@ -575,6 +576,7 @@ pub const TEXTS: [(str, str); 737] = [
     ("Times played", "Afspilninger")
     ("Timing the words, {1}", "Tidsætter ordene, {1}")
     ("Title", "Titel")
+    ("Titles and artists are searched.", "Der søges i titler og kunstnere.")
     ("Titles, artists, genres and years", "Titler, kunstnere, genrer og år")
     ("Track", "Nummer")
     ("Track number", "Nummer")

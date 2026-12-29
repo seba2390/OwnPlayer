@@ -14,13 +14,11 @@ const NEWS_LINE: f32 = 56.0
 fn news_page(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     scroller(a, mut v, "page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: a.top(), right: PAD, bottom: PAD } }, BAR_INSIDE, false) { mut v =>
         let on = a.has_news_on()
-        title_row(mut v, t.tr("Artist news"), a.news_note(), t) { mut v =>
-            if on && !a.news.checking && !a.tracks.is_empty() { pill(mut v, "check", t.tr("Check now"), .Some(.Restore), false, 42.0, t, .News { step: .Check }) }
-        }
+        news_title(a, on, t, mut v)
         if !on { calm(mut v, t.tr("Hear when your artists release something"), t.tr("OwnPlayer can look every day at Deezer and ListenBrainz. Only names are sent, never what you play."), t) { mut v => pill(mut v, "on", t.tr("Turn on"), .None, true, 42.0, t, .News { step: .Switch { on: true } }) }; return }
         v.row("parts", ui.Box { w: .Fill, h: .Fixed { pt: 42.0 }, gap: 4.0, align: .Center }) { mut v =>
-            choice(mut v, "out", "${t.tr("Out now")}  ${a.news.out.len()}", a.news.part is .Out, t, .News { step: .Part { to: .Out } }, 38.0, 16.0)
-            choice(mut v, "coming", "${t.tr("Coming up")}  ${a.news.coming.len()}", a.news.part is .Coming, t, .News { step: .Part { to: .Coming } }, 38.0, 16.0)
+            choice(mut v, "out", "${t.tr("Out now")}  ${a.news.fit[0]}", a.news.part is .Out, t, .News { step: .Part { to: .Out } }, 38.0, 16.0)
+            choice(mut v, "coming", "${t.tr("Coming up")}  ${a.news.fit[1]}", a.news.part is .Coming, t, .News { step: .Part { to: .Coming } }, 38.0, 16.0)
             v.spacer("between", .Fill, .Fixed { pt: 1.0 })
             if a.news_cards().is_empty() { return }
             pill(mut v, "sort", t.tr(a.news.sort.label(a.news.part)), .Some(.Down), false, 42.0, t, .Menu { step: .Open { of: .NewsSort, from: v.scope_id().child("sort") } })
@@ -35,15 +33,18 @@ fn news_page(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             return
         }
         news_kinds(a, t, mut v)
-        if !a.news.tiles { news_heads(a, t, mut v) }
         let order: view Vec<u64> = a.news.shown
+        if order.is_empty() {
+            calm(mut v, t.put("Nothing here matches “{1}”", [a.news.query.clone()]), t.tr("Titles and artists are searched."), t) { mut v => pill(mut v, "clear", t.tr("Clear"), .None, false, 42.0, t, .News { step: .Search { text: "" } }) }
+            return
+        }
         let shown = if a.news.all { order.len() } else { std.num.min(order.len(), NEWS_FEW) }
         let at: u64 = 0
         while at < shown {
             let name = a.news_part(cards[order[at]])
             let end = at
             while end < order.len() && a.news_part(cards[order[end]]) == name { end += 1 }
-            if !name.is_empty() { news_heading(mut v, name, end - at, t) } else if a.news.tiles { v.spacer("top", .Fill, .Fixed { pt: 16.0 }) }
+            if !name.is_empty() { news_heading(mut v, name, end - at, t) } else { v.spacer("top", .Fill, .Fixed { pt: 16.0 }) }
             let to = std.num.min(end, shown)
             // A few get wide cards, so that no row is left half empty.
             if !a.news.tiles { for i in at..to { news_line(a, cards[order[i]], t, mut v) } }
@@ -57,10 +58,43 @@ fn news_page(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     }
 }
 
+/// The title, the search in the middle, and the button that looks for more.
+priv fn news_title(a: App, on: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.row("title_row", ui.Box { w: .Fill, h: .Fixed { pt: TITLE_H }, gap: 14.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 18.0 }, align: .Center }) { mut v =>
+        v.col("titles", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            words(mut v, "title", t.tr("Artist news"), .Fill, 32.0, ui.FACE_BOLD, t.text)
+            words(mut v, "under", a.news_note(), .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+        }
+        // As wide on both sides of it, so it is in the middle.
+        if on && !a.news_cards().is_empty() { news_search(a, std.num.clamp(a.page_w() * 0.32, 190.0, 380.0), t, mut v) }
+        v.row("side", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .End }) { mut v =>
+            if on && !a.news.checking && !a.tracks.is_empty() { pill(mut v, "check", t.tr("Check now"), .Some(.Restore), false, 42.0, t, .News { step: .Check }) }
+        }
+    }
+}
+
+priv fn news_search(a: App, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.stack("find", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 38.0 } }) { mut v =>
+        v.on_key(.Escape, ui.Mods {}, .News { step: .Search { text: "" } })
+        field(mut v, "news_search", t.tr("Search artist news"), a.news.query, .Fill, t, |move text: str| -> Msg { .News { step: .Search { text } } })
+        if a.news.query.is_empty() { return }
+        v.row("ends", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets.xy(5.0, 0.0) }) { mut v => icon_button(mut v, "clear", t.tr("Clear"), .Close, 12.0, t.soft, t, .News { step: .Search { text: "" } }) }
+    }
+}
+
+/// The name of a release, drawn the same way wherever it stands.
+priv fn news_name(a: App, mut v: ui.View<Msg>, c: NewsCard, w: ui.Sizing, h: ui.Sizing, pt: f32, weight: u8, t: ownplayer.themes.Theme) {
+    let st = v.style(ui.Style { font: face(pt, weight), color: .Some(ownplayer.themes.ink(t.text)) })
+    v.text_box("name", c.item.release.title, w, h, st)
+}
+
+/// Who a release is by, which leads to the artist in the library.
+priv fn news_by(a: App, mut v: ui.View<Msg>, c: NewsCard, room: f32, t: ownplayer.themes.Theme) { link(mut v, "by", c.item.by, room, 14.0, ui.FACE_REGULAR, t.soft, t, whose(a, c)) }
+
 /// The kinds of release there are, to see one of them alone.
 priv fn news_kinds(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let some: Vec<(NewsKind, u64)> = []
-    for k in NEWS_KINDS { let n = a.count_news(k); if n > 0 { some.push((k, n)) } }
+    for i in 0..NEWS_KINDS.len() { if a.has_news_of(NEWS_KINDS[i]) { some.push((NEWS_KINDS[i], a.news.kinds[i])) } }
     if some.len() < 3 { return }
     v.row("kinds", ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, gap: 6.0, align: .End }) { mut v =>
         for (k, n) in some {
@@ -173,8 +207,8 @@ priv fn news_card(a: App, c: NewsCard, w: f32, t: ownplayer.themes.Theme, mut v:
             if c.song is .None && a.news.part is .Out { sample(a, mut v, c, w, t) }
         }
         v.spacer("space", .Fill, .Fixed { pt: 8.0 })
-        words(mut v, "name", r.title, .Fill, 15.0, ui.FACE_BOLD, t.text)
-        link(mut v, "by", c.item.by, w, 14.0, ui.FACE_REGULAR, t.soft, t, whose(a, c))
+        news_name(a, mut v, c, .Fill, .Fixed { pt: 21.0 }, 15.0, ui.FACE_BOLD, t)
+        news_by(a, mut v, c, w, t)
         facts(a, mut v, c, whole, t)
     }
 }
@@ -197,9 +231,12 @@ priv fn facts(a: App, mut v: ui.View<Msg>, c: NewsCard, whole: ui.Id, t: ownplay
     }
 }
 
-priv fn hear_it(a: App, mut v: ui.View<Msg>, c: NewsCard, size: f32, t: ownplayer.themes.Theme) {
+priv fn hear_it(a: App, mut v: ui.View<Msg>, c: NewsCard, size: f32, t: ownplayer.themes.Theme) { preview_button(a, mut v, "preview", size, t, clip_of_news(c)) }
+
+priv fn clip_of_news(c: NewsCard) -> ownplayer.online.preview.Of {
     let key: view str = c.item.release.key
-    preview_button(a, mut v, "preview", size, t, if key.starts_with("deezer:") { .Release { id: key[7..key.len()].clone(), artist: c.item.by.clone(), title: c.item.release.title.clone() } } else { .Album { artist: c.item.by.clone(), title: c.item.release.title.clone() } })
+    let (artist, title) = (c.item.by.clone(), c.item.release.title.clone())
+    if key.starts_with("deezer:") { .Release { id: key[7..key.len()].clone(), artist, title } } else { .Album { artist, title } }
 }
 
 priv fn whose(a: App, c: NewsCard) -> Msg { .Open { page: .Artists, key: a.artists[c.artist].key.clone() } }
@@ -216,14 +253,14 @@ priv fn wide_card(a: App, c: NewsCard, w: f32, t: ownplayer.themes.Theme, mut v:
         let room = w - size - 40.0
         v.col("words", ui.Box { w: .Fixed { pt: room }, h: .Fill, gap: 2.0 }) { mut v =>
             v.spacer("over", .Fill, .Fixed { pt: 2.0 })
-            let name = v.style(ui.Style { font: face(16.0, ui.FACE_BOLD), color: .Some(ownplayer.themes.ink(t.text)) })
-            v.text_box("name", r.title, .Fill, .Fixed { pt: if v.measure_text(r.title, face(16.0, ui.FACE_BOLD)) > room { 44.0 } else { 22.0 } }, name)
-            link(mut v, "by", c.item.by, room, 14.0, ui.FACE_REGULAR, t.soft, t, whose(a, c))
+            let high: f32 = if v.measure_text(r.title, face(16.0, ui.FACE_BOLD)) > room { 44.0 } else { 22.0 }
+            news_name(a, mut v, c, .Fill, .Fixed { pt: high }, 16.0, ui.FACE_BOLD, t)
+            news_by(a, mut v, c, room, t)
             facts(a, mut v, c, whole, t)
             v.spacer("between", .Fill, .Fill)
             v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 10.0, align: .Center }) { mut v =>
                 if c.song is .None && a.news.part is .Out { hear_it(a, mut v, c, 36.0, t) }
-                if c.fresh { new_mark(mut v, t) }
+                if a.hearing(clip_of_news(c)) is .Playing { preview_wave(a, mut v, "wave", room - 46.0, 30.0, t) } else if c.fresh { new_mark(mut v, t) }
             }
         }
     }
@@ -231,26 +268,6 @@ priv fn wide_card(a: App, c: NewsCard, w: f32, t: ownplayer.themes.Theme, mut v:
 
 const NEWS_KIND_W: f32 = 104.0
 const NEWS_DAY_W: f32 = 112.0
-
-/// The heads of the list, which also put it in order.
-priv fn news_heads(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    v.row("heads", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 12.0, align: .End, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-        v.spacer("cover", .Fixed { pt: 40.0 }, .Fixed { pt: 1.0 })
-        news_head(a, mut v, .Title, .Fill, t)
-        news_head(a, mut v, .Artist, .Fill, t)
-        news_head(a, mut v, .Kind, .Fixed { pt: NEWS_KIND_W }, t)
-        news_head(a, mut v, .Date, .Fixed { pt: NEWS_DAY_W }, t)
-        v.spacer("ends", .Fixed { pt: 34.0 + 12.0 + 17.0 }, .Fixed { pt: 1.0 })
-    }
-}
-
-priv fn news_head(a: App, mut v: ui.View<Msg>, by: NewsSort, w: ui.Sizing, t: ownplayer.themes.Theme) {
-    let on = a.news.sort == by
-    let key = if by is .Date { "Date" } else { by.label(.Out) }
-    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), font: face(13.0, ui.FACE_SEMIBOLD), pad: ui.Insets.zero(), color: .Some(ink_between(if on { t.accent_text } else { t.soft }, t.text, lit(mut v, key))), pressed_opacity: .Some(HELD) })
-    v.button_box(key, t.tr(key), w, .Fixed { pt: 22.0 }, st, .News { step: .Sort { by } })
-    v.describe(if on { ui.SELECTED } else { 0 }, "")
-}
 
 /// A release as a line of the list.
 priv fn news_line(a: App, c: NewsCard, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
@@ -261,13 +278,16 @@ priv fn news_line(a: App, c: NewsCard, t: ownplayer.themes.Theme, mut v: ui.View
         v.on_click(opens(a, c))
         framed(mut v, "cover", a.stored_picture(ownplayer.online.news.cover_key(r.key)), sleeve(r.title), 40.0, 7.0, 0.0, t)
         v.row("title", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-            words(mut v, "name", r.title, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
+            news_name(a, mut v, c, .Fill, .Fixed { pt: 20.0 }, 14.0, ui.FACE_SEMIBOLD, t)
             if c.fresh { new_mark(mut v, t) }
         }
         let room = (a.page_w() - 20.0 - 40.0 - NEWS_KIND_W - NEWS_DAY_W - 34.0 - 17.0 - 12.0 * 6.0) / 2.0
-        v.row("whose", ui.Box { w: .Fill, h: .Hug }) { mut v => link(mut v, "by", c.item.by, room, 14.0, ui.FACE_REGULAR, t.soft, t, whose(a, c)) }
-        words(mut v, "kind", t.tr(r.kind), .Fixed { pt: NEWS_KIND_W }, 14.0, ui.FACE_REGULAR, t.soft)
-        words(mut v, "day", day_and_month(r.date, t), .Fixed { pt: NEWS_DAY_W }, 14.0, ui.FACE_REGULAR, t.soft)
+        v.row("whose", ui.Box { w: .Fill, h: .Hug }) { mut v => news_by(a, mut v, c, room, t) }
+        // The waveform takes the place of what matters least while it plays.
+        if a.hearing(clip_of_news(c)) is .Playing { preview_wave(a, mut v, "wave", NEWS_KIND_W + NEWS_DAY_W + 12.0, 30.0, t) } else {
+            words(mut v, "kind", t.tr(r.kind), .Fixed { pt: NEWS_KIND_W }, 14.0, ui.FACE_REGULAR, t.soft)
+            words(mut v, "day", day_and_month(r.date, t), .Fixed { pt: NEWS_DAY_W }, 14.0, ui.FACE_REGULAR, t.soft)
+        }
         // Drawn after this, the button says what it does itself.
         let id = v.scope_id().child("web")
         if v.hover_within(whole) { a.pointed.noted.set(Noted { id, tip: if c.song is .Some(_) { .Owned } else { .Web } }) }
@@ -280,7 +300,11 @@ priv fn news_line(a: App, c: NewsCard, t: ownplayer.themes.Theme, mut v: ui.View
 priv fn sample(a: App, mut v: ui.View<Msg>, c: NewsCard, w: f32, t: ownplayer.themes.Theme) {
     v.col("sample", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: w }, pad: ui.Insets.all(10.0) }) { mut v =>
         v.spacer("over", .Fill, .Fill)
-        v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 } }) { mut v =>
+        let on = a.hearing(clip_of_news(c)) is .Playing
+        // On a ground of its own, so that it can be seen on any cover.
+        let st = v.style(ui.Style { corners: .Capsule, bg: .Some(if on { ownplayer.themes.ink(t.page) } else { ui.Color.clear() }) })
+        v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center, style: st }) { mut v =>
+            if on { v.spacer("edge", .Fixed { pt: 14.0 }, .Fixed { pt: 1.0 }); preview_wave(a, mut v, "wave", w - 20.0 - 40.0 - 22.0, 26.0, t) }
             v.spacer("before", .Fill, .Fixed { pt: 1.0 })
             hear_it(a, mut v, c, 40.0, t)
         }

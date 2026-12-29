@@ -127,7 +127,7 @@ priv fn song_pick(a: App, p: ownplayer.suggest.Pick, w: f32, t: ownplayer.themes
                 web_mark(a, mut v, "web", whole, 14.0, t)
             }
             words(mut v, "artist", p.artist, .Fill, 14.0, ui.FACE_REGULAR, t.text)
-            words(mut v, "why", reason_of(p.why, t), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+            if a.hearing(clip_of(p)) is .Playing { preview_wave(a, mut v, "wave", std.num.min(w - 260.0, 240.0), 20.0, t) } else { words(mut v, "why", reason_of(p.why, t), .Fill, 13.0, ui.FACE_REGULAR, t.soft) }
         }
         pick_buttons(a, p, t, mut v)
     }
@@ -145,8 +145,10 @@ priv fn artist_pick(a: App, p: ownplayer.suggest.Pick, w: f32, t: ownplayer.them
             words(mut v, "name", p.artist, .Hug, 15.0, ui.FACE_BOLD, t.text)
             web_mark(a, mut v, "web", whole, 14.0, t)
         }
-        let why = v.style(ui.Style { font: face(13.0, ui.FACE_REGULAR), color: .Some(ownplayer.themes.ink(t.soft)) })
-        v.text_box("why", reason_of(p.why, t), .Fixed { pt: w }, .Fixed { pt: 40.0 }, why)
+        if !p.track.is_empty() && a.hearing(clip_of(p)) is .Playing { preview_wave(a, mut v, "wave", w, 40.0, t) } else {
+            let why = v.style(ui.Style { font: face(13.0, ui.FACE_REGULAR), color: .Some(ownplayer.themes.ink(t.soft)) })
+            v.text_box("why", reason_of(p.why, t), .Fixed { pt: w }, .Fixed { pt: 40.0 }, why)
+        }
         v.row("buttons", ui.Box { w: .Hug, h: .Fixed { pt: 38.0 }, gap: 6.0, align: .Center }) { mut v => pick_buttons(a, p, t, mut v) }
     }
 }

@@ -6,6 +6,8 @@ pub enum PreviewStep {
     /// Plays it, or stops it when it is what plays.
     Play { of: ownplayer.online.preview.Of }
     Stop
+    /// Goes to a place in the one that plays, from 0 to 1.
+    Seek { ratio: f32 }
 }
 
 @derive(Copy, Eq, Show)
@@ -33,6 +35,10 @@ pub fn App.hearing(a: App, of: ownplayer.online.preview.Of) -> Hearing { if a.pr
 fn App.on_preview(mut a: App, move step: PreviewStep) needs { ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
     match move step {
         .Stop => a.end_preview(true)?
+        .Seek { ratio } => if a.preview.state is .Playing {
+            a.preview.player.seek((a.preview.player.duration_ms().to_f32() * ui.clamp01(ratio)).to_u64())?
+            a.preview.at = ui.clamp01(ratio)
+        }
         .Play { of } => {
             let key = of.key()
             if a.preview.key == key && !(a.preview.state is .Nothing) { a.end_preview(true)?; return }
@@ -126,5 +132,30 @@ fn preview_button(a: App, mut v: ui.View<Msg>, key: str, size: f32, t: ownplayer
         }
         v.button_box("press", label, .Fill, .Fill, st, .Preview { step: .Play { of: of.clone() } })
         centered_icon(mut v, match on { .Nothing => .Play, .Fetching => .Dots, .Playing => .Stop }, size * 0.42, if on is .Nothing { t.text } else { t.on_accent })
+    }
+}
+
+/// The waveform of the preview that plays, with what was heard in the accent. A click on it goes to that place.
+fn preview_wave(a: App, mut v: ui.View<Msg>, key: str, w: f32, high: f32, t: ownplayer.themes.Theme) {
+    if w < 20.0 { return }
+    let n = std.num.clamp((w / 4.5).to_u64(), 1, ownplayer.waveform.PARTS)
+    let parts = ownplayer.waveform.bars(a.preview.wave, n)
+    let at = a.preview.at
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: high } }) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), font: unseen(), radius: 6.0 })
+        v.button_box("grab", t.tr("Position"), .Fill, .Fill, clear, .Preview { step: .Seek { ratio: at } })
+        v.describe_range(at * 100.0, 0.0, 100.0, true, true)
+        v.on_drag(|ev: ui.DragEvent| -> Option<Msg> { if ev.kind is .End { .Some(.Preview { step: .Seek { ratio: ui.clamp01((ev.x - ev.rect.x) / ev.rect.w) } }) } else { .None } })
+        v.canvas_static("wave", ui.Size { w, h: high }) { mut c =>
+            let gone = ui.canvas.StrokeStyle { width: 2.2, ink: ownplayer.themes.ink(t.accent) }
+            let left = ui.canvas.StrokeStyle { width: 2.2, ink: ui.Color.mix_srgb(ownplayer.themes.ink(t.page), ownplayer.themes.ink(t.soft), 0.6) }
+            let step = w / n.to_f32()
+            for i in 0..n {
+                let x = (i.to_f32() + 0.5) * step
+                let half = std.num.max(parts[i] * (high - 4.0) / 2.0, 1.0)
+                c.line(ui.canvas.Pt.new(x, high / 2.0 - half), ui.canvas.Pt.new(x, high / 2.0 + half), if x <= at * w { gone } else { left })
+            }
+        }
+        v.decorative()
     }
 }

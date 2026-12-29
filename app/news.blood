@@ -11,7 +11,7 @@ pub enum NewsSort { Date, Played, Artist, Title, Kind }
 @derive(Copy, Eq, Show)
 pub enum NewsKind { All, Album, Ep, Single, Rest }
 
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum NewsStep {
     Switch { on: bool }
     /// Looks right away.
@@ -21,6 +21,7 @@ pub enum NewsStep {
     Sort { by: NewsSort }
     Kind { to: NewsKind }
     Tiles { on: bool }
+    Search { text: str }
 }
 
 /// A release as the page shows it. `artist` is a place in `App.artists`, and `song` one in the library that is on it.
@@ -44,6 +45,11 @@ pub struct NewsView {
     pub sort: NewsSort = .Date
     pub kind: NewsKind = .All
     pub tiles: bool = true
+    /// What is searched for on the page, until it is left.
+    pub query: str = ""
+    /// How many that are out and that are coming fit the search, and how many of each kind in the part on show.
+    pub fit: [u64; 2] = [0; 2]
+    pub kinds: [u64; 5] = [0; 5]
     /// Which of `out` or `coming` are on show, in order.
     pub shown: Vec<u64> = []
     /// Releases that came out since the page was last open.
@@ -117,8 +123,8 @@ fn App.forget_news_choice(mut a: App) needs { sql.Db } fails { sql.Error } {
     a.news.stale = true
 }
 
-fn App.do_news(mut a: App, step: NewsStep) needs { sql.Db } fails { sql.Error } {
-    match step {
+fn App.do_news(mut a: App, move step: NewsStep) needs { sql.Db } fails { sql.Error } {
+    match move step {
         .Switch { on } => a.switch_news(on)?
         .Check => {
             // The artists keep their turns, or a few clicks would ask Deezer hundreds of questions.
@@ -130,6 +136,7 @@ fn App.do_news(mut a: App, step: NewsStep) needs { sql.Db } fails { sql.Error } 
         .Kind { to } => { a.news.kind = to; a.news.all = false; a.arrange_news() }
         .Tiles { on } => { a.news.tiles = on; ownplayer.store.set_setting(NEWS_VIEW, if on { "tiles" } else { "list" })? }
         .All { on } => a.news.all = on
+        .Search { text } => { a.news.query = move text; a.news.all = false; a.arrange_news() }
     }
 }
 
@@ -259,7 +266,7 @@ priv fn App.ask_news_covers(mut a: App, now: u64) needs { sql.Db } fails { sql.E
 /// Lays the cards out when something changed, and notes that the page was seen. Runs after every action.
 fn App.attend_news(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let open = a.at.page is .News
-    if open && !a.news.open { a.news.since = a.news.seen; a.news.stale = true; a.news.all = false }
+    if open && !a.news.open { a.news.since = a.news.seen; a.news.stale = true; a.news.all = false; a.news.query = "" }
     let shut = !open && a.news.open
     a.news.open = open
     // The day isn't known before the first tick, nor by a computer whose clock was never set.
@@ -337,12 +344,11 @@ fn NewsCard.kind(c: NewsCard) -> NewsKind { match c.item.release.kind { "Album" 
 
 fn App.news_cards(a: App) -> view Vec<NewsCard> { if a.news.part is .Out { a.news.out } else { a.news.coming } }
 
-/// How many of the cards are of a kind.
-fn App.count_news(a: App, k: NewsKind) -> u64 {
-    let n: u64 = 0
-    for c in a.news_cards() { if k is .All || c.kind() == k { n += 1 } }
-    n
-}
+/// Whether there is anything of a kind, whatever is searched for.
+fn App.has_news_of(a: App, k: NewsKind) -> bool { k is .All || a.news_cards().any({ c => c.kind() == k }) }
+
+/// Whether a card is what the listener searches for.
+priv fn NewsCard.fits(c: NewsCard, query: str) -> bool { query.is_empty() || ownplayer.track.has_words("${c.item.release.title} ${c.item.by}", query) }
 
 /// Which cards show, and in what order. Cards are in order of their day to begin with, and equal ones keep it.
 fn App.arrange_news(mut a: App) {
@@ -350,6 +356,9 @@ fn App.arrange_news(mut a: App) {
     // What each card is put in order by: a number that goes first when it is high, and a text.
     let by: Vec<(u64, str)> = []
     let played: Map<u64, u64> = Map.new()
+    let q: view str = a.news.query
+    let fit = [a.news.out.count({ c => c.fits(q) }), a.news.coming.count({ c => c.fits(q) })]
+    let kinds: [u64; 5] = [0; 5]
     let cards: view Vec<NewsCard> = a.news_cards()
     for i in 0..cards.len() {
         let c: view NewsCard = cards[i]
@@ -363,8 +372,12 @@ fn App.arrange_news(mut a: App) {
                 ((try played.get(c.artist)).ok() ?? 0, std.text.lower(a.artists[c.artist].title))
             }
         })
+        if !c.fits(q) { continue }
+        for k in 0..NEWS_KINDS.len() { if NEWS_KINDS[k] is .All || NEWS_KINDS[k] == c.kind() { kinds[k] += 1 } }
         if a.news.kind is .All || c.kind() == a.news.kind { out.push(i) }
     }
     out.sort_by(|x: u64, y: u64| -> Ordering { match by[y].0.cmp(by[x].0) { .Equal => match by[x].1.cmp(by[y].1) { .Equal => x.cmp(y), o => o }, o => o } })
     a.news.shown = move out
+    a.news.fit = fit
+    a.news.kinds = kinds
 }

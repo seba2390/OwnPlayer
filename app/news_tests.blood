@@ -83,7 +83,7 @@ test "news can be put in another order and shows one kind alone, and the order a
         r.send(.News { step: .Sort { by: .Kind } })
         assert shown_titles(r.app) == ["Cat", "Dog", "Bee", "Ant"]
         r.send(.News { step: .Kind { to: .Album } })
-        assert shown_titles(r.app) == ["Cat", "Dog"] && r.app.count_news(.Rest) == 1 && r.app.count_news(.All) == 4
+        assert shown_titles(r.app) == ["Cat", "Dog"] && r.app.news.kinds == [4u64, 2, 0, 1, 1]
         r.send(.News { step: .Tiles { on: false } })
         let again = App.open()?
         assert again.news.sort is .Kind && !again.news.tiles
@@ -166,5 +166,56 @@ test "while Deezer is left alone, nothing is looked at before it can be asked ag
         r.app.now = THEN + 900
         r.app.tend_news()?
         assert r.app.news.checking && !r.app.news.whole
+    } }
+}
+
+test "a search on the page looks at titles and artists in both parts, and is gone the next time" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.News { step: .Switch { on: true } })
+        r.app.now = THEN
+        hear_news_of(mut r, .Artist { id: "ann", items: [item("Blå Time", "2026-12-20", "Album"), item("Dog", "2026-12-27", "Single"), item("Blue Hour", "2027-01-02", "EP")] })
+        r.send(.Show { page: .News })
+        r.send(.News { step: .Search { text: "ann bla" } })
+        assert shown_titles(r.app) == ["Blå Time"] && r.app.news.fit == [1u64, 0] && r.app.news.kinds[0] == 1
+        r.send(.News { step: .Search { text: "blu" } })
+        assert r.app.news.shown.is_empty() && r.app.news.fit == [0u64, 1]
+        let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+        // The search goes along to the other part.
+        r.send(.News { step: .Part { to: .Coming } })
+        assert r.app.news.shown.len() == 1
+        r.send(.Show { page: .Songs })
+        r.send(.Show { page: .News })
+        assert r.app.news.query.is_empty() && r.app.news.shown.len() == 1 && r.app.news.fit == [2u64, 1]
+    } }
+}
+
+test "the one that plays has its waveform, as a cover, a wide card and a line, and a click goes to that place" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Hall, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.News { step: .Switch { on: true } })
+        r.app.now = THEN
+        hear_news_of(mut r, .Artist { id: "ann", items: [item("Dog", "2026-12-27", "Single")] })
+        r.send(.Show { page: .News })
+        let of = clip_of_news(r.app.news.out[0])
+        r.send(.Preview { step: .Play { of: of.clone() } })
+        r.clip_comes(of)?
+        r.send(.Tick)
+        r.app.now = THEN
+        assert r.app.hearing(of) is .Playing && r.app.preview.at == 0.0
+        let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+        let shell = ui.FakeShell {}
+        for (sort, tiles) in [(NewsSort.Date, true), (.Title, true), (.Date, false)] {
+            r.send(.News { step: .Sort { by: sort } })
+            r.send(.News { step: .Tiles { on: tiles } })
+            w.invalidate()
+            let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+        }
+        r.send(.Preview { step: .Seek { ratio: 0.5 } })
+        assert r.app.preview.at == 0.5 && r.app.hearing(of) is .Playing
     } }
 }

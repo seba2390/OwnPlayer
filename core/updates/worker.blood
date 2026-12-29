@@ -1,0 +1,60 @@
+/// Looks for a newer version and installs it, in the background.
+namespace ownplayer.updates.worker
+
+pub enum Job {
+    /// Looks for a version newer than `mine`.
+    Check { mine: str }
+    Install { release: ownplayer.updates.Release }
+}
+
+pub enum News {
+    /// There is a newer one. `ready` says whether this copy can replace itself with it.
+    Found { release: ownplayer.updates.Release, ready: bool }
+    /// This is the newest.
+    Newest
+    Unchecked { why: str }
+    Step { step: ownplayer.updates.install.Step }
+    /// It is in place, and opens when this app has quit.
+    Installed
+    Failed { why: str }
+}
+
+/// Runs until `jobs` closes. `folder` is the app's own.
+pub fn worker(folder: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) needs {
+    std.sys.Fs, std.sys.Clock, ownplayer.online.web.Web, ownplayer.updates.install.Programs
+} {
+    let how = ownplayer.updates.install.detect(ownplayer.updates.install.Programs.myself(), ownplayer.updates.install.Programs.home())
+    if how is .Some(h) { ownplayer.updates.install.clean(h, folder) }
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        match move job {
+            .Check { mine } => tell(news, check(mine, how))
+            .Install { release } => tell(news, install(release, how, folder, news))
+        }
+    }
+}
+
+priv fn tell(news: std.sync.Channel<ownplayer.worker.News>, move item: News) { let _ = news.send(.Update { item: move item }) }
+
+fn check(mine: str, how: Option<ownplayer.updates.install.How>) -> News needs { ownplayer.online.web.Web, std.sys.Clock } {
+    match move (try ownplayer.updates.latest()) {
+        .Err(e) => .Unchecked { why: e.why.clone() }
+        .Ok(.None) => .Newest
+        .Ok(.Some(release)) => {
+            if !ownplayer.updates.is_newer(release.version, mine) { return .Newest }
+            let ready = if how is .Some(h) { ownplayer.updates.install.file_for(h, release) is .Some(_) } else { false }
+            .Found { release, ready }
+        }
+    }
+}
+
+priv fn install(release: ownplayer.updates.Release, how: Option<ownplayer.updates.install.How>, folder: str, news: std.sync.Channel<ownplayer.worker.News>) -> News needs {
+    std.sys.Fs, std.sys.Clock, ownplayer.online.web.Web, ownplayer.updates.install.Programs
+} {
+    let .Some(h) = how else { return .Failed { why: "this copy can't replace itself" } }
+    try {
+        let next = ownplayer.updates.install.install(h, release, folder, |step: ownplayer.updates.install.Step| -> () { tell(news, .Step { step }) })?
+        ownplayer.updates.install.Programs.reopen(next.program, next.old)?
+        .Installed
+    } catch { ownplayer.updates.install.Broken { why } => .Failed { why } }
+}

@@ -93,5 +93,5 @@ priv fn piece(mut v: ui.View<Msg>, i: u64, text: str, font: ui.Font, x: f32, y: 
 
 /// Whether such a line is in sight, so the window has to be drawn often.
 fn App.is_shimmering(a: App) -> bool {
-    (a.at.page is .Suggested && a.is_suggesting()) || (a.at.page is .News && a.is_asking_news()) || (a.at.page is .Story && a.online.person.profile is .Looking) || (a.player.loading is .Some(_) && a.waves.waited > SAY_LOADING) || (a.is_filling() && a.online.form.open.finding)
+    (a.at.page is .Suggested && a.is_suggesting()) || (a.at.page is .News && a.is_asking_news()) || (a.at.page is .Story && a.online.person.profile is .Looking) || (a.player.loading is .Some(_) && a.waves.waited > SAY_LOADING) || (a.is_filling() && a.online.form.open.finding) || a.update.is_checking()
 }

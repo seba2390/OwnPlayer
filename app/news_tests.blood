@@ -136,3 +136,35 @@ test "pointing at a release says that it opens in the browser" {
         }
     } }
 }
+
+test "a computer whose clock was never set can still open the page" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.News { step: .Switch { on: true } })
+        r.app.now = 5
+        r.send(.Show { page: .News })
+        let _ = r.news.send(.Releases { item: .Ended { reached: false } })
+        r.send(.Tick)
+        assert r.app.news.out.is_empty()
+    } }
+}
+
+test "while Deezer is left alone, nothing is looked at before it can be asked again" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.News { step: .Switch { on: true } })
+        r.app.now = THEN
+        r.app.news.checked = true
+        ownplayer.online.store.leave("news.list", "whole", THEN + HOUR_S * 50)?
+        ownplayer.online.store.leave("news.list", "lately", THEN + HOUR_S * 50)?
+        for g in r.app.artists { if r.app.lead(g.title) is .Some(x) { ownplayer.online.store.leave("news.heard", x.id, THEN + HOUR_S * 50)? } }
+        r.app.online.closed = [ownplayer.online.doors.Closed { site: ownplayer.online.doors.DEEZER, until: THEN + 900 }]
+        r.app.tend_news()?
+        assert !r.app.news.checking && r.app.news.next_at == THEN + 900
+        r.app.now = THEN + 900
+        r.app.tend_news()?
+        assert r.app.news.checking && !r.app.news.whole
+    } }
+}

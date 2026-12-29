@@ -173,6 +173,10 @@ fn App.tend_news(mut a: App) needs { sql.Db } fails { sql.Error } {
     }
     let list: ownplayer.online.news.Reading = if new || !lists.contains("whole") { .Whole } else if !lists.contains("lately") { .Lately } else { .Nothing }
     if due == 0 && list is .Nothing { return }
+    if list is .Nothing {
+        // Only Deezer is left to ask, and it isn't to be asked before then.
+        if a.deezer_closed_until() is .Some(until) { a.news.next_at = until; return }
+    }
     a.news.whole = list is .Whole
     a.news.checking = true
     a.news.asked = 0
@@ -226,7 +230,7 @@ priv fn App.keep_news(mut a: App, items: [ownplayer.online.news.Item], now: u64)
 
 /// Asks for the covers that are missing, and lets go of what is no longer news.
 priv fn App.ask_news_covers(mut a: App, now: u64) needs { sql.Db } fails { sql.Error } {
-    if !a.has_news_on() { return }
+    if !a.has_news_on() || now < CLOCK_SET { return }
     let first = ownplayer.online.news.date_of(ownplayer.online.news.day_of(now) - ownplayer.online.news.DAYS)
     let old: Vec<str> = [i.release.key.clone() for i in a.news.items if i.release.date.cmp(first) is .Less]
     if !old.is_empty() {
@@ -258,8 +262,8 @@ fn App.attend_news(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error
     if open && !a.news.open { a.news.since = a.news.seen; a.news.stale = true; a.news.all = false }
     let shut = !open && a.news.open
     a.news.open = open
-    // The day isn't known before the first tick.
-    if a.now == 0 { return }
+    // The day isn't known before the first tick, nor by a computer whose clock was never set.
+    if a.now < CLOCK_SET { return }
     if a.news.stale { a.lay_news() }
     if (open && a.news.unseen > 0) || shut {
         a.news.seen = seconds()

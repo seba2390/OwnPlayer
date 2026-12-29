@@ -43,7 +43,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         dots_menu(a, t, mut v)
         editor(a, t, mut v)
         scrollbars(a, true, t, mut v)
-        tip(a, t, mut v)
+        if a.agent.enabled && a.agent.expanded { agent_drawer(a, t, mut v) } else { tip(a, t, mut v) }
     }
 }
 
@@ -64,6 +64,7 @@ priv fn contents(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
 
 priv fn keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Space, ui.Mods {}, .Toggle)
+    if a.agent.enabled && a.agent.expanded && !(a.at.page is .Player) && !a.is_opening() { return }
     if a.at.page is .Map { map_keys(mut v) } else {
         v.key(.Up, ui.Mods {}, .Move { by: -1 })
         v.key(.Down, ui.Mods {}, .Move { by: 1 })

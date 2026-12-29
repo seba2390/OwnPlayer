@@ -63,9 +63,24 @@ Add only the flags you want to grant when starting the player. Permissions apply
 
 A metadata change is an OwnPlayer override. Rescans keep it and the source file stays untouched. Duplicate suggestions compare the given song with others by title and artist, ignoring case and surrounding whitespace. Check duration, album and format before deciding which recording to keep.
 
-Click Agent Mode above Add music to see the last four actions. The mode button cycles through Ambient, Follow and Silent. Follow opens a saved playlist or focuses a song on the sound map. It stays on the current page while you name, edit or confirm deletion of a playlist or edit song details. Undo restores the latest playlist, favorite or detail change if the affected data still matches. Undoing creation removes that playlist. Duplicate-only edits and repeated writes of the same override leave Undo available for the last actual change. Activity and undo expire when the player closes.
+### Watching changes
 
-If you pause while a song is still loading, the player cancels its pending start and keeps the song in the queue. Use play to resume.
+Click the Agent Mode row above Add music to open the activity drawer. It shows the last four actions,
+the latest change with its artwork and the permissions you granted at startup. Close it with Escape,
+the close button or a click outside. Playback controls remain available.
+
+- **Ambient** keeps your current page. Open a changed playlist to see its summary and Undo. A plus
+  marks each newly added song. The sound map rings those same songs and marks them in the match list.
+- **Follow** also opens a saved playlist or focuses a song on the sound map. It keeps the current
+  page while you name, edit or confirm deletion of a playlist or edit song details.
+- **Silent** hides the highlights and keeps navigation in your hands. You can still open the drawer.
+
+Undo restores the latest playlist, favorite or detail change if the affected data still matches.
+Undoing creation removes the playlist. Duplicate-only edits and repeated writes of the same override
+preserve the previous Undo. Closing the player clears activity and Undo.
+
+If you pause while a song is still loading, the player cancels its pending start and keeps the song in
+the queue. Use play to resume.
 
 ### Client example
 

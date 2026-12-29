@@ -36,7 +36,7 @@ fn App.act(
 ) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } fails { sql.Error, ownplayer.output.Error } {
     match move msg {
         .AgentPanel => a.agent.expanded = !a.agent.expanded
-        .AgentMode => a.agent.mode = match a.agent.mode { .Ambient => .Follow, .Follow => .Silent, .Silent => .Ambient }
+        .AgentMode { mode } => a.agent.mode = mode
         .AgentUndo => if !a.undo_agent()? { a.say_briefly(a.theme.tr("Could not undo. Check for newer edits or an open editor.")) }
         .Tick => {
             if a.agent.enabled { a.agent.tick() }

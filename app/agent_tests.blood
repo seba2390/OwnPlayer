@@ -76,7 +76,7 @@ test "agent panel follows saved lists and undo refuses newer edits" {
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true, library: true }
         r.send(.AgentPanel)
-        r.send(.AgentMode)
+        r.send(.AgentMode { mode: .Follow })
         assert r.app.agent.expanded && r.app.agent.mode == .Follow
         let _ = r.ask("{\"tool\":\"begin_task\",\"value\":\"Building\"}")
         assert r.app.agent.task == "Building"
@@ -113,10 +113,20 @@ test "the expanded agent panel fits the smallest window in both languages" {
             let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
             let side = ui.key("root").child("window").child("main").child("side")
             let panel = w.rect_of(side.child("agent")) ?? ui.Rect.zero()
-            let undo = w.rect_of(side.child("agent").child("options").child("undo")) ?? ui.Rect.zero()
+            let key = ui.key("root").child("activity").child("edge").child("drawer")
+            let drawer = w.rect_of(key) ?? ui.Rect.zero()
+            let undo = w.rect_of(key.child("change").child("action").child("undo")) ?? ui.Rect.zero()
+            let modes = w.rect_of(key.child("modes").child("Silent")) ?? ui.Rect.zero()
+            let last = w.rect_of(key.child("grants").child("playback")) ?? ui.Rect.zero()
+            let history = w.rect_of(key.child("history")) ?? ui.Rect.zero()
             let foot = w.rect_of(side.child("foot")) ?? ui.Rect.zero()
             assert panel.h > 0.0 && panel.y > 0.0 && panel.y + panel.h <= foot.y
-            assert undo.w > 0.0 && undo.x + undo.w <= panel.x + panel.w
+            assert drawer.w > 0.0 && drawer.x + drawer.w == r.app.w
+            assert drawer.y + drawer.h <= r.app.h - BAR_H
+            assert undo.w > 0.0 && undo.x + undo.w <= drawer.x + drawer.w
+            assert modes.w > 0.0 && modes.x + modes.w <= drawer.x + drawer.w
+            assert history.h > 0.0 && history.y >= undo.y + undo.h
+            assert last.h > 0.0 && last.y + last.h <= drawer.y + drawer.h
         }
     }
 }
@@ -196,5 +206,38 @@ test "agent revisions reject a recreated playlist and task labels stay on one li
         assert r.app.write_playlist(old)? is .Err(_)
         let _ = r.ask(r#"{"tool":"begin_task","value":"  Mix\tfor\nSunday\u202e "}"#)
         assert r.app.agent.task == "Mix for Sunday"
+    } }
+}
+
+test "agent playlist feedback marks only new songs and respects silent mode and local changes" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.agent = Agent { enabled: true, playlists: true, mode: .Follow }
+        let x = r.app.tracks[0].id.clone()
+        let y = r.app.tracks[1].id.clone()
+        let make = Request { tool: "create_playlist", name: .Some("Weekend"), changes: [Change { action: "add", song: x.clone() }] }
+        let p = std.json.decode<SavedList>(r.ask(std.json.encode(make)))?
+        let change = Request { tool: "edit_playlist", id: p.playlist.id, revision: p.revision, changes: [
+            Change { action: "add", song: y.clone() }, Change { action: "move", song: x.clone() }
+        ] }
+        assert r.app.write_playlist(change)? is .Ok(_)
+        assert r.app.agent_playlist() && r.app.agent.added(y) && !r.app.agent.added(x)
+        for t in ownplayer.themes.THEMES {
+            r.app.theme = t.clone()
+            let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+            let shell = ui.FakeShell {}
+            let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+            let table = ui.key("root").child("window").child("main").child("content").child("under").child("page").child("body").child("table")
+            let summary = w.rect_of(table.child("agent_summary")) ?? ui.Rect.zero()
+            let rows = w.rect_of(table.child("songs")) ?? ui.Rect.zero()
+            assert summary.h == COLUMNS_H && rows.h > 0.0 && rows.y >= summary.y + summary.h
+        }
+        r.send(.AgentMode { mode: .Silent })
+        assert !r.app.agent_playlist() && !r.app.agent.added(y)
+        r.send(.AgentMode { mode: .Ambient })
+        assert r.app.agent_playlist() && r.app.agent.added(y)
+        r.send(.List { step: .DropRow { row: 0 } })
+        assert !r.app.agent_playlist() && !r.app.agent.has_additions()
     } }
 }

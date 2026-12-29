@@ -2,7 +2,7 @@
 /// `{1}` and `{2}` are where values go, and may change places.
 namespace ownplayer.words.danish
 
-pub const TEXTS: [(str, str); 848] = [
+pub const TEXTS: [(str, str); 857] = [
     ("A Chinese streaming service that knows much music from everywhere.", "En kinesisk streamingtjeneste, der kender meget musik fra hele verden.")
     ("A few lines about each artist", "Et par linjer om hver kunstner")
     ("A few lines about each artist.", "Et par linjer om hver kunstner.")
@@ -24,8 +24,11 @@ pub const TEXTS: [(str, str); 848] = [
     ("Add to favorites", "Føj til favoritter")
     ("Add to queue", "Føj til køen")
     ("Added", "Tilføjet")
+    ("Added by agent", "Tilføjet af agent")
+    ("Added {1}", "Tilføjede {1}")
     ("Agent Mode", "Agenttilstand")
     ("Agent Mode disabled", "Agenttilstand er slået fra")
+    ("Agent activity", "Agentaktivitet")
     ("Agent · {1}", "Agent · {1}")
     ("AirPlay", "AirPlay")
     ("Album", "Album")
@@ -83,6 +86,8 @@ pub const TEXTS: [(str, str); 848] = [
     ("Built in", "Indbygget")
     ("By artist", "Efter kunstner")
     ("By title", "Efter titel")
+    ("Can control", "Kan styre")
+    ("Can edit", "Kan redigere")
     ("Can't be reached", "Kan ikke nås")
     ("Can't open {1}, so its songs were left as they are.", "Kan ikke åbne {1}, så sangene derfra er ladt, som de er.")
     ("Cancel", "Annuller")
@@ -436,6 +441,7 @@ pub const TEXTS: [(str, str); 848] = [
     ("Pause", "Pause")
     ("Peaks", "Tinder")
     ("Percussionist", "Percussionist")
+    ("Permissions", "Tilladelser")
     ("Person", "Person")
     ("Pianist", "Pianist")
     ("Pick a song", "Vælg en sang")
@@ -448,6 +454,7 @@ pub const TEXTS: [(str, str); 848] = [
     ("Play on", "Afspil på")
     ("Play or pause", "Afspil eller pause")
     ("Play these", "Afspil disse")
+    ("Playback", "Afspilning")
     ("Player or library error. Check state before retrying", "Fejl i afspiller eller bibliotek. Tjek status før næste forsøg")
     ("Playing", "Afspilles")
     ("Playing now", "Afspilles nu")
@@ -474,10 +481,12 @@ pub const TEXTS: [(str, str); 848] = [
     ("Rapper", "Rapper")
     ("Read less", "Læs mindre")
     ("Read more", "Læs mere")
+    ("Read only", "Kun læsning")
     ("Read playlist", "Læste playliste")
     ("Read song details", "Læste sangdata")
     ("Reading about {1}", "Læser om {1}")
     ("Reading your music", "Læser din musik")
+    ("Recent activity", "Seneste aktivitet")
     ("Recently added", "Tilføjet for nylig")
     ("Recently played", "Afspillet for nylig")
     ("Released posthumously", "Udgivet posthumt")

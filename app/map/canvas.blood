@@ -177,8 +177,14 @@ priv fn song_dots(a: App, f: Focus, t: ownplayer.themes.Theme, w: f32, h: f32, p
         let r = reach(a, i, nodes[i], special)
         let edge = r * (1.0 + soft.spread) + 2.0
         if x < -edge || y < -edge || x > w + edge || y > h + edge { continue }
-        let ink = if special { ownplayer.themes.ink(t.accent) } else { group_ink(nodes[i].group, t) }
-        if f.haze_on(i) > 0.0 {
+        let added = a.agent.added(nodes[i].id)
+        let ink = if special || added { ownplayer.themes.ink(t.accent) } else { group_ink(nodes[i].group, t) }
+        if added {
+            let ring = Stroke { ax: x, ay: y, bx: x, by: y, width: r * 2.0 + 13.0, ink: ink.with_alpha(0.23) }
+            front.push(ring)
+            front.push(Stroke { width: r * 2.0 + 7.0, ink, ..ring })
+        }
+        if !added && f.haze_on(i) > 0.0 {
             // The colors of a cover run into each other, and those of a dot into the page.
             let blurred = if sleeved && !special { a.tone_at(i) ?? ink } else { ink }
             hazy_dot(mut far, x, y, r, blurred, soft)

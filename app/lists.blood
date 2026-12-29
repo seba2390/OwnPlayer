@@ -166,6 +166,12 @@ fn App.arrange_list(mut a: App, move step: ListStep) needs { sql.Db } fails { sq
             }
         }
     }
+    // Dismiss the previous edit when the listener changes the same playlist.
+    if a.agent.undo is .List { id, revision, .. } {
+        if a.lists.all.find_index({ p => p.id == id }) is .Some(i) && a.revision(a.lists.all[i]) != revision {
+            a.agent.clear_change()
+        }
+    }
     a.filter()
 }
 

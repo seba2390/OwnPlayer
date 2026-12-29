@@ -19,7 +19,7 @@ fn Agent.deleted(mut g: Agent, id: i64) {
     if !g.enabled { return }
     let n = (try g.reused.get(id)).ok() ?? 0
     let _ = g.reused.insert(id, n + 1)
-    if g.undo is .List { id: target, .. } && target == id { g.undo = .None }
+    if g.undo is .List { id: target, .. } && target == id { g.clear_change() }
 }
 
 /// Include the contents so ordinary UI edits invalidate previously read revisions.
@@ -87,7 +87,13 @@ fn App.write_playlist(mut a: App, q: Request) -> Result<AgentReply, str> needs {
     if !q.preview && !unchanged {
         ownplayer.playlists.save_list(p, if creating { ownplayer.playlists.Save.Create } else { ownplayer.playlists.Save.Update })?
         let before = if creating { Option<ownplayer.playlists.Playlist>.None } else { Option<ownplayer.playlists.Playlist>.Some(a.lists.all[at].clone()) }
-        a.agent.saved(.List { id: p.id, revision: reply.revision.clone(), before }, move touched)
+        // Mark only net additions. Moving a song or removing and reinserting it is not an addition.
+        let added: Set<str> = Set.new()
+        for song in touched.items_view() {
+            if before is .Some(old) && old.songs.contains(song) { continue }
+            let _ = added.insert(song.clone())
+        }
+        a.agent.saved(.List { id: p.id, revision: reply.revision.clone(), before, added }, move touched)
         if creating { a.lists.all.push(p) } else { a.lists.all[at] = p }
         a.glance.stale = true
         if a.can_follow_agent() { a.enter(.Playlist, reply.playlist.id) }

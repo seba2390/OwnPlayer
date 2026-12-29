@@ -6,6 +6,8 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-29
+
 ### Added
 
 - Agent Mode lets an AI assistant browse your music, build playlists and play songs over MCP, with

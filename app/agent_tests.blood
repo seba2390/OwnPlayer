@@ -69,3 +69,31 @@ test "agent controls respect app permissions, validation and playback state" {
         assert r.ask("{\"tool\":\"playback\",\"action\":\"volume\",\"amount\":101}").contains("100")
     } }
 }
+
+test "agent panel follows saved lists and undo refuses newer edits" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.agent = Agent { enabled: true, playlists: true, library: true }
+        r.send(.AgentPanel)
+        r.send(.AgentMode)
+        assert r.app.agent.expanded && r.app.agent.mode == .Follow
+        let _ = r.ask("{\"tool\":\"begin_task\",\"value\":\"Building\"}")
+        assert r.app.agent.task == "Building"
+        let make = "{\"tool\":\"create_playlist\",\"name\":\"Test\"}"
+        let _ = r.ask(make)
+        assert r.app.at.page is .Playlist
+        r.send(.AgentUndo)
+        assert r.app.lists.all.is_empty() && ownplayer.playlists.load()?.is_empty()
+        let _ = r.ask(make)
+        r.app.lists.all[0].name = "Changed"
+        assert !r.app.undo_agent()?
+        let id = r.app.tracks[0].id.clone()
+        let _ = r.ask("{\"tool\":\"set_favorite\",\"id\":\"$id\",\"favorite\":true}")
+        assert r.app.undo_agent()? && !r.app.tracks[0].favorite
+        let _ = r.ask("{\"tool\":\"edit_metadata\",\"id\":\"$id\",\"field\":\"title\",\"value\":\"Pine\"}")
+        assert r.app.undo_agent()? && r.app.tracks[0].title == "Aspen"
+        let _ = r.ask("{\"tool\":\"end_task\"}")
+        assert r.app.agent.task.is_empty() && r.app.agent.history.len() == 4
+    } }
+}

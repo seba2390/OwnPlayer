@@ -44,6 +44,7 @@ async def smoke(binary: str, root: Path):
                 assert not result.isError, result.content
                 return result.structuredContent
 
+            await call("begin_task", label="Testing the library")
             for _ in range(30):
                 page = await call("list_songs")
                 if len(page["songs"]) == 2:
@@ -57,6 +58,7 @@ async def smoke(binary: str, root: Path):
             denied = await client.call_tool("set_favorite", {"id": x, "favorite": True})
             assert denied.isError
             assert not (await call("find_duplicates", id=x))["songs"]
+            await call("update_task", label="Making a playlist")
             made = await call("create_playlist", name="Smoke", songs=[x, y])
             pid = made["playlist"]["id"]
             listed = await call("get_playlist", id=pid)
@@ -64,6 +66,7 @@ async def smoke(binary: str, root: Path):
                                 changes=[{"action": "move", "song": y, "before": x}])
             assert edited["order"] == [y, x]
             assert (await call("list_playlists"))["playlists"][0]["count"] == 2
+            await call("end_task")
     finally:
         if app.returncode is None:
             app.terminate()

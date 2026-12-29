@@ -37,6 +37,9 @@ pub enum Sort { Title, Artist, Album }
 pub enum AlbumSort { Title, Artist, Newest, Added }
 
 pub enum Msg {
+    AgentPanel
+    AgentMode
+    AgentUndo
     Opening { step: OpeningStep }
     /// Feeds the sound card and collects finished work.
     Tick

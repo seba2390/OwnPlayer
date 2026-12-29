@@ -49,3 +49,41 @@ Keep the existing responsiveness limits in `app/speed_tests.blood`. Test browsin
 Start a single instance of the player with `ownplayer --agent "$HOME/.ownplayer-agent"`. It creates a private directory. Use a short absolute path under a trusted parent. The socket grants local processes running as your user the same access as the client. Never share the directory. After an abnormal exit use a fresh directory or remove the stale socket once the player is closed.
 
 Configure a local stdio MCP client with command `uv` and arguments `["run", "/absolute/path/to/OwnPlayer/script/ownplayer_mcp.py"]`. The first run installs the pinned Python MCP SDK in uv's cache. Add `--directory` and the same absolute directory to the arguments if you used a different location. Keep the player open. No TCP listener or separate database connection is needed.
+
+### Permissions and controls
+
+Add only the flags you want to grant when starting the player. Permissions apply to all clients using this directory until the player exits. Tools remain discoverable when a write permission is off, and the player rejects the call.
+
+| Flag | Additional tools |
+|---|---|
+| None | Library and playlist reads, `playback` status, `similar_songs`, `find_duplicates`, and the three task labels |
+| `--allow-playlists` | `create_playlist` and `edit_playlist`, including previews |
+| `--allow-playback` | `playback` actions play, pause, next, previous, seek (milliseconds) and volume (0–100) |
+| `--allow-library` | `set_favorite` and `edit_metadata` for title, artist, album, genre, year and track number |
+
+A metadata change is an OwnPlayer override. Rescans keep it and the source file stays untouched. Duplicate suggestions compare the given song with others by title and artist, ignoring case and surrounding whitespace. Check duration, album and format before deciding which recording to keep.
+
+Click Agent Mode above Add music to see the last four actions. The mode button cycles through Ambient, Follow and Silent. Follow opens a saved playlist or focuses a song on the sound map. Undo restores the latest playlist, favorite or detail change if the affected data still matches. Undoing creation removes that playlist. Activity and undo expire when the player closes.
+
+### Client example
+
+For a client that accepts an `mcpServers` object, replace the example script path with your checkout path.
+
+```json
+{
+  "mcpServers": {
+    "ownplayer": {
+      "command": "uv",
+      "args": ["run", "/absolute/path/to/OwnPlayer/script/ownplayer_mcp.py"]
+    }
+  }
+}
+```
+
+Ask the client to list your playlists, then preview a playlist from a few song IDs. To move one song before another, call `edit_playlist` with the playlist ID, the latest `get_playlist` revision, and `changes` such as `[{"action":"move","song":"id-a","before":"id-b"}]`. Use `preview: true` to see the resulting order. Preview IDs and revisions are provisional. After a timeout, read back the current state before retrying a write.
+
+### Draft limits
+
+Song pages follow the current library sort. Filters use exact values. Use `offset` and `next_offset` with up to 100 entries per page and compare revisions across playlist pages. Requests are limited to 64 KiB and playlist batches to 500 changes. The UI shows completed actions and supplied progress labels. A client disconnect cannot be inferred from silence between calls.
+
+Run `blood build -o /tmp/op_agent` and `uv run script/test_mcp.py /tmp/op_agent` for a local integration check. This launches a silent window with a temporary library and a real stdio client.

@@ -61,8 +61,12 @@ fn App.write_playlist(mut a: App, q: Request) -> Result<str, str> needs { sql.Db
     for id in p.songs { if a.place_of(id) is .Some(i) { duration = duration.saturating_add(a.tracks[i].duration_ms) } }
     let reply = SavedList { playlist: list_info(p), revision: a.revision(p), preview: q.preview, skipped, duration_ms: duration, order: p.songs.clone() }
     if !q.preview {
-        ownplayer.playlists.save_list(p, creating)?
+        ownplayer.playlists.save_list(p, if creating { ownplayer.playlists.Save.Create } else { ownplayer.playlists.Save.Update })?
+        let before = if creating { Option<ownplayer.playlists.Playlist>.None } else { Option<ownplayer.playlists.Playlist>.Some(a.lists.all[at].clone()) }
+        a.agent.undo = .List { id: p.id, revision: reply.revision.clone(), before }
+        a.agent.touched = [c.song.clone() for c in q.changes if c.action != "remove"]
         if creating { a.lists.all.push(p) } else { a.lists.all[at] = p }
+        if a.agent.mode is .Follow && !a.has_typed() { a.enter(.Playlist, reply.playlist.id) }
         a.glance.stale = true
         a.filter()
     }

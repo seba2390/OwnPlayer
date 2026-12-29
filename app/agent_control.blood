@@ -45,6 +45,7 @@ fn App.control_agent(
     let .Some(i) = a.place_of(q.id) else { return .Err("Unknown song") }
     if q.tool == "similar_songs" {
         if a.map.graph.find(q.id) is .None { return .Err("Song is not on the sound map yet") }
+        if a.agent.mode is .Follow && !a.has_typed() { a.on_map(.Visit { id: q.id.clone() }, decode)? }
         let out = Matches {}
         for n in a.neighbors(q.id) { out.matches.push(MatchInfo { song: info_for(a.tracks[n.track]), percent: n.percent, reasons: n.reasons.clone() }) }
         return .Ok(std.json.encode(out))
@@ -65,19 +66,25 @@ fn App.control_agent(
     if !a.agent.library { return .Err("Enable --allow-library in OwnPlayer") }
     if q.tool == "set_favorite" {
         let .Some(on) = q.favorite else { return .Err("Missing favorite value") }
-        if on != a.tracks[i].favorite { a.act(.Favorite { id: q.id.clone() }, decode, scan, news)? }
+        if on != a.tracks[i].favorite {
+            a.act(.Favorite { id: q.id.clone() }, decode, scan, news)?
+            a.agent.undo = .Heart { id: q.id.clone(), on }
+        }
     } else if q.tool == "edit_metadata" {
         if a.is_filling() || !(a.editor.what is .Nothing) { return .Err("Close the details editor first") }
         let .Some(field) = ownplayer.edits.from_key(q.field) else { return .Err("Invalid field") }
         if !(field is .Title | .Artist | .Album | .Genre | .Year | .Number) { return .Err("Unsupported field") }
         let .Ok(clean) = ownplayer.edits.check(field, q.value, a.theme.tongue) else { return .Err("Invalid field value") }
         let edits = (try a.online.edits.get(q.id)).ok() ?? ownplayer.edits.Edits {}
+        let before = edits.clone()
         edits.set(field, clean)
         ownplayer.online.store.save_edits(q.id, edits)?
+        a.agent.undo = .Details { id: q.id.clone(), before, after: edits.clone() }
         let _ = a.online.edits.insert(q.id.clone(), edits)
         a.lay_over()
         a.check_info()
     } else { return .Err("Unknown action") }
+    a.agent.touched = [q.id.clone()]
     let .Some(k) = a.place_of(q.id) else { return .Err("Song unavailable") }
     .Ok(std.json.encode(info_for(a.tracks[k])))
 }

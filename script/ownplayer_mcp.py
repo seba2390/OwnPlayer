@@ -128,6 +128,24 @@ def edit_metadata(id: str, field: Literal["title", "artist", "album", "genre", "
     return request("edit_metadata", **locals())
 
 
+@server.tool()
+def begin_task(label: str) -> dict[str, object]:
+    """Show a short description of the current task in OwnPlayer."""
+    return request("begin_task", value=label)
+
+
+@server.tool()
+def update_task(label: str) -> dict[str, object]:
+    """Update the user-visible progress label."""
+    return request("update_task", value=label)
+
+
+@server.tool()
+def end_task() -> dict[str, object]:
+    """Clear the task label after success, cancellation or failure."""
+    return request("end_task")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--directory", type=Path, default=directory)

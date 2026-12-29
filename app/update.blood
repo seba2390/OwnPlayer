@@ -35,7 +35,11 @@ fn App.act(
     news: std.sync.Channel<ownplayer.worker.News>,
 ) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } fails { sql.Error, ownplayer.output.Error } {
     match move msg {
+        .AgentPanel => a.agent.expanded = !a.agent.expanded
+        .AgentMode => a.agent.mode = match a.agent.mode { .Ambient => .Follow, .Follow => .Silent, .Silent => .Ambient }
+        .AgentUndo => if !a.undo_agent()? { a.say_briefly("Could not undo. Check for newer edits or an open editor.") }
         .Tick => {
+            if a.agent.pulse > 0 { a.agent.pulse -= 1; if a.agent.pulse == 0 { a.agent.touched = [] } }
             while move news.try_recv() is .Ok(item) { a.hear(move item, decode)? }
             if a.player.pump() {
                 if a.player.trouble is .Some(why) { a.jot(.Warn, "sound", "a song broke off"); a.say(a.theme.put("The song broke off: {1}", ["$why"])) }

@@ -69,14 +69,26 @@ pub fn fetch(all: [Package], folder: str, tell: |u64| -> bool) -> bool needs { s
         for p in all {
             if !is_here(p, folder) {
                 let archive = std.path.join(folder, "${p.sha256[0..12]}.part")
-                if !fill(p, archive, |n: u64| -> bool { tell(before + n) })? { return false }
-                if hash_of(archive)? != p.sha256 { std.sys.Fs.remove(archive)?; fail Broken { why: "the download was damaged" } }
+                if !bring(p.url, p.sha256, p.bytes, archive, PART, |n: u64| -> bool { tell(before + n) })? { return false }
                 unpack(p, archive, folder)?
                 std.sys.Fs.remove(archive)?
             }
             before += p.bytes
             if !tell(before) { return false }
         }
+        true
+    } catch {
+        std.sys.IoError { kind, .. } => fail Broken { why: "$kind" }
+        Broken { why } => fail Broken { why }
+    }
+}
+
+/// Brings the file at `url` to `path`, `part` bytes at a time, going on with what is there. `tell` is as for `fetch`.
+/// One whose checksum doesn't fit is thrown away.
+pub fn bring(url: str, sha256: str, bytes: u64, path: str, part: u64, tell: |u64| -> bool) -> bool needs { std.sys.Fs, std.sys.Clock, ownplayer.online.web.Web } fails { Broken } {
+    try {
+        if !fill(url, bytes, path, part, tell)? { return false }
+        if hash_of(path)? != sha256 { std.sys.Fs.remove(path)?; fail Broken { why: "the download was damaged" } }
         true
     } catch {
         std.sys.IoError { kind, .. } => fail Broken { why: "$kind" }
@@ -91,15 +103,15 @@ priv fn is_here(p: Package, folder: str) -> bool needs { std.sys.Fs } {
 }
 
 /// Fetches the rest of what is at `archive`.
-priv fn fill(p: Package, archive: str, tell: |u64| -> bool) -> bool needs { std.sys.Fs, std.sys.Clock, ownplayer.online.web.Web } fails { std.sys.IoError, ownplayer.online.web.Unreachable } {
+priv fn fill(url: str, bytes: u64, archive: str, step: u64, tell: |u64| -> bool) -> bool needs { std.sys.Fs, std.sys.Clock, ownplayer.online.web.Web } fails { std.sys.IoError, ownplayer.online.web.Unreachable } {
     let fd = std.sys.Fs.open(archive, .ReadWriteCreate)?
     defer std.sys.Fs.close_quiet(move fd)
     let have = std.sys.Fs.size(fd)?
     // More than there is can't be the same file.
-    if have > p.bytes { std.sys.Fs.truncate(fd, 0)?; have = 0 }
-    while have < p.bytes {
+    if have > bytes { std.sys.Fs.truncate(fd, 0)?; have = 0 }
+    while have < bytes {
         if !tell(have) { return false }
-        let part = ownplayer.online.web.part(p.url, have, std.num.min(PART, p.bytes - have))?
+        let part = ownplayer.online.web.part(url, have, std.num.min(step, bytes - have))?
         if part.is_empty() { fail ownplayer.online.web.Unreachable { why: "the file ended early", gone: true } }
         let written: u64 = 0
         while written < part.len() { written += std.sys.Fs.write_at(fd, have + written, part.view_of()[written..part.len()])? }

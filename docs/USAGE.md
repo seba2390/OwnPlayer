@@ -51,3 +51,12 @@ Linux), and decoded copies and small copies of covers and photos go in `ownplaye
 cache folder (`~/.cache`), where they can be thrown away at any time. `--data DIR`
 keeps both in `DIR` instead. `OWNPLAYER_FFMPEG_PATH` and `OWNPLAYER_FFPROBE_PATH` choose another
 ffmpeg, and `OWNPLAYER_MODEL` another place for the sound map's model.
+
+## When something goes wrong
+
+If OwnPlayer crashes or stops answering, it says so the next time it starts, with what went wrong
+and a button that opens a filled in report on GitHub. You read it and press Submit; nothing is sent
+by itself. "Report a problem" in the settings, under About, does the same for everything else.
+
+The log is `logs/ownplayer.log` beside the library, and the reports are in `crashes`. Neither has
+your home folder's name or any keys in it. "Keep a log" under About turns the log off.

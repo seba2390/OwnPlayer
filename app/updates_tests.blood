@@ -1,0 +1,61 @@
+namespace ownplayer.app
+
+priv fn offered() -> ownplayer.updates.Release {
+    ownplayer.updates.Release {
+        version: "0.8.0", page: "https://github.com/seba2390/OwnPlayer/releases/tag/v0.8.0", day: "2027-01-05", files: []
+        notes: [ownplayer.updates.notes.Section { kind: .New, entries: [ownplayer.updates.notes.Entry { title: "A door", text: "It opens." } for _ in 0..30u64] }]
+    }
+}
+
+priv fn Rig.tell(mut r: Rig, move item: ownplayer.updates.worker.News) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
+    let _ = r.news.send(.Update { item: move item })
+    r.send(.Tick)
+}
+
+test "a newer version is offered, can wait, and is installed when asked" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.update.look(false)
+        r.app.update.look(false)
+        assert r.app.update.ask.len() == 1 && !r.app.update.is_checking()
+        r.tell(.Found { release: offered(), ready: true })
+        assert r.app.shows_update()
+        r.send(.Update { step: .Later })
+        assert !r.app.shows_update() && r.app.update.said(r.app.theme).contains("0.8.0")
+        // Looking again brings it back.
+        r.send(.Update { step: .Check })
+        r.tell(.Found { release: offered(), ready: true })
+        r.app.update.ask.clear()
+        r.send(.Update { step: .Install })
+        r.send(.Update { step: .Install })
+        assert r.app.update.ask.len() == 1 && r.app.update.is_working()
+        // It can't be closed halfway.
+        r.send(.Update { step: .Later })
+        assert r.app.shows_update()
+        r.tell(.Failed { why: "no room" })
+        assert r.app.update.state == .Failed { why: "no room" } && !r.app.update.is_over()
+        r.send(.Update { step: .Install })
+        r.tell(.Installed)
+        assert r.app.update.is_over()
+    } }
+}
+
+test "a copy that can't replace itself opens the page, and trouble is told only to who asked" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.update.look(false)
+        r.tell(.Unchecked { why: "no net" })
+        assert r.app.update.said(r.app.theme).is_empty() && r.app.error is .None && !r.app.shows_update()
+        r.send(.Update { step: .Check })
+        r.tell(.Unchecked { why: "no net" })
+        assert r.app.update.said(r.app.theme).contains("no net")
+        r.tell(.Found { release: offered(), ready: false })
+        r.app.update.ask.clear()
+        r.send(.Update { step: .Install })
+        assert r.app.online.visit == .Some(offered().page) && r.app.update.ask.is_empty() && !r.app.shows_update()
+        r.send(.Setting { step: .Updates { on: false } })
+        assert !App.open()?.prefs.updates
+    } }
+}

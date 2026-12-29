@@ -1,0 +1,109 @@
+/// The card that offers a newer version, with what is new in it, over the blurred window.
+namespace ownplayer.app
+
+const UPDATE_W: f32 = 560.0
+/// What the changes may take of the window's height, and what they never take more than.
+const NOTES_PART: f32 = 0.5
+const NOTES_MOST: f32 = 400.0
+const BADGE: f32 = 28.0
+/// How much of the bar runs through it while nobody knows how far the work is.
+const RUNNER: f32 = 0.3
+
+fn update_card(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if !a.shows_update() { return }
+    let .There { release, ready } = a.update.offer else { return }
+    in_front_blurred(mut v, "update", UPDATE_W, t, .Update { step: .Later }, .Update { step: .Later }) { mut v =>
+        v.row("head", ui.Box { h: .Hug, gap: 16.0, align: .Center }) { mut v =>
+            logo(mut v, 52.0, t)
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                words(mut v, "title", t.put("OwnPlayer {1} is ready", [release.version.clone()]), .Fill, 21.0, ui.FACE_BOLD, t.text)
+                let have = t.put("You have {1}", [a.update.mine.clone()])
+                let out = if release.day.is_empty() { "" } else { " · ${t.put("Released {1}", [ownplayer.online.profile.show_date(release.day, t.tongue)])}" }
+                words(mut v, "under", "$have$out", .Fill, 13.5, ui.FACE_REGULAR, t.soft)
+            }
+            icon_button(mut v, "page", t.tr("Open the release on GitHub"), .Web, 18.0, t.soft, t, .Online { step: .Visit { url: release.page.clone() } })
+        }
+        if !release.notes.is_empty() {
+            rule_line(mut v, "rule", t)
+            let most = std.num.min(a.h * NOTES_PART, NOTES_MOST)
+            scroller(a, mut v, "notes", ui.Box { w: .Fill, h: .Hug, max_h: most, gap: 20.0 }, BAR_BESIDE, true) { mut v =>
+                for i in 0..release.notes.len() { v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 9.0 }) { mut v => news_part(release.notes[i], t, mut v) } }
+            }
+            rule_line(mut v, "rule_2", t)
+        }
+        status(a.update, ready, t, mut v)
+        if a.update.is_working() || a.update.is_over() { return }
+        v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, gap: 10.0, justify: .Center }) { mut v =>
+            let failed = a.update.state is .Failed { .. }
+            pill(mut v, "later", t.tr("Later"), .None, false, 42.0, t, .Update { step: .Later })
+            let does = if failed { t.tr("Try again") } else if ready { t.tr("Download and install") } else { t.tr("Download") }
+            pill(mut v, "install", does, .Some(.Download), true, 42.0, t, .Update { step: .Install })
+        }
+    }
+}
+
+/// The symbol and the name of a part of the changes.
+priv fn face_of(kind: ownplayer.updates.notes.Kind, t: ownplayer.themes.Theme) -> (Icon, str) {
+    match kind {
+        .New => (.Sparkle, t.tr("New"))
+        .Changed => (.Sliders, t.tr("Improved"))
+        .Fixed => (.Wrench, t.tr("Fixed"))
+        .Removed => (.Trash, t.tr("Removed"))
+        .Security => (.Shield, t.tr("Security"))
+        .Other { name } => (.Info, if name.is_empty() { t.tr("What's new") } else { t.tr(name) })
+    }
+}
+
+priv fn news_part(s: ownplayer.updates.notes.Section, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let (mark, name) = face_of(s.kind, t)
+    v.row("name", ui.Box { w: .Fill, h: .Fixed { pt: BADGE }, gap: 10.0, align: .Center }) { mut v =>
+        let ground = v.style(ui.Style { radius: 9.0, bg: .Some(ownplayer.themes.ink(t.selected)) })
+        v.row("badge", ui.Box { w: .Fixed { pt: BADGE }, h: .Fixed { pt: BADGE }, align: .Center, justify: .Center, style: ground }) { mut v => icon(mut v, "mark", mark, 16.0, ownplayer.themes.ink(t.accent_text)) }
+        words(mut v, "name", name, .Fill, 15.0, ui.FACE_BOLD, t.text)
+    }
+    for i in 0..s.entries.len() {
+        let e: view ownplayer.updates.notes.Entry = s.entries[i]
+        v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+            // A dot under the middle of the badge, beside the first line.
+            v.row("dot", ui.Box { w: .Fixed { pt: BADGE }, h: .Fixed { pt: 19.0 }, align: .Center, justify: .Center }) { mut v =>
+                let dot = v.style(ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.accent)) })
+                v.rect("dot", ui.Box { w: .Fixed { pt: 5.0 }, h: .Fixed { pt: 5.0 }, style: dot })
+            }
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                if !e.title.is_empty() { wrapped(mut v, "title", e.title, 14.0, ui.FACE_SEMIBOLD, t.text) }
+                if !e.text.is_empty() { wrapped(mut v, "text", e.text, 14.0, ui.FACE_REGULAR, if e.title.is_empty() { t.text } else { t.soft }) }
+            }
+        }
+    }
+}
+
+/// How far installing is, what went wrong, or why the browser has to do it.
+priv fn status(u: Update, ready: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    match u.state {
+        .Idle => if !ready { wrapped(mut v, "why", t.tr("This copy can't replace itself, so the download opens in your browser."), 13.0, ui.FACE_REGULAR, t.soft) }
+        .Failed { why } => wrapped(mut v, "why", t.put("The update could not be installed: {1}", [why.clone()]), 13.5, ui.FACE_MEDIUM, t.error)
+        .Over => shimmer(mut v, "doing", t.tr("Opening the new version"), 14.0, ui.FACE_SEMIBOLD, t)
+        .Working { step } => {
+            let (doing, more, done): (str, str, f32) = match step {
+                .Homebrew => (t.tr("Updating with Homebrew"), "", -1.0)
+                .Password => (t.tr("Waiting for your password"), "", 1.0)
+                .Installing => (t.tr("Installing the update"), "", 1.0)
+                .Downloading { done, all } => (t.tr("Downloading the update"), if all == 0 { "" } else { t.put("{1} of {2}", [t.tongue.size(done), t.tongue.size(all)]) }, if all == 0 { 0.0 } else { ui.clamp01(done.to_f32() / all.to_f32()) })
+            }
+            v.row("doing", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                shimmer(mut v, "doing", doing, 14.0, ui.FACE_SEMIBOLD, t)
+                if !more.is_empty() { words(mut v, "more", more, .Hug, 13.0, ui.FACE_REGULAR, t.soft) }
+            }
+            let track = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.line)), clip_children: true })
+            v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: 6.0 }, style: track }) { mut v =>
+                let all = UPDATE_W - 46.0
+                // Homebrew doesn't say how far it is, so a piece of the bar runs through it.
+                let part = if done < 0.0 && !t.calm { let at = (v.now_ns % SWEEP_NS).to_f32() / SWEEP_NS.to_f32(); (at * all * (1.0 + RUNNER) - all * RUNNER, all * RUNNER) } else { (0.0f32, all * std.f32.abs(done)) }
+                let (from, to) = (std.num.max(part.0, 0.0), std.num.min(part.0 + part.1, all))
+                v.col("before", ui.Box { w: .Fixed { pt: from }, h: .Fill }) { mut _v => }
+                let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.accent)) })
+                v.col("fill", ui.Box { w: .Fixed { pt: std.num.max(to - from, 0.0) }, h: .Fill, style: fill }) { mut _v => }
+            }
+        }
+    }
+}

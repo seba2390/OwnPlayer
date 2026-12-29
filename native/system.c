@@ -1,9 +1,26 @@
 // What a Mac is set to: dark mode and its language, both from CoreFoundation. Other systems are asked in Blood.
+// And where stderr goes, on both.
+#define _GNU_SOURCE
 #include "system.h"
+
+#include <fcntl.h>
+#include <string.h>
+#include <unistd.h>
+
+int32_t op_system_stderr(const uint8_t *path, uint64_t n) {
+    char name[4096];
+    if (n == 0 || n >= sizeof name || isatty(STDERR_FILENO)) return 0;
+    memcpy(name, path, n);
+    name[n] = 0;
+    int fd = open(name, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd < 0) return 0;
+    int32_t moved = dup2(fd, STDERR_FILENO) >= 0;
+    close(fd);
+    return moved;
+}
 
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
-#include <string.h>
 
 int32_t op_system_dark(void) {
     // The setting is only there in dark mode, also while macOS changes by the time of day.

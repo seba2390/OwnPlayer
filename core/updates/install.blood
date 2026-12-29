@@ -1,0 +1,186 @@
+/// Puts a newer version where this one is. All that can go wrong happens while the app is still open: the download,
+/// its checksum, and the swap, after which the old version is still there if the new one can't take its place. Only
+/// then does the app quit, and a small helper opens the new version.
+///
+/// - On a Mac, Homebrew does it when it installed the app. Otherwise, or when Homebrew doesn't know the new version yet,
+///   the release's zip is opened beside the app and the two change places.
+/// - On Linux the .deb goes through `pkexec`, which asks for the password. An unpacked .tar.gz has its folder changed.
+namespace ownplayer.updates.install
+
+/// Other programs that installing takes, and opening the app again.
+pub shareable service Programs {
+    /// Runs a program to its end and gives back what it wrote. Failing is its exit code too.
+    fn run(program: str, args: [str], seconds: u64) -> str fails { Broken }
+    /// The file of the running app, with no links in it, and the listener's own folder.
+    fn myself() -> str
+    fn home() -> str
+    /// Opens `program` once this app has quit, after deleting the folder `old` unless that is "".
+    fn reopen(program: str, old: str) fails { Broken }
+}
+
+/// Why it didn't work.
+@derive(Eq, Show)
+pub struct Broken { pub why: str }
+
+/// How this copy was installed.
+@derive(Eq, Show)
+pub enum How {
+    /// `brew` is Homebrew's own program when that installed the app, or "".
+    Mac { app: str, brew: str }
+    Deb
+    /// The .tar.gz, unpacked in `root`.
+    Folder { root: str }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Step {
+    /// Homebrew looks and downloads, and doesn't say how far it is.
+    Homebrew
+    Downloading { done: u64, all: u64 }
+    /// The system asks for the password.
+    Password
+    Installing
+}
+
+/// What to open when this app has quit, and what to delete.
+@derive(Eq, Show)
+pub struct Next { pub program: str, pub old: str }
+
+const APP: str = "OwnPlayer.app"
+/// Beside the app, so that the swap is only a new name on the same disk.
+const STAGE: str = ".ownplayer-update"
+const OLD: str = ".ownplayer-old"
+/// How much is asked for at once: enough to be quick, and little enough for the bar to move.
+const PART: u64 = 1_048_576
+
+/// How the app at `exe` was installed, or nothing when it can't replace itself, such as one built from source.
+pub fn detect(exe: str, home: str) -> Option<How> needs { std.sys.Fs, Programs } {
+    if exe.ends_with("/$APP/Contents/MacOS/ownplayer") {
+        let app = exe[0..exe.len() - "/Contents/MacOS/ownplayer".len()].clone()
+        let folder = std.path.parent(app) ?? ""
+        // `brew upgrade` would leave a copy anywhere else as it is.
+        if folder == "/Applications" || (!home.is_empty() && folder == std.path.join(home, "Applications")) {
+            for place in ["/opt/homebrew", "/usr/local"] {
+                if has("$place/Caskroom/ownplayer") && has("$place/bin/brew") { return .Some(.Mac { app, brew: "$place/bin/brew" }) }
+            }
+        }
+        return .Some(.Mac { app, brew: "" })
+    }
+    if !exe.ends_with("/lib/ownplayer/ownplayer") { return .None }
+    let root = exe[0..exe.len() - "/lib/ownplayer/ownplayer".len()].clone()
+    if root == "/usr" { return if (try Programs.run("dpkg-query", ["-S", exe.clone()], 10)) is .Ok(_) { .Some(.Deb) } else { .None } }
+    if has("$root/bin/ownplayer") { .Some(.Folder { root }) } else { .None }
+}
+
+priv fn has(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// The file of a release that a copy like this takes. One without a checksum is left alone.
+pub fn file_for(how: How, r: ownplayer.updates.Release) -> Option<ownplayer.updates.Asset> {
+    let name = match how {
+        .Mac { .. } => "OwnPlayer-${r.version}-macos-arm64.zip"
+        .Deb => "ownplayer_${r.version}_amd64.deb"
+        .Folder { .. } => "OwnPlayer-${r.version}-linux-x86_64.tar.gz"
+    }
+    let .Some(f) = r.file(name) else { return .None }
+    if f.sha256.is_empty() || f.bytes == 0 { .None } else { .Some(f) }
+}
+
+/// Where the swap happens: the folder that is replaced, the new one while it is made ready, and the old one after.
+priv struct Swap { now: str, stage: str, old: str }
+
+priv fn Swap.at(folder: str, name: str) -> Swap { Swap { now: std.path.join(folder, name), stage: std.path.join(folder, STAGE), old: std.path.join(folder, OLD) } }
+
+priv fn swap_of(how: How) -> Option<Swap> {
+    match how {
+        .Mac { app, .. } => .Some(Swap.at(std.path.parent(app) ?? "/", APP))
+        .Folder { root } => .Some(Swap.at("$root/lib", "ownplayer"))
+        .Deb => .None
+    }
+}
+
+/// Deletes what an update that was broken off left behind.
+pub fn clean(how: How, folder: str) needs { std.sys.Fs } {
+    if swap_of(how) is .Some(s) { drop_tree(s.stage); drop_tree(s.old) }
+    drop_tree(std.path.join(folder, "update"))
+}
+
+priv fn drop_tree(path: str) needs { std.sys.Fs } { if has(path) { let _ = try std.sys.Fs.remove_tree(path) } }
+
+/// Installs `r`. `folder` is the app's own, for a download that isn't made beside the app. `tell` hears how far it is.
+pub fn install(how: How, r: ownplayer.updates.Release, folder: str, tell: |Step| -> ()) -> Next needs { std.sys.Fs, std.sys.Clock, ownplayer.online.web.Web, Programs } fails { Broken } {
+    let .Some(file) = file_for(how, r) else { fail Broken { why: "the release has no download for this computer" } }
+    match how {
+        .Mac { app, brew } => {
+            if !brew.is_empty() {
+                tell(.Homebrew)
+                // Whether it worked is told by the app that is there afterwards. Homebrew looks for news by itself only once a day.
+                let _ = try Programs.run("/usr/bin/env", ["HOMEBREW_NO_ENV_HINTS=1", "HOMEBREW_AUTO_UPDATE_SECS=60", brew.clone(), "upgrade", "--cask", "seba2390/tap/ownplayer"], 900)
+                if version_of(app) == r.version { return Next { program: app.clone(), old: "" } }
+            }
+            let .Some(s) = swap_of(how) else { fail Broken { why: "its folder is unknown" } }
+            defer drop_tree(s.stage)
+            let zip = fetch(file, s.stage, tell)?
+            tell(.Installing)
+            let _ = Programs.run("/usr/bin/ditto", ["-x", "-k", zip, s.stage.clone()], 300)?
+            let fresh = std.path.join(s.stage, APP)
+            if version_of(fresh) != r.version { fail Broken { why: "the download holds another version" } }
+            // Without this, macOS stops an app that isn't notarized. The Homebrew cask does the same.
+            let _ = try Programs.run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", fresh.clone()], 60)
+            change(s, fresh)?
+            Next { program: app.clone(), old: s.old.clone() }
+        }
+        .Folder { root } => {
+            let .Some(s) = swap_of(how) else { fail Broken { why: "its folder is unknown" } }
+            defer drop_tree(s.stage)
+            let archive = fetch(file, s.stage, tell)?
+            tell(.Installing)
+            let _ = Programs.run("tar", ["-xzf", archive, "-C", s.stage.clone()], 300)?
+            let fresh = "${s.stage}/OwnPlayer-${r.version}/lib/ownplayer"
+            if !has("$fresh/ownplayer") { fail Broken { why: "the download holds something else" } }
+            change(s, fresh)?
+            Next { program: "$root/bin/ownplayer", old: s.old.clone() }
+        }
+        .Deb => {
+            let stage = std.path.join(folder, "update")
+            defer drop_tree(stage)
+            let package = fetch(file, stage, tell)?
+            tell(.Password)
+            let _ = Programs.run("pkexec", ["apt-get", "install", "-y", package], 900)?
+            Next { program: "/usr/bin/ownplayer", old: "" }
+        }
+    }
+}
+
+/// Downloads `file` into the new folder `into`, and checks it.
+priv fn fetch(file: ownplayer.updates.Asset, into: str, tell: |Step| -> ()) -> str needs { std.sys.Fs, std.sys.Clock, ownplayer.online.web.Web } fails { Broken } {
+    let path = std.path.join(into, file.name)
+    try {
+        drop_tree(into)
+        std.sys.Fs.make_dir_all(into)?
+        let _ = ownplayer.timing.download.bring(file.url, file.sha256, file.bytes, path, PART, |done: u64| -> bool { tell(.Downloading { done, all: file.bytes }); true })?
+        path
+    } catch {
+        std.sys.IoError { path: where, kind } => fail Broken { why: "$where: $kind" }
+        ownplayer.timing.download.Broken { why } => fail Broken { why }
+    }
+}
+
+/// Puts `fresh` in the place of what is there now. When that fails, the old one goes back.
+priv fn change(s: Swap, fresh: str) needs { std.sys.Fs } fails { Broken } {
+    drop_tree(s.old)
+    if (try std.sys.Fs.rename(s.now, s.old)) is .Err(e) { fail Broken { why: "the old version can't be moved (${e.kind})" } }
+    if (try std.sys.Fs.rename(fresh, s.now)) is .Err(e) {
+        let _ = try std.sys.Fs.rename(s.old, s.now)
+        fail Broken { why: "the new version can't be put in place (${e.kind})" }
+    }
+}
+
+/// The version of a Mac app, as its Info.plist has it, or "".
+fn version_of(app: str) -> str needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read(std.path.join(app, "Contents/Info.plist")) else { return "" }
+    let text = std.text.from_utf8_lossy(bytes)
+    let .Ok(key) = try text.find("<key>CFBundleShortVersionString</key>") else { return "" }
+    let .Ok(open) = try text.find_from("<string>", key) else { return "" }
+    let .Ok(end) = try text.find_from("</string>", open) else { return "" }
+    text[open + "<string>".len()..end].trim().clone()
+}

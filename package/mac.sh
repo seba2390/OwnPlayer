@@ -9,7 +9,10 @@ app=dist/OwnPlayer.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 blood pkg fetch
-blood build --release -o "$app/Contents/MacOS/ownplayer"
+# The names of the functions stay in it, so that a crash report says where it was.
+blood build --release --symbols -o "$app/Contents/MacOS/ownplayer"
+# Only the names: the rest of what is kept for debuggers is three times the program.
+strip -S "$app/Contents/MacOS/ownplayer"
 sed "s/@VERSION@/$version/" package/Info.plist > "$app/Contents/Info.plist"
 cp package/OwnPlayer.icns assets/clmr-mtt-v1.onnx "$app/Contents/Resources/"
 docs=$app/Contents/Resources/licenses

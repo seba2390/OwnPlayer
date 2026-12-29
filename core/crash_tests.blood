@@ -1,0 +1,90 @@
+/// Reports of runs that ended badly: what is found out about them, how they are kept, and the page they are sent on.
+namespace ownplayer.crash
+
+const TRAP: str = """
+MESA: warning
+blood trap: bounds_check in ownplayer:ownplayer.app.App.on at app/update.blood:12: index 5 out of bounds for len 2
+backtrace:
+  #0 ownplayer_ownplayer.app.App.on (0x55c8bc678198)
+  #1 ownplayer_ownplayer.run_fec367a98d35246faa94186fcd17379550912be1eb5670204410102 (0x55c8bc677f5e)
+  #2 std.rt.pool_wait (0x55c8bc72a68b)
+  #3 main (0x55c8bc67a24d)
+  #4 0x7f54b762a1c9
+"""
+
+const PRIV: str = "blood crash: SIGSEGV (signal 11) addr=0x8\nbacktrace:\n  #0 op_audio_open (0x1)\n"
+
+/// Leaves what a run with the number `pid` leaves when it doesn't end by itself.
+fn left(pid: u64, stderr: str, freeze: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder("/d"))?
+    std.sys.Fs.write(run_file("/d", pid), std.bytes.of_str("100 0.6.0"))?
+    if !stderr.is_empty() { std.sys.Fs.write(stderr_file("/d", pid), std.bytes.of_str(stderr))? }
+    if !freeze.is_empty() { std.sys.Fs.write(freeze_file("/d", pid), std.bytes.of_str(freeze))? }
+}
+
+test "what stopped the program is told from the rest" {
+    let .Some((message, frames)) = last_words(TRAP) else { assert false; return }
+    assert message == "bounds_check in ownplayer:ownplayer.app.App.on at app/update.blood:12: index 5 out of bounds for len 2"
+    assert frames == ["ownplayer.app.App.on", "ownplayer.run"]
+    assert last_words("MESA: warning\nall is well") is .None && last_words("") is .None
+    assert last_words("thread '<unnamed>' panicked at src/lib.rs:3\n$PRIV") == .Some(("thread '<unnamed>' panicked at src/lib.rs:3 (SIGSEGV (signal 11) addr=0x8)", ["op_audio_open"]))
+}
+
+test "a crash is offered once, with the log before it" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Process.Test } { provide { ownplayer.journal.Journal.Kept("/d", "/Users/ana") } {
+        ownplayer.journal.info("sound", "the last thing that went well")
+        left(7, TRAP, "")?
+        collect("/d", "/Users/ana")
+        let .Some(r) = unanswered("/d") else { assert false; return }
+        assert r.version == "0.6.0" && r.time == 100 && !r.froze && r.message.starts_with("bounds_check") && r.frames.len() == 2
+        assert r.log.ends_with("the last thing that went well")
+        assert !std.sys.Fs.exists(run_file("/d", 7))? && !std.sys.Fs.exists(stderr_file("/d", 7))?
+        assert parse(r.text(), 100) == .Some(Report { path: "", ..r.clone() })
+        answer("/d", r)
+        assert unanswered("/d") is .None && kept("/d").len() == 1
+        collect("/d", "")
+        assert unanswered("/d") is .None
+    } }
+}
+
+test "a freeze is told from a crash, and a run that left nothing is only noted" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Process.Test } { provide { ownplayer.journal.Journal.Kept("/d", "") } {
+        left(7, "MESA: warning", "")?
+        collect("/d", "")
+        assert unanswered("/d") is .None && ownplayer.journal.tail("/d", 1).contains("closed by force")
+        left(8, "", "42\nownplayer.app.draw\nmain")?
+        collect("/d", "")
+        let .Some(r) = unanswered("/d") else { assert false; return }
+        assert r.froze && r.message == "Stopped answering for 42 s" && r.frames == ["ownplayer.app.draw", "main"]
+    } }
+}
+
+test "this run leaves nothing when it ends as it should, and isn't taken for an earlier one" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Process.Test } { provide { ownplayer.journal.Journal.Kept("/d", "") } {
+        assert begin("/d", "0.6.0")? == stderr_file("/d", 1)
+        collect("/d", "")
+        assert std.sys.Fs.exists(run_file("/d", 1))?
+        quit("/d")
+        assert std.sys.Fs.list(folder("/d"))?.is_empty()
+    } }
+}
+
+test "only so many reports are kept" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(folder("/d"))?
+        for i in 0..14u64 { save("/d", i, Report { version: "1", time: i, message: "m$i" })? }
+        let all = kept("/d")
+        assert all.len() == MOST_KEPT && all[0].ends_with("/000000000004-4.txt")
+        assert unanswered("/d") is .Some(r) && r.message == "m13"
+    }
+}
+
+test "the page has the form filled in, and stays short enough for a browser" {
+    let on = ownplayer.machine.About { system: "macOS 26.1 (arm64)", chip: "Apple M4", from: "Homebrew" }
+    let small = Report { version: "0.6.0", time: 0, message: "a & b", frames: ["one"], log: "line" }.page(on)
+    assert small.starts_with("https://github.com/seba2390/OwnPlayer/issues/new?template=bug_report.yml&title=Crash%3A%20a%20%26%20b&what=OwnPlayer%20crashed")
+    assert small.contains("&version=0.6.0%20%28Homebrew%29&os=macOS%2026.1%20%28arm64%29%2C%20Apple%20M4&report=") && small.contains("one") && small.contains("line")
+    let long = Report { version: "0.6.0", time: 0, froze: true, message: std.text.join(Vec.filled(900, "æ"), ""), frames: Vec.filled(60, "ownplayer.some.function.with.a.name"), log: std.text.join(Vec.filled(60, "2026-12-29 17:34:35Z WARN  online: a.org took too long"), "\n") }.page(on)
+    assert long.len() <= MOST_URL && long.contains("Freeze%3A") && long.contains("Where%3A")
+    assert problem_page("0.6.0", on, std.text.join(Vec.filled(400, "æøå æøå æøå æøå æøå æøå"), "\n")).len() <= MOST_URL
+}

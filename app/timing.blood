@@ -166,10 +166,10 @@ fn App.hear_timing(mut a: App, move news: ownplayer.timing.worker.News) needs { 
         .Heard { id, part } => if a.timing.busy == .Some(id.clone()) { a.timing.heard = part }
         .Cut { id } => { a.timing_over(id); a.timing.changed = true }
         .Unread { id } => { let _ = a.timing.done.insert(id.clone()); a.timing_over(id) }
-        .Deaf { why } => { a.timing.busy = .None; a.timing.trouble = .Some(why) }
+        .Deaf { why } => { a.jot(.Warn, "timing", "the model can't be used: $why"); a.timing.busy = .None; a.timing.trouble = .Some(why) }
         .Fetching { done, all } => if a.timing.fetching is .Some(_) { a.timing.fetching = .Some((done, all)) }
         .Ready => { a.timing.here = true; a.timing.fetching = .None; a.timing.changed = true }
-        .Unfetched { why } => if a.timing.fetching is .Some(_) { a.timing.fetching = .None; if !why.is_empty() { a.timing.trouble = .Some(why) } }
+        .Unfetched { why } => if a.timing.fetching is .Some(_) { a.timing.fetching = .None; if !why.is_empty() { a.jot(.Warn, "timing", "the download failed: $why"); a.timing.trouble = .Some(why) } }
         .Removed => a.timing.here = false
     }
 }

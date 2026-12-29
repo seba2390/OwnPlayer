@@ -1,0 +1,51 @@
+/// The crash card, what it hands to the browser, and what is noted in the log.
+namespace ownplayer.app
+
+fn Rig.trouble(mut r: Rig, step: TroubleStep) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } { r.send(trouble_msg(step)) }
+
+test "a crash is reported or left, and offered once either way" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.home = "/d"
+        let bad = ownplayer.crash.Report { version: "0.6.0", time: 7, message: "bounds_check", path: "/d/crashes/000000000007-3.txt" }
+        for step in [TroubleStep.SendCrash, .Leave] {
+            std.sys.Fs.make_dir_all("/d/crashes")?
+            std.sys.Fs.write(bad.path, std.bytes.of_str(bad.text()))?
+            r.app.trouble.crash = ownplayer.crash.unanswered("/d")
+            assert r.app.trouble.crash == .Some(bad.clone())
+            r.app.trouble.letter = .None
+            r.trouble(.Whole { on: true })
+            r.trouble(step)
+            assert !r.app.shows_crash() && !r.app.trouble.whole && ownplayer.crash.unanswered("/d") is .None
+            assert (r.app.trouble.letter == .Some(.Crash { report: bad.clone() })) == (step is .SendCrash)
+        }
+        r.trouble(.Problem)
+        assert r.app.trouble.letter == .Some(.Problem)
+    } }
+}
+
+test "the choice to keep no log is there next time" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        assert r.app.prefs.log
+        r.trouble(.KeepLog { on: false })
+        assert !r.app.prefs.log && !App.open()?.prefs.log
+    } }
+}
+
+test "a song that can't be played is noted without its name" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.PlayRow { row: 0 })
+        let .Some(id) = r.app.player.loading.clone() else { assert false; return }
+        let path = if r.app.track(id) is .Some(t) { t.path.clone() } else { "" }
+        let _ = r.news.send(.DecodeFailed { id, why: "NotFound at $path" })
+        r.send(.Tick)
+        assert r.app.trouble.notes.len() == 1
+        let said = r.app.trouble.notes[0].text.clone()
+        assert said.starts_with("a flac file can't be played") && said.contains("the file") && !said.contains("/m/")
+    } }
+}

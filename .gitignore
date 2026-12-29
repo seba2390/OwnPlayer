@@ -8,3 +8,4 @@
 *.obj
 /ownplayer
 /dist
+docs/_build/

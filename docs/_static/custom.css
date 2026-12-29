@@ -1,0 +1,13 @@
+/* The app icon in the sidebar: a little smaller than Furo's default. */
+.sidebar-logo {
+  max-width: 96px;
+}
+
+/* Screenshots of the app, in light and dark; Furo shows the one that matches the page. */
+article img.shot {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 1rem auto 1.5rem;
+  border-radius: 0.5rem;
+}

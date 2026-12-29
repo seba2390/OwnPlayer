@@ -109,6 +109,8 @@ fn literals(source: str) -> Vec<Literal> {
         i += 1
         let asked = false
         let shown = false
+        // What goes in the log is for whoever mends the program, and always in English.
+        if one_of(calls, "jot") { continue }
         for c in calls { if one_of(ASKS, c) { asked = true }; if one_of(SHOWS, c) { shown = true } }
         out.push(Literal { text, line, asked, shown })
     }

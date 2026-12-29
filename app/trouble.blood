@@ -1,0 +1,110 @@
+/// What went wrong: the card that offers to report a crash of the run before, reporting anything else, and the log.
+/// A report is an issue on GitHub with everything filled in, which the listener reads and sends in the browser.
+namespace ownplayer.app
+
+@derive(Copy, Eq, Show)
+pub enum TroubleStep {
+    /// Reports the crash that the card is about.
+    SendCrash
+    /// Closes the card. The crash isn't offered again.
+    Leave
+    /// Shows the whole report, or its start again.
+    Whole { on: bool }
+    /// Reports anything else.
+    Problem
+    /// Keeps the log, or stops and deletes it.
+    KeepLog { on: bool }
+    ShowLog
+}
+
+fn trouble_msg(step: TroubleStep) -> Msg { .Trouble { step } }
+
+/// What the window's loop is to put in a report and open in the browser.
+@derive(Eq, Show)
+pub enum Letter { Crash { report: ownplayer.crash.Report }, Problem }
+
+pub struct Trouble {
+    /// How the run before ended, while its card is open.
+    pub crash: Option<ownplayer.crash.Report> = .None
+    pub whole: bool = false
+    pub letter: Option<Letter> = .None
+    pub show_log: bool = false
+    /// What is to be written in the log. The window's loop does it.
+    pub notes: Vec<ownplayer.journal.Line> = []
+}
+
+/// Notes something in the log. It is always in English, and names no song, artist or album.
+fn App.jot(mut a: App, level: ownplayer.journal.Level, part: str, text: str) { a.trouble.notes.push(ownplayer.journal.Line { level, part: part.clone(), text: text.clone() }) }
+
+fn App.on_trouble(mut a: App, step: TroubleStep) needs { sql.Db, std.sys.Fs } fails { sql.Error } {
+    match step {
+        .SendCrash => if a.trouble.crash.clone() is .Some(r) { a.trouble.letter = .Some(.Crash { report: r }); a.leave_crash() }
+        .Leave => a.leave_crash()
+        .Whole { on } => a.trouble.whole = on
+        .Problem => a.trouble.letter = .Some(.Problem)
+        .KeepLog { on } => a.keep_log(on)?
+        .ShowLog => a.trouble.show_log = true
+    }
+}
+
+priv fn App.leave_crash(mut a: App) needs { std.sys.Fs } {
+    if a.trouble.crash is .Some(r) { ownplayer.crash.answer(a.home, r) }
+    a.trouble.crash = .None
+    a.trouble.whole = false
+}
+
+/// Whether the crash card is in front of the window.
+fn App.shows_crash(a: App) -> bool { a.trouble.crash is .Some(_) }
+
+const CRASH_W: f32 = 540.0
+/// How many places the card names before the whole report is asked for.
+const FEW_FRAMES: u64 = 4
+
+fn crash_card(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if !a.shows_crash() { return }
+    let .Some(r) = a.trouble.crash else { return }
+    in_front(mut v, "crash", CRASH_W, t, trouble_msg(.Leave), trouble_msg(.Leave)) { mut v =>
+        v.col("head", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            let badge = v.style(ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.selected)) })
+            v.row("badge", ui.Box { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 48.0 }, align: .Center, justify: .Center, style: badge }) { mut v =>
+                v.decorative()
+                icon(mut v, "bug", .Bug, 24.0, ownplayer.themes.ink(t.accent_text))
+            }
+            v.spacer("space", .Fill, .Fixed { pt: 4.0 })
+            words(mut v, "title", if r.froze { t.tr("OwnPlayer stopped answering last time") } else { t.tr("OwnPlayer crashed last time") }, .Hug, 20.0, ui.FACE_BOLD, t.text)
+            let around = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_REGULAR, .Center), color: .Some(ownplayer.themes.ink(t.soft)) })
+            v.text_box("note", t.tr("Reporting it opens a page on GitHub with everything filled in. You read it and press Submit. Nothing is sent by itself."), .Fill, .Hug, around)
+        }
+        let well = v.style(ui.Style { radius: 12.0, bg: .Some(ownplayer.themes.ink(t.bar)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), clip_children: true })
+        v.row("well", ui.Box { w: .Fill, h: .Fixed { pt: if a.trouble.whole { 300.0 } else { 172.0 } }, style: well }) { mut v =>
+            scroller(a, mut v, "report", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets.xy(14.0, 12.0) }, BAR_INSIDE, true) { mut v =>
+                if a.trouble.whole { report_text(mut v, "whole", r.text(), t.text); return }
+                report_text(mut v, "message", r.message, t.error)
+                for i in 0..std.num.min(r.frames.len(), FEW_FRAMES) { report_text(mut v, "frame$i", r.frames[i], if i == 0 { t.text } else { t.soft }) }
+                report_text(mut v, "version", "${t.put("Version {1}", [r.version.clone()])}, ${ownplayer.journal.time_of(std.time.Timestamp { ns: (r.time * 1_000_000_000).to_i64() })}", t.soft)
+            }
+        }
+        v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, gap: 10.0, align: .Center }) { mut v =>
+            pill(mut v, "whole", if a.trouble.whole { t.tr("Show less") } else { t.tr("Show the whole report") }, .None, false, 38.0, t, trouble_msg(.Whole { on: !a.trouble.whole }))
+            v.spacer("space", .Fill, .Fixed { pt: 1.0 })
+            pill(mut v, "leave", t.tr("Not now"), .None, false, 42.0, t, trouble_msg(.Leave))
+            pill(mut v, "send", t.tr("Report on GitHub"), .Some(.Web), true, 42.0, t, trouble_msg(.SendCrash))
+        }
+    }
+}
+
+priv fn report_text(mut v: ui.View<Msg>, key: str, text: str, rgb: u32) {
+    let st = v.style(ui.Style { font: face(12.5, ui.FACE_REGULAR), color: .Some(ownplayer.themes.ink(rgb)) })
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+/// The rows about it in the settings' About tab.
+fn trouble_rows(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    setting(mut v, "problem", t.tr("Report a problem"), t.tr("Opens a page on GitHub with your version, your system and the end of the log filled in. You read it before you send it."), true, t) { mut v =>
+        plain_button(mut v, "open", t.tr("Report"), t, trouble_msg(.Problem))
+    }
+    setting(mut v, "log", t.tr("Keep a log"), t.tr("What went wrong, for reports. It names no songs and stays on this computer. Switching it off deletes it."), true, t) { mut v =>
+        if a.prefs.log { plain_button(mut v, "show", t.tr("Show"), t, trouble_msg(.ShowLog)) }
+        toggle(mut v, "switch", t.tr("Keep a log"), a.prefs.log, t, trouble_msg(.KeepLog { on: !a.prefs.log }))
+    }
+}

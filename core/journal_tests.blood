@@ -1,0 +1,38 @@
+/// The log: what it writes, what it leaves out, and that it stays small.
+namespace ownplayer.journal
+
+test "home folders and keys are left out, and other words stay" {
+    assert clean("can't read /Users/ana/Music/a.flac", "/Users/ana") == "can't read ~/Music/a.flac"
+    assert clean("see /home/bo.x/y and /srv/home/bo, /home/", "") == "see ~/y and /srv/home/bo, /home/"
+    assert clean("GET /v1?api_key=s3cr3t&x=1", "") == "GET /v1?api_key=[hidden]&x=1"
+    assert clean("Authorization: Bearer abc.def-ghi", "") == "Authorization: Bearer [hidden]"
+    assert clean("{\"password\": \"hunter2\", \"user\": 1}", "") == "{\"password\": \"[hidden]\", \"user\": 1}"
+    assert clean("ghp_abcdefghijklmnopqrstuvwxyz and the token file", "") == "[hidden] and the token file"
+    assert clean("Tilføj æøå · 日本", "") == "Tilføj æøå · 日本"
+}
+
+test "lines are kept in order, and the same one again is only counted" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } { provide { Journal.Kept("/d", "/Users/ana") } {
+        info("start", "hello")
+        for _ in 0..3u64 { warn("online", "a.org took too long") }
+        error("sound", "lost\nin /Users/ana/x")
+        assert tail("/d", 9) == "1970-01-01 00:00:00Z INFO  start: hello\n1970-01-01 00:00:00Z WARN  online: a.org took too long\n1970-01-01 00:00:00Z (the line above came 2 more times)\n1970-01-01 00:00:00Z ERROR sound: lost\n    in ~/x"
+        assert tail("/d", 1) == "in ~/x" || tail("/d", 1) == "    in ~/x"
+    } }
+}
+
+test "a full log makes room, and switching it off deletes it" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } { provide { Journal.Kept("/d", "") } {
+        std.sys.Fs.make_dir_all("/d/logs")?
+        std.sys.Fs.write(file("/d"), Vec.filled(MOST_BYTES, 'x'))?
+        info("start", "fresh")
+        assert tail("/d", 9).ends_with("fresh") && std.sys.Fs.stat(file("/d"))?.len < 100
+        assert std.sys.Fs.exists("/d/logs/$OLD_FILE")?
+        Journal.keep(false)
+        info("start", "unseen")
+        assert !std.sys.Fs.exists(file("/d"))? && !std.sys.Fs.exists("/d/logs/$OLD_FILE")? && tail("/d", 9) == ""
+        Journal.keep(true)
+        info("start", "seen")
+        assert tail("/d", 9).ends_with("seen")
+    } }
+}

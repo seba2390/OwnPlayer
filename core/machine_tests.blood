@@ -1,0 +1,7 @@
+namespace ownplayer.machine
+
+test "a value is found in what a system says about itself" {
+    assert between("<key>ProductVersion</key>\n\t<string>26.1</string>", "ProductVersion", "<string>", "</string>") == "26.1"
+    assert between("model name\t: Intel(R) x\ncache", "model name", ":", "\n") == "Intel(R) x"
+    assert between("nothing here", "model name", ":", "\n") == ""
+}

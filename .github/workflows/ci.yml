@@ -30,3 +30,10 @@ jobs:
         run: |
           blood build -o ownplayer
           ./ownplayer --help
+      - name: Crashes are reported
+        run: |
+          blood build --symbols -o ownplayer
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get install -y -qq --no-install-recommends xvfb mesa-vulkan-drivers
+            xvfb-run -a package/crash_test.sh ./ownplayer
+          else package/crash_test.sh ./ownplayer; fi

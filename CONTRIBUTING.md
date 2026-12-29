@@ -32,6 +32,10 @@ CI runs `./check.sh` on macOS and Linux: the type check, the linter and the test
 first. Add or update tests for logic changes, and add user-visible changes to
 [CHANGELOG.md](CHANGELOG.md).
 
+`package/crash_test.sh` crashes a built OwnPlayer in several ways and checks the reports; CI runs it
+too. To see the card yourself, start OwnPlayer with `OWNPLAYER_CRASH_TEST` set to `trap`, `abort` or
+`freeze`, and then again without it.
+
 Everything that isn't native Blood stays behind a small service with one adapter, so that it can be
 replaced; see [docs/COMPONENTS.md](docs/COMPONENTS.md).
 

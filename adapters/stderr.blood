@@ -1,0 +1,12 @@
+/// NOT NATIVE: sends stderr to a file, through `dup2` in native/system.c. Blood's runtime writes there what stopped
+/// the program and where, and so do the C libraries. Replace when Blood can keep a crash itself. Only `main` names
+/// this layer.
+namespace ownplayer.machine
+
+extern service Native {
+    fn stderr_into(path: [u8]) -> i32 = "op_system_stderr"
+}
+
+pub layer Stderr.File: Stderr needs { Native } {
+    fn into_file(path: str) -> bool { Native.stderr_into(std.bytes.of_str(path)) == 1 }
+}

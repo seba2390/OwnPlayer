@@ -1,0 +1,104 @@
+/// Notices when the window stops answering. The window's loop beats at every turn, at least once a second, and a worker
+/// looks how long ago that was. After a while the log says so, and a file holds how long it lasted and, on a Mac, where
+/// the window's thread is stuck. The file goes away when the window answers again. When the listener closes OwnPlayer by
+/// force instead, the next start makes a report of it (see `ownplayer.crash`).
+namespace ownplayer.watch
+
+const LOOK_NS: u64 = 1_000_000_000
+/// A look that comes this much too late means that the whole computer was asleep, and the window with it.
+const ASLEEP_NS: u64 = 3_000_000_000
+const SLOW_NS: u64 = 5_000_000_000
+const FROZEN_NS: u64 = 10_000_000_000
+
+/// What a beat holds while the window waits for the listener, such as in the system's folder dialog.
+pub const RESTING: u64 = std.u64.MAX
+
+/// What the worker knows between two looks.
+struct Watch {
+    looked: u64
+    /// Whether the log was told, and how long it had lasted at the last look.
+    told: bool = false
+    lasted: u64 = 0
+    /// Where the window's thread is stuck, once that was looked up.
+    stack: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+enum Look { Well, Slow, Frozen, Back }
+
+/// One look at `now`, when the last beat was at `beat`.
+fn Watch.look(mut w: Watch, now: u64, beat: u64) -> Look {
+    let late = now.saturating_sub(w.looked) > LOOK_NS + ASLEEP_NS
+    w.looked = now
+    let silent = if beat == RESTING { 0 } else { now.saturating_sub(beat) }
+    if late { return .Well }
+    if silent >= SLOW_NS {
+        w.lasted = silent
+        if silent >= FROZEN_NS { return .Frozen }
+        if w.told { return .Well }
+        w.told = true
+        return .Slow
+    }
+    if w.told || w.stack is .Some(_) { w.told = false; w.stack = .None; return .Back }
+    .Well
+}
+
+/// Runs until `stop` closes. `file` is where a freeze is noted.
+pub fn worker(beat: std.sync.Atomic<u64>, stop: std.sync.Channel<bool>, file: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ownplayer.journal.Journal } {
+    let w = Watch { looked: std.sys.Clock.now() }
+    loop {
+        if stop.recv_timeout(LOOK_NS) is .Err(.Closed) { return }
+        match w.look(std.sys.Clock.now(), beat.load(.Relaxed)) {
+            .Well => {}
+            .Slow => ownplayer.journal.warn("window", "it has not answered for ${w.lasted / 1_000_000_000} s")
+            .Frozen => {
+                if w.stack is .None {
+                    ownplayer.journal.error("window", "it is stuck")
+                    w.stack = .Some(stuck_in(file))
+                }
+                let _ = try std.sys.Fs.write_atomic(file, std.bytes.of_str("${w.lasted / 1_000_000_000}\n${w.stack ?? ""}\n"))
+            }
+            .Back => {
+                ownplayer.journal.info("window", "it answers again, after ${w.lasted / 1_000_000_000} s")
+                let _ = try std.sys.Fs.remove(file)
+            }
+        }
+    }
+}
+
+/// Where the window's thread is, one function a line and the innermost first. Only macOS has a program that tells.
+priv fn stuck_in(file: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return "" }
+    let out = "$file.sample"
+    let cmd = std.sys.command("/usr/bin/sample")
+    for a in ["${std.sys.Process.pid()}", "1", "-mayDie", "-file", out.clone()] { std.sys.arg(mut cmd, a) }
+    cmd.timeout_ns = 20_000_000_000
+    let _ = try std.sys.Process.run_status(cmd)
+    let text = match move (try std.sys.Fs.read(out)) { .Ok(b) => std.text.from_utf8_lossy(b), .Err(_) => "" }
+    let _ = try std.sys.Fs.remove(out)
+    busiest(text)
+}
+
+/// The path that the window's thread was on most of the time, from what `sample` writes. A function's first line below
+/// it, further in, is the one it called most.
+fn busiest(text: str) -> str {
+    let .Ok(at) = try text.find("Call graph:\n") else { return "" }
+    let lines = text[at + "Call graph:\n".len()..text.len()].lines()
+    let path: Vec<str> = []
+    let deep: u64 = 0
+    for i in 1..std.num.max(lines.len(), 1) {
+        let l = lines[i].clone()
+        let from: u64 = 0
+        while from < l.len() && !(l.byte(from) >= '0' && l.byte(from) <= '9') { from += 1 }
+        if from == l.len() || from <= deep { break }
+        deep = from
+        // `2584 main  (in ownplayer) + 48  [0x104a00030]`
+        let rest = l[from..l.len()].clone()
+        let name = (try rest.find(" ")).ok() ?? 0
+        let end = (try rest.find("  (in ")).ok() ?? rest.len()
+        if end > name { path.push(ownplayer.crash.plain(rest[name..end].trim())) }
+    }
+    let out: Vec<str> = []
+    for i in 0..path.len() { out.push(path[path.len() - 1 - i].clone()) }
+    std.text.join(out, "\n")
+}

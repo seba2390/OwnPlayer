@@ -19,7 +19,22 @@ fn popup(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
 
 /// A card `w` wide over the darkened window. A click beside it sends `away`, and Escape sends `escape`.
 fn in_front(mut v: ui.View<Msg>, key: str, w: f32, t: ownplayer.themes.Theme, move away: Msg, move escape: Msg, body: |mut ui.View<Msg>| -> ()) {
-    let shade = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.45)) })
+    in_front_of(mut v, key, w, ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.45)) }, t, move away, move escape, body)
+}
+
+/// How much of the page colour lies over the blurred window, and over a window that can't be blurred.
+const VEIL: f32 = 0.35
+const VEIL_PLAIN: f32 = 0.86
+
+/// `in_front` for what deserves all attention: the window behind it is blurred. Only a Mac can blur it, so elsewhere
+/// it nearly goes away.
+fn in_front_blurred(mut v: ui.View<Msg>, key: str, w: f32, t: ownplayer.themes.Theme, move away: Msg, move escape: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let veil = ownplayer.themes.ink(t.page).with_alpha(if std.os.target() is .MacOs { VEIL } else { VEIL_PLAIN })
+    in_front_of(mut v, key, w, ui.Style { overlay: true, bg: .Some(veil), frost: 1.0, fade_enter: true }, t, move away, move escape, body)
+}
+
+priv fn in_front_of(mut v: ui.View<Msg>, key: str, w: f32, behind: ui.Style, t: ownplayer.themes.Theme, move away: Msg, move escape: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let shade = v.style(behind)
     v.stack(key, ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
         let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: unseen() })
         v.button_box("away", t.tr("Close"), .Fill, .Fill, clear, move away)

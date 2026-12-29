@@ -115,6 +115,8 @@ pub enum Msg {
     /// Half a minute of a song that isn't in the library.
     Preview { step: PreviewStep }
     Suggest { step: SuggestStep }
+    /// A newer version of the app.
+    Update { step: UpdateStep }
 }
 
 const DOUBLE_CLICK_NS: u64 = 450_000_000
@@ -218,6 +220,7 @@ pub struct App {
     pub editor: Editor = Editor {}
     pub preview: Preview = Preview {}
     pub suggested: Suggested = Suggested {}
+    pub update: Update = Update {}
     meter: ownplayer.listening.Meter = ownplayer.listening.Meter {}
     by_id: Map<str, u64> = Map.new()
     /// For each track, the place of its album in `albums`.
@@ -276,7 +279,7 @@ const AWAKE: u64 = 8
 /// Milliseconds until the next look at the player and at finished work. Every look draws the window, so an
 /// idle one hardly looks.
 pub fn App.tempo(a: App) -> i64 {
-    if a.is_starting() || a.covers.is_awaited() || a.is_flowing() || a.is_dancing() || a.is_shimmering() || (a.is_opening() && !a.ripples.is_alone()) { 16 } else if a.is_opening() { 33 } else if a.player.playing || a.preview.state is .Playing { 50 } else if a.awake > 0 || a.is_busy() || a.timing.fetching is .Some(_) || a.covers.is_busy() { 120 } else { 1_000 }
+    if a.is_starting() || a.update.is_working() || a.covers.is_awaited() || a.is_flowing() || a.is_dancing() || a.is_shimmering() || (a.is_opening() && !a.ripples.is_alone()) { 16 } else if a.is_opening() { 33 } else if a.player.playing || a.preview.state is .Playing { 50 } else if a.awake > 0 || a.is_busy() || a.timing.fetching is .Some(_) || a.covers.is_busy() { 120 } else { 1_000 }
 }
 
 /// Whether a worker still has something to do.

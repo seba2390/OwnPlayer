@@ -1,0 +1,45 @@
+/// NOT NATIVE: runs the programs that put a newer version in place (`brew`, `ditto` and `xattr` on a Mac, `tar`, `dpkg-query`
+/// and `pkexec` on Linux), and the shell that opens it once this one has quit. Only `main` names this layer.
+namespace ownplayer.updates.install
+
+/// Waits for the app to quit, deletes the old version and opens the new one. Paths come as arguments, so nothing in
+/// them is read by the shell.
+const REOPEN: str = """
+while kill -0 "$$1" 2>/dev/null; do sleep 0.1; done
+[ -n "$$3" ] && rm -rf -- "$$3"
+if [ "$$4" = mac ]; then exec /usr/bin/open -- "$$2"; else exec "$$2"; fi
+"""
+
+/// How much of what went wrong is shown.
+const MOST_SAID: u64 = 200
+
+/// `folder` is the listener's own, or "".
+pub layer Programs.System(move folder: str): Programs needs { std.sys.Process, std.sys.Fs } {
+    fn run(program: str, args: [str], seconds: u64) -> str fails { Broken } {
+        let cmd = std.sys.command(program)
+        for a in args { std.sys.arg(mut cmd, a) }
+        cmd.timeout_ns = seconds * 1_000_000_000
+        try { std.sys.Process.run(cmd)?.stdout } catch {
+            std.sys.IoError { kind, .. } => fail Broken { why: "$program did not run: $kind" }
+            std.sys.Nonzero { output, .. } => fail Broken { why: "$program: ${ownplayer.online.text.first(ownplayer.online.text.squeeze(output.stderr), MOST_SAID)}" }
+        }
+    }
+    fn myself() -> str {
+        let path = std.sys.Process.self_path() ?? ""
+        std.sys.Fs.resolve(path) ?? path
+    }
+    fn home() -> str { folder.clone() }
+    fn reopen(program: str, old: str) fails { Broken } {
+        let cmd = std.sys.command("/bin/sh")
+        let kind = if std.os.target() is .MacOs { "mac" } else { "other" }
+        for a in ["-c", REOPEN, "ownplayer-reopen", "${std.sys.Process.pid()}", program.clone(), old.clone(), kind] { std.sys.arg(mut cmd, a) }
+        let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
+        match move (try std.sys.spawn_io(cmd, options)) {
+            .Ok(child) => match move std.sys.IoChild.detach(move child) {
+                .Ok(_) => {}
+                .Err(e) => { let std.sys.IoDetachError { child: still, .. } = move e; std.sys.IoChild.abort(move still); fail Broken { why: "the app can't open itself again" } }
+            }
+            .Err(e) => fail Broken { why: "the app can't open itself again: ${e.kind}" }
+        }
+    }
+}

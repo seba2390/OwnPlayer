@@ -1,0 +1,99 @@
+namespace ownplayer.updates.install
+
+const PLIST: str = "<key>CFBundleShortVersionString</key><string>"
+const ZIP: str = "what is in the zip"
+
+fn put(file: str, text: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.make_dir_all(std.path.parent(file) ?? "/"); let _ = try std.sys.Fs.write(file, std.bytes.of_str(text)) }
+
+/// `ditto`, `tar` and `brew` that write what they would. `brings` is the version in the download, and Homebrew's.
+layer Programs.Pretend(brings: str, brewed: str): Programs needs { std.sys.Fs } {
+    fn run(program: str, args: [str], _seconds: u64) -> str fails { Broken } {
+        if program.ends_with("ditto") { put("${args[3]}/OwnPlayer.app/Contents/Info.plist", "$PLIST$brings</string>") }
+        if program.ends_with("tar") { put("${args[3]}/OwnPlayer-$brings/lib/ownplayer/ownplayer", brings) }
+        if program.ends_with("env") {
+            if brewed.is_empty() { fail Broken { why: "brew" } }
+            put("/Applications/OwnPlayer.app/Contents/Info.plist", "$PLIST$brewed</string>")
+        }
+        ""
+    }
+    fn myself() -> str { "" }
+    fn home() -> str { "/Users/a" }
+    fn reopen(_program: str, _old: str) fails { Broken } {}
+}
+
+/// GitHub, serving `ZIP` by the range that is asked for.
+layer ownplayer.online.web.Web.Zip: ownplayer.online.web.Web {
+    fn get(ask: ownplayer.online.web.Ask) -> ownplayer.online.web.Answer fails { ownplayer.online.web.Unreachable } {
+        let range = ask.headers[0].1["bytes=".len()..ask.headers[0].1.len()].clone()
+        let from: u64 = std.num.parse_u64(range.split("-")[0]) ?? 0
+        ownplayer.online.web.Answer { status: 206, body: std.bytes.of_str(ZIP[from..ZIP.len()]) }
+    }
+}
+
+fn release(sha256: str) -> ownplayer.updates.Release {
+    let files: Vec<ownplayer.updates.Asset> = [ownplayer.updates.Asset { name: name.clone(), url: "https://a.org/f", bytes: ZIP.len(), sha256: sha256.clone() } for name in ["OwnPlayer-0.8.0-macos-arm64.zip", "OwnPlayer-0.8.0-linux-x86_64.tar.gz"]]
+    ownplayer.updates.Release { version: "0.8.0", page: "", day: "", notes: [], files }
+}
+
+fn sum() -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(ZIP))) }
+
+fn app_of(folder: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let app = "$folder/OwnPlayer.app"
+    std.sys.Fs.make_dir_all("$app/Contents")?
+    std.sys.Fs.write("$app/Contents/Info.plist", std.bytes.of_str("$PLIST${"0.7.0"}</string>"))?
+    app
+}
+
+test "how the app was installed is told by where it is" {
+    provide { std.sys.MemFs } { provide { Programs.Pretend("", "") } {
+        assert detect("/Applications/OwnPlayer.app/Contents/MacOS/ownplayer", "/Users/a") == .Some(.Mac { app: "/Applications/OwnPlayer.app", brew: "" })
+        std.sys.Fs.make_dir_all("/opt/homebrew/Caskroom/ownplayer")?
+        std.sys.Fs.make_dir_all("/opt/homebrew/bin")?
+        std.sys.Fs.write("/opt/homebrew/bin/brew", [])?
+        assert detect("/Users/a/Applications/OwnPlayer.app/Contents/MacOS/ownplayer", "/Users/a") is .Some(.Mac { brew, .. }) && brew == "/opt/homebrew/bin/brew"
+        // Homebrew knows nothing of a copy in another folder.
+        assert detect("/Users/a/Desktop/OwnPlayer.app/Contents/MacOS/ownplayer", "/Users/a") is .Some(.Mac { brew, .. }) && brew.is_empty()
+        assert detect("/usr/lib/ownplayer/ownplayer", "") == .Some(.Deb) && detect("/src/ownplayer", "") is .None && detect("/x/lib/ownplayer/ownplayer", "") is .None
+        std.sys.Fs.make_dir_all("/x/bin/ownplayer")?
+        assert detect("/x/lib/ownplayer/ownplayer", "") == .Some(.Folder { root: "/x" })
+    } }
+}
+
+test "the new app takes the place of the old one, and says how far it is" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, ownplayer.online.web.Web.Zip } { provide { Programs.Pretend("0.8.0", "") } {
+        let app = app_of("/Applications")?
+        let steps: Vec<Step> = []
+        let next = install(.Mac { app: app.clone(), brew: "/b/brew" }, release(sum()), "/d", |s: Step| -> () { steps.push(s) })?
+        assert version_of(app) == "0.8.0" && next.program == app && version_of(next.old) == "0.7.0"
+        assert steps[0] is .Homebrew && steps[steps.len() - 1] is .Installing && steps.contains(.Downloading { done: 0, all: ZIP.len() })
+        assert !has("/Applications/$STAGE")
+        clean(.Mac { app, brew: "" }, "/d")
+        assert !has(next.old)
+    } }
+}
+
+test "Homebrew does it when it can" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, ownplayer.online.web.Web.Zip } { provide { Programs.Pretend("", "0.8.0") } {
+        let app = app_of("/Applications")?
+        assert install(.Mac { app, brew: "/b/brew" }, release(sum()), "/d", |_s: Step| -> () {})?.old.is_empty()
+    } }
+}
+
+test "a damaged or wrong download leaves the app as it was" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, ownplayer.online.web.Web.Zip } { provide { Programs.Pretend("0.5.0", "") } {
+        let app = app_of("/a")?
+        for s in ["0".repeat(64), sum()] {
+            assert (try install(.Mac { app: app.clone(), brew: "" }, release(s), "/d", |_s: Step| -> () {})) is .Err(_)
+            assert version_of(app) == "0.7.0" && std.sys.Fs.list("/a")?.len() == 1
+        }
+    } }
+}
+
+test "an unpacked copy on Linux has only its own folder changed" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, ownplayer.online.web.Web.Zip } { provide { Programs.Pretend("0.8.0", "") } {
+        std.sys.Fs.make_dir_all("/x/lib/ownplayer")?
+        std.sys.Fs.make_dir_all("/x/lib/other")?
+        let next = install(.Folder { root: "/x" }, release(sum()), "/d", |_s: Step| -> () {})?
+        assert next.program == "/x/bin/ownplayer" && std.sys.Fs.read_text("/x/lib/ownplayer/ownplayer")? == "0.8.0" && has("/x/lib/other")
+    } }
+}

@@ -6,6 +6,18 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-29
+
+### Added
+
+- OwnPlayer looks for a newer version when it opens. If there is one, a card shows what is new, and
+  one click downloads and installs it. The switch is in Settings, under About.
+
+### Changed
+
+- The lines under Suggested for you and Artist news shimmer while a new list is made and while
+  releases are looked up.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added

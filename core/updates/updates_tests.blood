@@ -1,0 +1,43 @@
+namespace ownplayer.updates
+
+const BODY: str = "## Install\\r\\n\\r\\n- **macOS:** brew\\r\\n\\r\\n## What's new in 0.8.0\\r\\n\\r\\n### Added\\r\\n\\r\\n- **A door.** It opens `both`\\r\\n  ways, see [the page](https://a.org/b).\\r\\n- Plain words\\r\\n\\r\\n### Known limits\\r\\n\\r\\n- None"
+
+fn answer(tag: str, more: str) -> str {
+    let at = "$RELEASES/download/v0.8.0"
+    let sum = "ab".repeat(32)
+    "{\"tag_name\":\"$tag\",\"html_url\":\"$RELEASES/tag/v0.8.0\",\"published_at\":\"2027-01-05T10:00:00Z\",\"body\":\"$BODY\"$more,\"assets\":[{\"name\":\"OwnPlayer-0.8.0-macos-arm64.zip\",\"browser_download_url\":\"$at/OwnPlayer-0.8.0-macos-arm64.zip\",\"size\":42,\"digest\":\"sha256:$sum\"},{\"name\":\"evil.zip\",\"browser_download_url\":\"https://evil.org/evil.zip\",\"size\":1},{\"name\":\"ownplayer_0.8.0_amd64.deb\",\"browser_download_url\":\"$at/x.deb\",\"size\":7}]}"
+}
+
+fn asked(page: str) -> Option<Release> { provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([(LATEST, 200, page.clone())]) } { latest() ?? .None } }
+
+test "a release says its version, day, changes and files" {
+    let .Some(r) = asked(answer("v0.8.0", "")) else { assert false; return }
+    assert r.version == "0.8.0" && r.day == "2027-01-05" && r.page.ends_with("v0.8.0")
+    // Only files of the project itself count.
+    assert r.files.len() == 2
+    assert ownplayer.updates.install.file_for(.Mac { app: "/Applications/OwnPlayer.app", brew: "" }, r) is .Some(f) && f.bytes == 42
+    // A file without a checksum isn't installed.
+    assert ownplayer.updates.install.file_for(.Deb, r) is .None
+    assert r.notes == [
+        ownplayer.updates.notes.Section { kind: .New, entries: [ownplayer.updates.notes.Entry { title: "A door", text: "It opens both ways, see the page." }, ownplayer.updates.notes.Entry { title: "", text: "Plain words" }] }
+        ownplayer.updates.notes.Section { kind: .Other { name: "Known limits" }, entries: [ownplayer.updates.notes.Entry { title: "", text: "None" }] }
+    ]
+}
+
+test "drafts, trials and odd names are not offered" {
+    assert asked(answer("v0.8.0", ",\"prerelease\":true")) is .None && asked(answer("v0.8.0", ",\"draft\":true")) is .None && asked(answer("nightly", "")) is .None
+}
+
+test "versions are compared by their numbers" {
+    assert is_newer("0.10.0", "0.9.9") && is_newer("v1.0", "0.9.9") && !is_newer("0.7.0", "0.7.0") && !is_newer("0.6.9", "0.7.0") && !is_newer("nightly", "0.1.0") && !is_newer("0.8.0-beta", "0.7.0")
+}
+
+test "the changelog of this version can be shown" {
+    provide { std.sys.SystemFs } {
+        let all = std.text.from_utf8_lossy(std.sys.Fs.read("CHANGELOG.md")?)
+        let from = all.find("## [0.7.0]")?
+        let rest = all[from..all.len()].clone()
+        let parts = ownplayer.updates.notes.of_release(rest[0..rest.find("## [0.6.0]")?])
+        assert parts.len() >= 2 && parts[0].kind is .New
+    }
+}

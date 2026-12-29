@@ -1,0 +1,80 @@
+/// Newer versions of OwnPlayer itself: what GitHub says about the latest release, and whether it is newer than this one.
+namespace ownplayer.updates
+
+/// Where the newest release is described. The question tells GitHub nothing about the listener.
+const LATEST: str = "https://api.github.com/repos/seba2390/OwnPlayer/releases/latest"
+pub const RELEASES: str = "https://github.com/seba2390/OwnPlayer/releases"
+
+/// A file of a release. `sha256` is "" when GitHub doesn't tell it.
+@derive(Eq, Show)
+pub struct Asset { pub name: str, pub url: str, pub bytes: u64, pub sha256: str }
+
+@derive(Eq, Show)
+pub struct Release {
+    /// Without the "v" before it, such as "0.7.0".
+    pub version: str
+    /// Its page.
+    pub page: str
+    /// The day it came out, such as "2026-12-29", or "".
+    pub day: str
+    pub notes: Vec<ownplayer.updates.notes.Section>
+    pub files: Vec<Asset>
+}
+
+pub fn Release.file(r: Release, name: str) -> Option<Asset> {
+    for f in r.files { if f.name == name { return .Some(f.clone()) } }
+    .None
+}
+
+/// The newest release, or nothing when there is none for everybody.
+pub fn latest() -> Option<Release> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    // `file`, as GitHub refuses an address that many share now and then, which is no reason to leave it alone for long.
+    let doc = ownplayer.online.web.json_of(ownplayer.online.web.Ask { url: LATEST, headers: [("accept", "application/vnd.github+json")], urgent: true, file: true })?
+    read(doc.root())
+}
+
+fn read(n: std.json.DocNode) -> Option<Release> {
+    let tag = ownplayer.online.json.text(n, "tag_name")
+    if numbers(tag) is .None || ownplayer.online.json.yes(n, "draft") || ownplayer.online.json.yes(n, "prerelease") { return .None }
+    let version = if tag.starts_with("v") { tag[1..tag.len()].clone() } else { tag }
+    let page = ownplayer.online.json.text(n, "html_url")
+    let files: Vec<Asset> = []
+    for i in 0..ownplayer.online.json.count(n, "assets") {
+        let url = ownplayer.online.json.text(n, "assets.$i.browser_download_url")
+        // Nothing is fetched from anywhere but the project's own releases.
+        if !url.starts_with("$RELEASES/download/") { continue }
+        files.push(Asset { name: ownplayer.online.json.text(n, "assets.$i.name"), url, bytes: ownplayer.online.json.number(n, "assets.$i.size").to_u64(), sha256: sum_of(ownplayer.online.json.text(n, "assets.$i.digest")) })
+    }
+    let came = ownplayer.online.json.text(n, "published_at")
+    .Some(Release {
+        version, page: if page.starts_with("$RELEASES/") { page } else { RELEASES }, day: came.split("T")[0].clone()
+        notes: ownplayer.updates.notes.of_release(ownplayer.online.json.text(n, "body")), files
+    })
+}
+
+/// The checksum in "sha256:…", or "".
+priv fn sum_of(digest: str) -> str {
+    if !digest.starts_with("sha256:") || digest.len() != 71 { return "" }
+    std.text.lower(digest[7..71])
+}
+
+/// The numbers of a version like "0.7.0" or "v0.7". What isn't one has none.
+priv fn numbers(version: str) -> Option<[u64; 3]> {
+    let out: [u64; 3] = [0; 3]
+    let parts = (if version.starts_with("v") { version[1..version.len()].clone() } else { version.clone() }).split(".")
+    if parts.len() > 3 { return .None }
+    for i in 0..parts.len() {
+        let n: Option<u64> = try std.num.parse_u64(parts[i])
+        let .Some(n) = n else { return .None }
+        out[i] = n
+    }
+    .Some(out)
+}
+
+/// Whether `one` is newer than `other`. What can't be read never is.
+pub fn is_newer(one: str, other: str) -> bool {
+    let .Some(a) = numbers(one) else { return false }
+    let .Some(b) = numbers(other) else { return false }
+    for i in 0..3u64 { if a[i] != b[i] { return a[i] > b[i] } }
+    false
+}

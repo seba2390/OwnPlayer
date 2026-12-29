@@ -3,15 +3,17 @@ namespace ownplayer.app
 
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     let t: view ownplayer.themes.Theme = a.theme
-    keys(a, mut v)
+    // The card in front takes the keys too.
+    if !a.shows_update() { keys(a, mut v) }
     a.pointed.forget()
     v.stack("root", ui.Box.fill()) { mut v =>
-        if a.at.page is .Player { player_page(a, t, mut v); scrollbars(a, false, t, mut v); equalizer(a, t, mut v); play_on(a, t, mut v); lyric_panel(a, t, mut v); popup(a, t, mut v); similar_songs(a, t, mut v); scrollbars(a, true, t, mut v); return }
+        if a.at.page is .Player { player_page(a, t, mut v); scrollbars(a, false, t, mut v); equalizer(a, t, mut v); play_on(a, t, mut v); lyric_panel(a, t, mut v); popup(a, t, mut v); similar_songs(a, t, mut v); update_card(a, t, mut v); scrollbars(a, true, t, mut v); return }
         if a.is_opening() {
             opening(a, t, mut v)
             v.col("content", ui.Box { w: .Fill, h: .Hug }) { mut v => notice(a, t, mut v) }
             pass_strip(a, t, mut v)
             popup(a, t, mut v)
+            update_card(a, t, mut v)
             return
         }
         let page = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.page)) })
@@ -27,6 +29,8 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             }
             playback(a, t, mut v)
         }
+        // Only the page itself can be blurred, so nothing else may float over it then.
+        if a.shows_update() { update_card(a, t, mut v); scrollbars(a, true, t, mut v); return }
         pass_strip(a, t, mut v)
         scrollbars(a, false, t, mut v)
         equalizer(a, t, mut v)

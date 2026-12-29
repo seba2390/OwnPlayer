@@ -46,6 +46,8 @@ pub enum News {
     Suggest { item: ownplayer.online.suggest.Found }
     /// Half a minute of a song that isn't in the library, or why there is none.
     Preview { key: str, got: Result<ownplayer.online.preview.Heard, ownplayer.online.preview.Lost> }
+    /// From the worker that looks for a newer version of the app.
+    Update { item: ownplayer.updates.worker.News }
     /// From the worker that looks for new releases.
     Releases { item: ownplayer.online.news.Found }
 }

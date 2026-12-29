@@ -1,0 +1,48 @@
+/// What a report says about the computer, and where what is written to stderr goes.
+namespace ownplayer.machine
+
+@derive(Eq, Show)
+pub struct About {
+    /// Such as "macOS 26.1 (arm64)".
+    pub system: str = ""
+    /// Its processor, or "" when that can't be told.
+    pub chip: str = ""
+    /// How OwnPlayer came here, such as "Homebrew".
+    pub from: str = ""
+}
+
+pub service Stderr {
+    /// Sends what this program writes to stderr to the end of the file at `path` from now on, unless somebody is
+    /// watching it in a terminal. That is where the last words of a program that crashes go.
+    fn into_file(path: str) -> bool
+}
+
+priv fn said(path: str) -> str needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read(path) else { return "" }
+    std.text.from_utf8_lossy(bytes)
+}
+
+/// What stands in `text` between the first `from` after `mark` and the next `to`.
+fn between(text: str, mark: str, from: str, to: str) -> str {
+    let .Ok(at) = try text.find(mark) else { return "" }
+    let .Ok(start) = try text.find_from(from, at + mark.len()) else { return "" }
+    let .Ok(end) = try text.find_from(to, start + from.len()) else { return "" }
+    text[start + from.len()..end].trim().clone()
+}
+
+/// Looks at the computer. It may start a program, so not while the window waits to be drawn.
+pub fn about() -> About needs { std.sys.Fs, std.sys.Process } {
+    let here = std.sys.Process.self_path() ?? ""
+    if std.os.target() is .MacOs {
+        let version = between(said("/System/Library/CoreServices/SystemVersion.plist"), "ProductVersion", "<string>", "</string>")
+        let cmd = std.sys.command("/usr/sbin/sysctl")
+        for a in ["-n", "machdep.cpu.brand_string"] { std.sys.arg(mut cmd, a) }
+        cmd.timeout_ns = 1_000_000_000
+        let chip = match move (try std.sys.Process.run_status(cmd)) { .Ok(o) => o.stdout.trim().clone(), .Err(_) => "" }
+        let brewed = (std.sys.Fs.exists("/opt/homebrew/Caskroom/ownplayer") ?? false) && here.contains(".app/")
+        return About { system: "macOS $version (arm64)", chip, from: if brewed { "Homebrew" } else if here.contains(".app/") { "the app" } else { "built from source" } }
+    }
+    let name = between("\n${said("/etc/os-release")}\n", "\nPRETTY_NAME=", "\"", "\"")
+    let chip = between("${said("/proc/cpuinfo")}\n", "model name", ":", "\n")
+    About { system: "${if name.is_empty() { "Linux" } else { name }} (x86_64)", chip, from: if here.starts_with("/usr/lib/ownplayer/") { "the .deb package" } else if here.contains("/lib/ownplayer/") { "the .tar.gz" } else { "built from source" } }
+}

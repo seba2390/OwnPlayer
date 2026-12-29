@@ -21,30 +21,52 @@ pub fn main() -> u8 {
         // A library kept somewhere else keeps its decoded copies there too.
         let cache = if o.data is .Some(_) { std.path.join(data, "cache") } else { std.path.join(std.sys.cache_dir() ?? data, "ownplayer-blood") }
         if (try std.sys.Fs.make_dir_all(data)) is .Err(e) { std.sys.Stdio.eprintln("Can't create $data: $e"); return 1 }
+        let home = std.sys.Env.var("HOME") ?? ""
         let programs = ownplayer.media.Programs.find(cache)
         provide {
             ownplayer.media.Foreign.Ffmpeg(programs.clone()), ownplayer.clips.ForeignClips.Ffmpeg(programs.ffmpeg.clone())
             ownplayer.embedder.Embedder.Clmr(model_file()), ownplayer.earlier.Earlier.Sqlite3, ownplayer.output.Native, ownplayer.output.AudioOut.Miniaudio(o.silent)
             ownplayer.pinch.Native, ownplayer.pinch.Pinch.System, ownplayer.system.Native, ownplayer.system.System.Computer
+            ownplayer.machine.Native, ownplayer.machine.Stderr.File, ownplayer.journal.Journal.Kept(data, home)
             ownplayer.listener.NativeOrt, ownplayer.timing.download.Unpacker.Tar, ownplayer.updates.install.Programs.System(std.sys.Env.var("HOME") ?? ""), ownplayer.listener.Listener.Omnilingual(timing_folder(data), ears_for_words())
         } {
             defer ownplayer.output.AudioOut.close()
             if o.play is .Some(file) { return play_one(file) }
+            // From here on, before the library opens, so that a crash there is caught too.
+            let watched = !o.measure && !o.bring_in
+            if watched { catch_crashes(data) }
             try {
                 provide { sql.sqlite.Open(std.path.join(data, "library.db"), sql.sqlite.OpenOptions {}), ui.WindowHost, ui.desktop.DesktopSys } {
                     provide { ui.desktop.Host.Live } {
                         provide { ownplayer.folders.FolderPicker.Dialog, std.sys.Host, http.DnsLookup } {
                             provide { http.Client.Live } { provide { http.Client.Redirects(http.RedirectConfig {}) } { provide { http.Client.Decompress(ownplayer.online.web.MAX_BYTES) } {
-                                provide { ownplayer.online.web.OldTls.Curl } { provide { ownplayer.online.web.Web.Http } { provide { ownplayer.online.doors.Doors.Kept(data) } { provide { ownplayer.online.web.Web.Paced } {
-                                    provide { ownplayer.online.web.Web.Kept(std.path.join(cache, "answers")) } { window(o, data, cache)? }
-                                } } } }
+                                provide { ownplayer.online.web.OldTls.Curl } { provide { ownplayer.online.web.Web.Http } { provide { ownplayer.online.web.Web.Noted } { provide { ownplayer.online.doors.Doors.Kept(data) } { provide { ownplayer.online.web.Web.Paced } {
+                                    provide { ownplayer.online.web.Web.Kept(std.path.join(cache, "answers")) } { window(o, data, cache, home)? }
+                                } } } } }
                             } } }
                         }
                     }
                 }
-            } catch { e => { std.sys.Stdio.eprintln("Can't open the library in $data: $e"); 1 } }
+            } catch { e => {
+                std.sys.Stdio.eprintln("Can't open the library in $data: $e")
+                if watched { ownplayer.journal.error("library", "it can't be opened: $e"); ownplayer.crash.quit(data) }
+                1
+            } }
         }
     }
+}
+
+/// Has whatever may end this run noted for the next one. Without it OwnPlayer runs just as well.
+fn catch_crashes(data: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ownplayer.machine.Stderr, ownplayer.journal.Journal } {
+    try { let _ = ownplayer.machine.Stderr.into_file(ownplayer.crash.begin(data, ownplayer.app.VERSION)?) } catch { e => ownplayer.journal.warn("crash", "crashes can't be noted: ${e.kind}") }
+}
+
+/// Starts the log of this run, after what is to be told about the runs before it.
+fn look_back(mut app: ownplayer.app.App, home: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ownplayer.journal.Journal } {
+    ownplayer.journal.Journal.keep(app.prefs.log)
+    ownplayer.crash.collect(app.home, home)
+    app.trouble.crash = ownplayer.crash.unanswered(app.home)
+    ownplayer.journal.info("start", "OwnPlayer ${ownplayer.app.VERSION} on ${if std.os.target() is .MacOs { "macOS" } else { "Linux" }}, ${app.tracks.len()} songs")
 }
 
 /// The first OwnPlayer's databases. It kept its things in the usual folder of each system, which on a Mac
@@ -102,11 +124,11 @@ fn play_one(file: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, o
 /// How much of the library file is kept in memory between questions.
 const PAGES_KB: u64 = 8_000
 
-fn window(o: Options, home: str, cache: str) -> u8 needs {
+fn window(o: Options, home: str, cache: str, person: str) -> u8 needs {
     sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks
     ownplayer.media.Foreign, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ui.WindowHost, ui.desktop.Host
     ownplayer.online.web.Web, ownplayer.online.doors.Doors, std.sys.Env, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System
-    ownplayer.listener.Listener, ownplayer.timing.download.Unpacker, ownplayer.updates.install.Programs
+    ownplayer.listener.Listener, ownplayer.timing.download.Unpacker, ownplayer.updates.install.Programs, ownplayer.journal.Journal
 } fails { sql.Error } {
     let began = std.sys.Clock.now()
     // Otherwise every photo that is read out of the library stays in memory.
@@ -119,6 +141,7 @@ fn window(o: Options, home: str, cache: str) -> u8 needs {
     if o.measure { return measure(mut app, o.folder, began) }
     app.earlier = earlier_databases()
     if o.bring_in { return bring_in(mut app) }
+    look_back(mut app, person)
     app.map.model = ownplayer.embedder.Embedder.model()
     app.map.ears = ears()
     app.open_timing(ownplayer.listener.Listener.model(), ownplayer.listener.Listener.is_here())?
@@ -151,9 +174,10 @@ fn window(o: Options, home: str, cache: str) -> u8 needs {
         app.covers.loading = true
         let loading = fork { ownplayer.artwork.loader(pictures, made) }
         let painting = fork { ownplayer.artwork.painter(pictures, wanted, made) }
+        // Before the loop: Blood 0.0.25 refuses to build it after.
+        let arranging = fork { ownplayer.listen.worker(arrange, news) }
         let hearing: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for _ in 0..app.map.ears { hearing.push(fork { ownplayer.listen.worker(hear, news) }) }
-        let arranging = fork { ownplayer.listen.worker(arrange, news) }
         beside_timing(mut app, decode, scan, news, quick, passes, orders, hear, arrange, wanted, made)
         // A worker in the middle of a long file would hold the program open for up to its time limit.
         // Every change is already committed, so leave it behind.
@@ -201,8 +225,29 @@ fn ears_for_words() -> u32 needs { std.tasks.Tasks } { std.num.clamp(std.tasks.T
 /// A key for a source that wants one, from the environment.
 fn key(name: str) -> str needs { std.sys.Env } { std.os.env("OWNPLAYER_$name") ?? std.os.env(name) ?? "" }
 
+/// Ends this run badly, for trying the reports: `OWNPLAYER_CRASH_TEST` is "trap", "abort" or "freeze".
+fn crash_on_purpose(how: str) needs { std.sys.Process, std.sys.Clock } {
+    let none: Vec<u64> = []
+    if how == "trap" { std.sys.Clock.sleep(std.time.nanos(none[how.len()])) }
+    if how == "abort" { let _ = try std.sys.Process.kill(std.sys.Process.pid().to_u64(), 6) }
+    if how == "freeze" { std.sys.Clock.sleep(std.time.millis(600_000)) }
+}
+
+/// The page that a report is sent on, with what is known about this computer.
+fn written(l: ownplayer.app.Letter, data: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let on = ownplayer.machine.about()
+    match l { .Crash { report } => report.page(on), .Problem => ownplayer.crash.problem_page(ownplayer.app.VERSION, on, ownplayer.journal.tail(data, 40)) }
+}
+
 /// What only the window's own loop can do: open a page, and read the clipboard.
-fn errands(mut app: ownplayer.app.App, window: u64) needs { ui.WindowHost, ui.desktop.Host, ownplayer.system.System } {
+fn errands(mut app: ownplayer.app.App, window: u64) needs { ui.WindowHost, ui.desktop.Host, ownplayer.system.System, std.sys.Fs, std.sys.Process } {
+    if app.trouble.letter is .Some(l) { app.online.visit = .Some(written(l, app.home)); app.trouble.letter = .None }
+    if app.trouble.show_log {
+        app.trouble.show_log = false
+        let file = ownplayer.journal.file(app.home)
+        let shown = if std.sys.Fs.exists(file) ?? false { file } else { app.home.clone() }
+        if (try ui.desktop.reveal_file(shown)) is .Err(_) { app.error = .Some(app.theme.put("The folder is {1}", [ownplayer.journal.folder(app.home)])) }
+    }
     if app.devices.pair {
         app.devices.pair = false
         if !ownplayer.system.System.pair() { app.error = .Some(app.theme.tr("Connect it in your computer's Bluetooth settings, and it shows up here.")) }
@@ -240,7 +285,7 @@ fn beside_timing(
     made: std.sync.Channel<ownplayer.artwork.Made>,
 ) needs {
     ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System
-    std.sys.Process, std.tasks.Tasks, ownplayer.media.Foreign, ownplayer.clips.ForeignClips, ownplayer.listener.Listener, ownplayer.online.web.Web, ownplayer.online.doors.Doors, ownplayer.timing.download.Unpacker, ownplayer.updates.install.Programs
+    std.sys.Process, std.tasks.Tasks, ownplayer.media.Foreign, ownplayer.clips.ForeignClips, ownplayer.listener.Listener, ownplayer.online.web.Web, ownplayer.online.doors.Doors, ownplayer.timing.download.Unpacker, ownplayer.updates.install.Programs, ownplayer.journal.Journal, std.sys.Env
 } {
     let folder = timing_folder(app.home)
     let words = std.sync.Channel.new<ownplayer.timing.worker.Job>(0)
@@ -251,8 +296,13 @@ fn beside_timing(
     let suggest = std.sync.Channel.new<ownplayer.online.suggest.Job>(0)
     let updates = std.sync.Channel.new<ownplayer.updates.worker.Job>(0)
     let clips = std.path.join(app.home, "preview")
+    // When the window's loop last came round, for noticing that it is stuck.
+    let beat: std.sync.Atomic<u64> = std.sync.Atomic.new(std.sys.Clock.now())
+    let stop = std.sync.Channel.new<bool>(0)
+    let ice = ownplayer.crash.freeze_file(app.home, std.sys.Process.pid().to_u64())
     let own = app.home.clone()
     scope {
+        let watching = fork { ownplayer.watch.worker(beat, stop, ice) }
         let timing = fork { ownplayer.timing.worker.worker(folder, words, news) }
         let sketching = fork { ownplayer.worker.sketcher(sketch, news) }
         let gauging = fork { ownplayer.worker.gauger(gauge, news) }
@@ -260,7 +310,12 @@ fn beside_timing(
         let looking = fork { ownplayer.online.news.worker(releases, news) }
         let suggesting = fork { ownplayer.online.suggest.worker(suggest, news) }
         let updating = fork { ownplayer.updates.worker.worker(own, updates, news) }
-        run(mut app, decode, scan, news, quick, passes, orders, hear, arrange, words, sketch, gauge, previews, releases, suggest, updates, wanted, made)
+        run(mut app, beat, decode, scan, news, quick, passes, orders, hear, arrange, words, sketch, gauge, previews, releases, suggest, updates, wanted, made)
+        // The window is closed. What is left to do can't be lost.
+        stop.close()
+        std.tasks.Task.join_ok(move watching)
+        ownplayer.journal.info("start", "closed")
+        ownplayer.crash.quit(app.home)
         if app.update.is_busy() || app.timing.is_busy() || app.waves.is_busy() || app.evenness.is_busy() || app.news.is_busy() || app.suggested.is_busy() { ownplayer.output.AudioOut.close(); std.sys.Process.exit(0) }
         words.close()
         sketch.close()
@@ -284,6 +339,7 @@ fn beside_timing(
     std.sync.Channel.release(move suggest)
     std.sync.Channel.release(move updates)
     std.sync.Channel.release(move words)
+    std.sync.Channel.release(move stop)
 }
 
 /// Finds out what scrolls in the window and how far, for the bars beside it.
@@ -301,6 +357,7 @@ fn measure_scrolls(mut app: ownplayer.app.App, mut r: ui.app.Runner<Win, ownplay
 
 fn run(
     mut app: ownplayer.app.App,
+    beat: std.sync.Atomic<u64>,
     decode: std.sync.Channel<ownplayer.worker.DecodeJob>,
     scan: std.sync.Channel<ownplayer.worker.ScanJob>,
     news: std.sync.Channel<ownplayer.worker.News>,
@@ -318,10 +375,13 @@ fn run(
     updates: std.sync.Channel<ownplayer.updates.worker.Job>,
     wanted: std.sync.Channel<ownplayer.artwork.Job>,
     made: std.sync.Channel<ownplayer.artwork.Made>,
-) needs { ownplayer.online.doors.Doors, ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System, std.tasks.Tasks } {
+) needs { ownplayer.online.doors.Doors, ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System, std.tasks.Tasks, std.sys.Process, std.sys.Env, ownplayer.journal.Journal } {
+    let logs = app.prefs.log
+    let purpose = std.sys.Env.var("OWNPLAYER_CRASH_TEST") ?? ""
     let r = ui.app.Runner.open<Win, ownplayer.app.Msg>()
     defer r.close()
     let asked = std.sys.Clock.now()
+    let opened = asked
     while r.next(mut app
         |a: ownplayer.app.App, mut sh: ui.app.Shell<Win, ownplayer.app.Msg>| {
             sh.window_with(.Main, "OwnPlayer", ui.app.WindowSpec {
@@ -338,6 +398,8 @@ fn run(
             let to_folder = msg is .AddFolder
             let was_naming = a.naming is .Some(_)
             let was_asking = a.lists.popup is .Name { .. }
+            // The system's dialog holds this loop up for as long as the listener looks around in it.
+            if to_folder { beat.store(ownplayer.watch.RESTING, .Relaxed) }
             a.on(move msg, decode, scan, news)
             // The new version opens as soon as this one is gone.
             if a.update.is_over() { cmds.quit() }
@@ -351,6 +413,8 @@ fn run(
             if to_folder && a.typing is .Some(_) { cmds.focus(a.folder_id()) }
         }
     ) {
+        beat.store(std.sys.Clock.now(), .Relaxed)
+        if !purpose.is_empty() && std.sys.Clock.now().saturating_sub(opened) > 3_000_000_000 { crash_on_purpose(purpose) }
         app.online.closed = ownplayer.online.doors.Doors.closed()
         app.send_online(quick, passes, orders)
         for job in move app.timing.take_jobs() { let _ = words.send(move job) }
@@ -361,6 +425,8 @@ fn run(
         for job in move std.mem.take(mut app.suggested.ask) { let _ = suggest.send(move job) }
         for job in move std.mem.take(mut app.update.ask) { let _ = updates.send(move job) }
         errands(mut app, r.window_handle(.Main))
+        if app.prefs.log != logs { logs = app.prefs.log; ownplayer.journal.Journal.keep(logs) }
+        for n in move std.mem.take(mut app.trouble.notes) { ownplayer.journal.Journal.write(n.level, n.part, n.text) }
         if app.watches_system() && std.sys.Clock.now().saturating_sub(asked) > ownplayer.system.ask_every_ns() {
             asked = std.sys.Clock.now()
             if app.sit_on(ownplayer.system.System.language(), ownplayer.system.System.dark()) { r.invalidate(.Main) }

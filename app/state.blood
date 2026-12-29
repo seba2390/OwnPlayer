@@ -115,6 +115,8 @@ pub enum Msg {
     /// Half a minute of a song that isn't in the library.
     Preview { step: PreviewStep }
     Suggest { step: SuggestStep }
+    /// Reporting what went wrong, and the log.
+    Trouble { step: TroubleStep }
     /// A newer version of the app.
     Update { step: UpdateStep }
 }
@@ -220,6 +222,7 @@ pub struct App {
     pub editor: Editor = Editor {}
     pub preview: Preview = Preview {}
     pub suggested: Suggested = Suggested {}
+    pub trouble: Trouble = Trouble {}
     pub update: Update = Update {}
     meter: ownplayer.listening.Meter = ownplayer.listening.Meter {}
     by_id: Map<str, u64> = Map.new()

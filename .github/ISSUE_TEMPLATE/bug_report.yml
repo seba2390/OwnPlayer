@@ -32,3 +32,9 @@ body:
     attributes:
       label: File format, if it concerns a song
       placeholder: FLAC, MP3, M4A, …
+  - type: textarea
+    id: report
+    attributes:
+      label: Report and log
+      description: "OwnPlayer fills this in when you report from the app. The log is under Settings → About → Keep a log → Show. It names no songs, but look it over first."
+      render: text

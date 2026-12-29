@@ -86,6 +86,21 @@ priv fn send(ask: Ask) -> Answer needs { http.Client } fails { http.ClientError,
     Answer { status: got.status.to_u64(), body: got.bytes().to_vec(), wait_s: std.num.parse_u64(got.header("retry-after") ?? "") ?? 0 }
 }
 
+/// Notes in the log what a site didn't answer. It names the site only, because the rest of the address says what was
+/// looked up.
+pub layer Web.Noted: Web needs { Web, ownplayer.journal.Journal } {
+    fn get(ask: Ask) -> Answer fails { Unreachable } {
+        let host = host_of(ask.url)
+        match move (try Web.get(ask)) {
+            .Ok(a) => {
+                if a.status >= 400 && a.status != 404 { ownplayer.journal.warn("online", "$host answered ${a.status}") }
+                a
+            }
+            .Err(e) => { ownplayer.journal.warn("online", "$host: ${e.why.replace(ask.url, "the page")}"); fail e }
+        }
+    }
+}
+
 /// What is known about one source. `last` is when the latest request goes, `rest_until` how long it asked to
 /// be left alone.
 priv struct Lane {

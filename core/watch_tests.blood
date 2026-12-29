@@ -1,0 +1,35 @@
+namespace ownplayer.watch
+
+const S: u64 = 1_000_000_000
+
+test "a freeze is noticed, told once, and over when the window answers" {
+    let w = Watch { looked: 100 * S }
+    assert w.look(101 * S, 100 * S) is .Well && w.look(102 * S, 100 * S) is .Well
+    let seen: Vec<Look> = [w.look((100 + n) * S, 100 * S) for n in 3..11u64]
+    assert seen == [.Well, .Well, .Slow, .Well, .Well, .Well, .Well, .Frozen]
+    assert w.look(111 * S, 100 * S) is .Frozen && w.lasted == 11 * S
+    assert w.look(112 * S, 112 * S) is .Back && w.look(113 * S, 113 * S) is .Well
+}
+
+test "a computer that slept and a dialog that is open are no freeze" {
+    let w = Watch { looked: 100 * S }
+    assert w.look(900 * S, 100 * S) is .Well && w.look(901 * S, 900 * S) is .Well
+    for n in 902..950u64 { assert w.look(n * S, RESTING) is .Well }
+}
+
+test "the worker keeps a file while the window is stuck, and stops when told" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Process.Test } { provide { ownplayer.journal.Journal.Kept("/d", "") } {
+        let beat: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+        let stop = std.sync.Channel.new<bool>(0)
+        defer std.sync.Channel.release(move stop)
+        stop.close()
+        worker(beat, stop, "/d/freeze.txt")
+        assert !std.sys.Fs.exists("/d/freeze.txt")?
+    } }
+}
+
+test "the busiest path is read from what sample writes" {
+    let text = "Process: ownplayer\n\nCall graph:\n    2584 Thread_7140733   DispatchQueue_1: com.apple.main-thread  (serial)\n    + 2584 start  (in dyld) + 6076  [0x18f2a2b98]\n    +   2584 main  (in ownplayer) + 48  [0x104a00030]\n    +     2000 ownplayer_ownplayer.app.draw  (in ownplayer) + 12  [0x104a10000]\n    +     ! 2000 __psynch_mutexwait  (in libsystem_kernel.dylib) + 8  [0x18f5d1000]\n    +     584 ownplayer_ownplayer.app.look  (in ownplayer) + 4  [0x104a20000]\n    2584 Thread_7140734\n"
+    assert busiest(text) == "__psynch_mutexwait\nownplayer.app.draw\nmain\nstart"
+    assert busiest("") == "" && busiest("Call graph:\n") == ""
+}

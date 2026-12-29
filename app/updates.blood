@@ -49,8 +49,8 @@ pub fn Update.is_over(u: Update) -> bool { u.state is .Over }
 /// Whether the worker still has something to do.
 pub fn Update.is_busy(u: Update) -> bool { u.checked is .Looking || u.is_working() }
 
-/// Whether the card with the newer version is in front of the window.
-pub fn App.shows_update(a: App) -> bool { a.update.open && a.update.offer is .There { .. } }
+/// Whether the card with the newer version is in front of the window. It waits for the one about a crash.
+pub fn App.shows_update(a: App) -> bool { !a.shows_crash() && a.update.open && a.update.offer is .There { .. } }
 
 /// What the settings say about it.
 fn Update.said(u: Update, t: ownplayer.themes.Theme) -> str {

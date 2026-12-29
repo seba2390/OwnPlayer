@@ -1,0 +1,166 @@
+/// The log file: what OwnPlayer did and what went wrong, kept on this computer so that a problem can be looked
+/// into afterwards. It holds events and failures only, never which songs there are or what is played. The home folder
+/// is written as `~`, and what looks like a key is hidden. Nothing sends it anywhere.
+namespace ownplayer.journal
+
+@derive(Copy, Eq, Show)
+pub enum Level { Info, Warn, Error }
+
+priv fn Level.sign(l: Level) -> str { match l { .Info => "INFO ", .Warn => "WARN ", .Error => "ERROR" } }
+
+/// One thing that happened. `part` is the part of the program it happened in, such as "sound".
+@derive(Eq, Show)
+pub struct Line { pub level: Level = .Info, pub part: str, pub text: str }
+
+pub shareable service Journal {
+    fn write(level: Level, part: str, text: str)
+    /// Whether to keep the log. Not keeping it also deletes it.
+    fn keep(on: bool)
+}
+
+pub fn info(part: str, text: str) needs { Journal } { Journal.write(.Info, part, text) }
+pub fn warn(part: str, text: str) needs { Journal } { Journal.write(.Warn, part, text) }
+pub fn error(part: str, text: str) needs { Journal } { Journal.write(.Error, part, text) }
+
+/// The current file, and the one before it, which is kept when the current one grew past `MOST_BYTES`.
+const FILE: str = "ownplayer.log"
+const OLD_FILE: str = "ownplayer.1.log"
+const MOST_BYTES: u64 = 1_048_576
+
+/// Where the log is, in the folder that has the library.
+pub fn folder(data: str) -> str { std.path.join(data, "logs") }
+pub fn file(data: str) -> str { std.path.join(folder(data), FILE) }
+
+/// The last `most` lines of the log, or "".
+pub fn tail(data: str, most: u64) -> str needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read(file(data)) else { return "" }
+    let lines = std.text.from_utf8_lossy(bytes).trim().lines()
+    std.text.join(lines.slice(lines.len().saturating_sub(most), lines.len()), "\n")
+}
+
+priv struct Pen { on: bool = true, last: str = "", again: u64 = 0 }
+
+/// Keeps the log in the folder `data`. `home` is the listener's home folder.
+pub layer Journal.Kept(data: str, home: str): Journal needs { std.sys.Fs, std.sys.Clock } {
+    let pen: std.sync.Mutex<Pen> = std.sync.Mutex.new<Pen>(Pen {})
+    defer drop_pen(move pen)
+
+    fn write(level: Level, part: str, text: str) {
+        let body = "${level.sign()} $part: ${clean(text, home).trim().replace("\n", "\n    ")}"
+        std.sync.Mutex.with(pen) { mut p: Pen =>
+            if p.on {
+                // The same line over and over is written once, and then how often it came.
+                if p.last == body { p.again += 1 } else {
+                    let again = if p.again > 0 { "${stamp()} (the line above came ${p.again} more times)\n" } else { "" }
+                    p.again = 0
+                    p.last = body.clone()
+                    append(data, "$again${stamp()} $body\n")
+                }
+            }
+        }
+    }
+
+    fn keep(on: bool) {
+        std.sync.Mutex.with(pen) { mut p: Pen =>
+            p.on = on
+            if !on {
+                p.last = ""
+                p.again = 0
+                for name in [FILE, OLD_FILE] { let _ = try std.sys.Fs.remove(std.path.join(folder(data), name)) }
+            }
+        }
+    }
+}
+
+priv fn drop_pen(move pen: std.sync.Mutex<Pen>) { let _ = std.sync.Mutex.into_inner(move pen) }
+
+/// A log that can't be written is no reason to stop, and there is nowhere to say so.
+priv fn append(data: str, text: str) needs { std.sys.Fs } { let _ = try put(data, text) }
+
+priv fn put(data: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = file(data)
+    if (try std.sys.Fs.stat(path)) is .Ok(s) {
+        if s.len + text.len() > MOST_BYTES { std.sys.Fs.rename(path, std.path.join(folder(data), OLD_FILE))? }
+    } else { std.sys.Fs.make_dir_all(folder(data))? }
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+}
+
+priv fn stamp() -> str needs { std.sys.Clock } { time_of(std.sys.Clock.wall()) }
+
+/// "2026-12-29 17:34:35Z", which is the same time everywhere.
+pub fn time_of(t: std.time.Timestamp) -> str { "${std.time.format_civil(std.time.at_offset(t, 0), "%Y-%m-%d %H:%M:%S")}Z" }
+
+// What is left out
+
+/// `text` without whose computer it is and without keys.
+pub fn clean(text: str, home: str) -> str { hide_keys(hide_homes(if home.len() > 1 { text.replace(home, "~") } else { text.clone() })) }
+
+const HOMES: [str; 2] = ["/home/", "/Users/"]
+
+priv fn is_name(b: u8) -> bool { b >= 0x80 || b == '_' || b == '-' || b == '.' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') }
+
+/// Anyone's home folder as `~`: its name says who someone is.
+priv fn hide_homes(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < text.len() {
+        let skip: u64 = 0
+        // Only where a path starts, not in the middle of `/srv/home/x`.
+        if text.byte(i) == '/' && (i == 0 || !(is_name(text.byte(i - 1)) || text.byte(i - 1) == '/')) {
+            for h in HOMES {
+                if i + h.len() < text.len() && starts_at(text, i, h) {
+                    let to = i + h.len()
+                    while to < text.len() && is_name(text.byte(to)) { to += 1 }
+                    if to > i + h.len() { skip = to - i }
+                }
+            }
+        }
+        if skip > 0 { out.push_byte('~'); i += skip } else { out.push_byte(text.byte(i)); i += 1 }
+    }
+    out.to_str() ?? text.clone()
+}
+
+priv fn starts_at(text: str, at: u64, what: str) -> bool {
+    if at + what.len() > text.len() { return false }
+    for k in 0..what.len() { if text.byte(at + k) != what.byte(k) { return false } }
+    true
+}
+
+/// How well-known keys start, and the names that a key or a password is given to.
+const KEYS: [str; 8] = ["sk-", "sk_", "ghp_", "gho_", "github_pat_", "xoxb-", "AIza", "eyJ"]
+const SECRETS: [str; 9] = ["api_key", "apikey", "api-key", "token", "access_token", "secret", "password", "passwd", "authorization"]
+
+priv fn hide_keys(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let hide = false
+    let i: u64 = 0
+    while i < text.len() {
+        let from = i
+        while i < text.len() && is_name(text.byte(i)) { i += 1 }
+        if i == from {
+            if text.byte(i) == '\n' { hide = false }
+            out.push_byte(text.byte(i))
+            i += 1
+            continue
+        }
+        let word = std.text.from_utf8_lossy(std.bytes.of_str(text)[from..i])
+        let low = std.text.lower(word)
+        // "Authorization: Bearer x" has its key after the second word.
+        if hide && (low == "bearer" || low == "basic" || low == "discogs") { out.push_str(word); continue }
+        let long = false
+        for k in KEYS { if word.len() >= 20 && word.starts_with(k) { long = true } }
+        out.push_str(if hide || long { "[hidden]" } else { word })
+        hide = false
+        for s in SECRETS { if low == s && is_given(text, i) { hide = true } }
+    }
+    out.to_str() ?? text.clone()
+}
+
+/// Whether a value follows at `at`: `=` or `:`, maybe after a quote.
+priv fn is_given(text: str, at: u64) -> bool {
+    let i = at
+    while i < text.len() && (text.byte(i) == '"' || text.byte(i) == '\'') { i += 1 }
+    i < text.len() && (text.byte(i) == '=' || text.byte(i) == ':')
+}

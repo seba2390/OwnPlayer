@@ -31,6 +31,8 @@ pub struct Prefs {
     pub listen: bool = false
     /// Whether every song is brought to the same loudness.
     pub even: bool = true
+    /// Whether to keep a log of what goes wrong.
+    pub log: bool = true
     /// Whether to look for a newer version at every start.
     pub updates: bool = true
 }
@@ -83,6 +85,7 @@ const BY_WORD: str = "lyrics.words"
 const SCAN: str = "scan.start"
 const LISTEN: str = "map.listen"
 const EVEN: str = "volume.even"
+const LOG: str = "log.keep"
 const UPDATES: str = "updates.check"
 const LEFT_AT: str = "left.page"
 const LEFT_OPEN: str = "left.open"
@@ -109,6 +112,7 @@ fn App.open_prefs(mut a: App) needs { sql.Db } fails { sql.Error } {
     p.scan = switched(SCAN, true)?
     p.listen = switched(LISTEN, false)?
     p.even = switched(EVEN, true)?
+    p.log = switched(LOG, true)?
     p.updates = switched(UPDATES, true)?
     a.prefs = p
     a.wear()
@@ -208,6 +212,8 @@ fn App.set(mut a: App, step: SettingStep) needs { sql.Db, std.sys.Clock, ownplay
     }
 }
 
+fn App.keep_log(mut a: App, on: bool) needs { sql.Db } fails { sql.Error } { a.prefs.log = on; keep_switch(LOG, on)? }
+
 /// Starts the listening without a visit to the sound map.
 priv fn App.listen_unasked(mut a: App) {
     if !a.prefs.listen { return }
@@ -238,7 +244,7 @@ priv fn App.clear(mut a: App, what: Doomed) needs { sql.Db, std.sys.Clock, ownpl
 
 /// Puts back what the settings page changes, and nothing else.
 priv fn App.start_over(mut a: App) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { sql.Error, ownplayer.output.Error } {
-    for key in [TONGUE, LAST_PAGE, CALM, MATCH, LIGHT, DARK, THEME, LYRICS, BY_WORD, SCAN, LISTEN, EVEN, UPDATES] { ownplayer.store.forget_setting(key)? }
+    for key in [TONGUE, LAST_PAGE, CALM, MATCH, LIGHT, DARK, THEME, LYRICS, BY_WORD, SCAN, LISTEN, EVEN, LOG, UPDATES] { ownplayer.store.forget_setting(key)? }
     a.by_hand = .None
     a.open_prefs()?
     a.map.listening = false

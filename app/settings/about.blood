@@ -5,7 +5,6 @@ namespace ownplayer.app
 pub const VERSION: str = "0.7.0"
 
 const SOURCE: str = "https://github.com/seba2390/OwnPlayer"
-const PROBLEM: str = "https://github.com/seba2390/OwnPlayer/issues/new/choose"
 
 fn about_page(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     plate(mut v, "app", t) { mut v =>
@@ -29,7 +28,7 @@ fn about_page(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     v.spacer("space_2", .Fill, .Fixed { pt: 16.0 })
     plate(mut v, "more", t) { mut v =>
         setting(mut v, "source", t.tr("Source code"), t.tr("OwnPlayer is free and open, under MIT or Apache 2.0."), true, t) { mut v => plain_button(mut v, "open", t.tr("Open"), t, .Online { step: .Visit { url: SOURCE } }) }
-        setting(mut v, "problem", t.tr("Report a problem"), t.tr("Opens the project's page in your browser."), !a.home.is_empty(), t) { mut v => plain_button(mut v, "open", t.tr("Open"), t, .Online { step: .Visit { url: PROBLEM } }) }
+        trouble_rows(a, t, mut v)
         if a.home.is_empty() { return }
         setting(mut v, "home", t.tr("Where OwnPlayer keeps its library"), t.tr("Favorites, playlists and settings."), false, t) { mut v => plain_button(mut v, "show", t.tr("Show"), t, setting_msg(.Reveal)) }
     }

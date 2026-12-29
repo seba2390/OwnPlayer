@@ -9,7 +9,10 @@ tree=dist/deb
 rm -rf "$tree"
 mkdir -p "$tree/DEBIAN" "$tree/usr/bin" "$tree/usr/lib/ownplayer/assets" "$tree/usr/share/applications" "$tree/usr/share/icons/hicolor/512x512/apps"
 blood pkg fetch
-blood build --release -o "$tree/usr/lib/ownplayer/ownplayer"
+# The names of the functions stay in it, so that a crash report says where it was.
+blood build --release --symbols -o "$tree/usr/lib/ownplayer/ownplayer"
+# Only the names: the rest of what is kept for debuggers is three times the program.
+strip --strip-debug "$tree/usr/lib/ownplayer/ownplayer"
 cp "$wgpu" "$tree/usr/lib/ownplayer/libwgpu_native.so"
 cp assets/*.onnx "$tree/usr/lib/ownplayer/assets/"
 cp package/ownplayer.desktop "$tree/usr/share/applications/"

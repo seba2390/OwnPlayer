@@ -12,6 +12,8 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 - OwnPlayer looks for a newer version when it opens. If there is one, a card shows what is new, and
   one click downloads and installs it. The switch is in Settings, under About.
+- After a crash or a freeze, the next start says what went wrong and opens a filled in report on
+  GitHub. Nothing is sent by itself. Settings, under About, has "Report a problem" and the log.
 
 ### Changed
 

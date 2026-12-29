@@ -10,4 +10,8 @@ int32_t op_system_dark(void);
 // Returns how many it wrote, 0 elsewhere.
 uint64_t op_system_language(uint8_t *into, uint64_t room);
 
+// Sends what is written to stderr to the end of the file at `path`, which is `n` bytes long, unless stderr is a
+// terminal. Returns 1 when it does.
+int32_t op_system_stderr(const uint8_t *path, uint64_t n);
+
 #endif

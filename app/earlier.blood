@@ -4,7 +4,7 @@ namespace ownplayer.app
 pub fn App.bring_in(mut a: App, move found: Result<ownplayer.earlier.Haul, ownplayer.earlier.Error>, scan: std.sync.Channel<ownplayer.worker.ScanJob>) needs { sql.Db, std.sys.Clock } {
     match move found {
         .Ok(haul) => try { a.take_in(haul, scan)? } catch { e => a.say(a.theme.put("The library could not be saved: {1}", ["$e"])) }
-        .Err(e) => a.say(a.theme.put("The earlier library can't be brought in: {1}.", ["${e.detail}"]))
+        .Err(e) => { a.jot(.Warn, "library", "the earlier library can't be brought in: ${e.detail}"); a.say(a.theme.put("The earlier library can't be brought in: {1}.", ["${e.detail}"])) }
     }
 }
 

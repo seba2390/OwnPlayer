@@ -17,6 +17,9 @@ pub struct Preview {
     pub key: str = ""
     /// Those that turned out to have no clip.
     pub silent: Set<str> = Set.new()
+    /// The waveform of the one that plays, and how far it is, from 0 to 1.
+    pub wave: Vec<f32> = []
+    pub at: f32 = 0.0
     /// What to fetch. The window's own loop hands it over.
     pub ask: Vec<ownplayer.online.preview.Of> = []
     player: ownplayer.player.Player = ownplayer.player.Player.new()
@@ -68,12 +71,19 @@ fn is_louder(m: Msg) -> bool {
 }
 
 /// A preview came, or there is none. One that isn't waited for any more is dropped.
-fn App.hear_preview(mut a: App, key: str, move tape: Option<ownplayer.tape.Tape>, lost: bool) needs { ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
+fn App.hear_preview(mut a: App, key: str, move got: Result<ownplayer.online.preview.Heard, ownplayer.online.preview.Lost>) needs { ownplayer.output.AudioOut, std.sys.Fs, std.sys.Clock } fails { ownplayer.output.Error } {
     if a.preview.key != key || !(a.preview.state is .Fetching) { return }
-    let .Some(t) = move tape else {
-        if lost { a.say(a.theme.tr("The preview can't be played right now.")) } else { let _ = a.preview.silent.insert(key.clone()) }
-        a.end_preview(true)?
-        return
+    let h = match move got {
+        .Ok(h) => move h
+        .Err(why) => {
+            match why {
+                .None => { let _ = a.preview.silent.insert(key.clone()) }
+                .Away => a.say_briefly(a.theme.tr("Neither Deezer nor Apple gives this preview right now. Try again in a few minutes."))
+                .Broken => a.say_briefly(a.theme.tr("The preview can't be played right now."))
+            }
+            a.end_preview(true)?
+            return
+        }
     }
     if a.player.rest() { a.preview.resume = true }
     a.preview.player = ownplayer.player.Player.new()
@@ -84,13 +94,17 @@ fn App.hear_preview(mut a: App, key: str, move tape: Option<ownplayer.tape.Tape>
     a.preview.player.loading = .Some(key.clone())
     // Nobody measured it, so it plays as loud as most of the library.
     if a.prefs.even { a.preview.player.start_at(ownplayer.loudness.factor(a.usual_gain(ownplayer.equalizer.most_db(a.presets.now).to_f64()))) }
-    let _ = a.preview.player.loaded(key, move t)?
+    let _ = a.preview.player.loaded(key, move h.tape)?
+    a.preview.wave = move h.wave
+    a.preview.at = 0.0
     a.preview.state = .Playing
 }
 
 /// Keeps a preview going, and ends it when it is over.
 fn App.tend_preview(mut a: App) needs { ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
-    if a.preview.state is .Playing && a.preview.player.pump() { a.end_preview(true)? }
+    if !(a.preview.state is .Playing) { return }
+    if a.preview.player.pump() { a.end_preview(true)?; return }
+    a.preview.at = ui.clamp01(a.preview.player.heard_ms().to_f32() / std.num.max(a.preview.player.duration_ms(), 1).to_f32())
 }
 
 /// The round button that plays a preview, `size` across.

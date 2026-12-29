@@ -43,6 +43,7 @@ priv fn App.act(
             }
             a.position_ms = a.player.heard_ms()
             a.tend_preview()?
+            a.hush()
             if a.meter.look(a.playing_id(), a.player.playing, std.sys.Clock.now(), seconds()) is .Some(heard) { ownplayer.listening.save(heard)? }
             a.listen()
             if a.is_opening() && !a.prefs.calm { a.ripples.tick(std.sys.Clock.now() / 1_000_000, a.w, a.h) }
@@ -205,7 +206,7 @@ priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.
         .Suggest { item: found } => a.hear_suggestions(move found)?
         .Sound { news } => a.hear_map(move news)?
         .Timing { news } => a.hear_timing(move news)?
-        .Preview { key, tape, lost } => a.hear_preview(key, move tape, lost)?
+        .Preview { key, got } => a.hear_preview(key, move got)?
         .Decoded { id, tape } => {
             // The queue only moves on by itself while its own song sounds.
             if a.player.loading == .Some(id.clone()) && !(a.preview.state is .Nothing) { a.end_preview(false)? }
@@ -431,4 +432,22 @@ pub fn App.start_scan(mut a: App, scan: std.sync.Channel<ownplayer.worker.ScanJo
     let _ = scan.send(ownplayer.worker.ScanJob { folders: a.folders.clone(), known })
 }
 
-fn App.say(mut a: App, text: str) { a.error = .Some(text.clone()); a.filter() }
+fn App.say(mut a: App, text: str) { a.error = .Some(text.clone()); a.brief = .None; a.filter() }
+
+/// How long a line stays that nobody has to act on.
+const BRIEF_NS: u64 = 5_000_000_000
+
+/// Says something that goes away by itself.
+fn App.say_briefly(mut a: App, text: str) needs { std.sys.Clock } {
+    a.say(text)
+    a.brief = .Some((text.clone(), std.sys.Clock.now() + BRIEF_NS))
+}
+
+/// Takes it away again, unless something else is said by now.
+priv fn App.hush(mut a: App) needs { std.sys.Clock } {
+    let .Some((text, until)) = a.brief.clone() else { return }
+    let on = a.error == .Some(text)
+    if on && std.sys.Clock.now() < until { return }
+    a.brief = .None
+    if on { a.error = .None; a.filter() }
+}

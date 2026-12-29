@@ -28,3 +28,54 @@ test "a busy site is no answer" {
         assert find(.Track { id: "6" })? is .None
     }
 }
+
+/// Turns whatever it is given into a short WAV file.
+layer Tin: ownplayer.media.Foreign needs { std.sys.Fs } {
+    fn probe(path: str) -> ownplayer.track.Tags fails { ownplayer.media.Error } { fail .Unsupported { detail: path.clone() } }
+    fn unpack(path: str) -> str fails { ownplayer.media.Error } {
+        let _ = try ownplayer.wav.tape("/clip.wav", 1000, Vec.filled(4_800, 0.1f32))
+        "/clip.wav"
+    }
+}
+
+/// Deezer and Apple. Deezer gives out a new address each time, and every one works once, from the `late`th on.
+/// Its pictures are always refused.
+layer Shops(late: u64, apple: u64): ownplayer.online.web.Web {
+    let given: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn get(ask: ownplayer.online.web.Ask) -> ownplayer.online.web.Answer fails { ownplayer.online.web.Unreachable } {
+        let (status, body): (u64, str) = if ask.url.starts_with("https://api.deezer.com/album/7/tracks") {
+            let n = given.fetch_add(1, .Relaxed) + 1
+            (200, "{\"data\":[{\"title\":\"One\",\"preview\":\"https://cdnt-preview.dzcdn.net/$n\",\"artist\":{\"name\":\"Ann\"}}]}")
+        } else if ask.url.starts_with("https://cdnt-preview.dzcdn.net/") {
+            let n = given.load(.Relaxed)
+            if n >= late && ask.url.ends_with("/$n") { (200, "sound") } else { (403, "") }
+        } else if ask.url.starts_with("https://itunes.apple.com/") {
+            (apple, "{\"results\":[{\"artistName\":\"Zed\",\"trackName\":\"One\",\"collectionName\":\"Oak - Single\",\"previewUrl\":\"https://a.org/z\"},{\"artistName\":\"Bo & Ann\",\"trackName\":\"One\",\"collectionName\":\"Oak - Single\",\"previewUrl\":\"https://a.org/x\"}]}")
+        } else if ask.url == "https://a.org/x" { (200, "sound") } else { (403, "") }
+        ownplayer.online.web.Answer { status, body: std.bytes.of_str(body) }
+    }
+}
+
+priv fn oak() -> Of { .Release { id: "7", artist: "Ann", title: "Oak" } }
+
+test "many previews in a row all come, also after pictures were refused" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.tasks.PoolTasks, Shops(1, 403) } { provide { ownplayer.online.doors.Doors.Kept("/d"), Tin } { provide { ownplayer.online.web.Web.Paced } {
+        for n in 0..30u64 {
+            assert (try ownplayer.online.web.picture("https://cdn-images.dzcdn.net/$n.jpg")) is .Err(_)
+            assert fetch(oak(), "/p") is .Ok(h) && h.wave.len() == ownplayer.waveform.PARTS && h.tape.next == 0
+        }
+        assert ownplayer.online.doors.Doors.is_shut(ownplayer.online.doors.DEEZER_FILES)
+    } } }
+}
+
+test "an address that ran out is asked for again, and after that Apple is" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Tin } {
+        provide { Shops(2, 403) } { assert fetch(oak(), "/p") is .Ok(_) && !std.sys.Fs.exists("/p/preview.m4a")? }
+        provide { Shops(9, 200) } {
+            assert find_at_apple(oak())? is .Some(c) && c.sound == "https://a.org/x"
+            assert fetch(oak(), "/p") is .Ok(_) && std.sys.Fs.exists("/p/preview.m4a")?
+            assert find_at_apple(.Song { artist: "Ann", title: "One (feat. Bo)" })? is .Some(_) && find_at_apple(.Song { artist: "Ann", title: "Two" })? is .None
+        }
+        provide { Shops(9, 403) } { assert fetch(oak(), "/p") is .Err(.Away) }
+    }
+}

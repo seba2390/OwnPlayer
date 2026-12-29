@@ -30,7 +30,7 @@ fn clip() -> ownplayer.online.preview.Of { .Song { artist: "Cy", title: "Dew" } 
 
 fn Rig.clip_comes(mut r: Rig, of: ownplayer.online.preview.Of) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } fails { std.sys.IoError } {
     let tape = ownplayer.wav.tape("/clip.wav", 1000, Vec.filled(400, 0.1f32))?
-    let _ = r.news.send(.Preview { key: of.key(), tape: .Some(move tape), lost: false })
+    let _ = r.news.send(.Preview { key: of.key(), got: .Ok(ownplayer.online.preview.Heard { tape, wave: Vec.filled(ownplayer.waveform.PARTS, 0.5f32) }) })
 }
 
 test "a preview pauses the song and hands back to it, and counts for nothing" {
@@ -66,8 +66,37 @@ test "music that is asked for ends a preview, and one that comes too late is dro
         assert r.app.player.playing && r.app.preview.state is .Nothing
         // There is none of this one, and it says so from then on.
         r.send(.Preview { step: .Play { of: clip() } })
-        let _ = r.news.send(.Preview { key: clip().key(), tape: .None, lost: false })
+        let _ = r.news.send(.Preview { key: clip().key(), got: .Err(.None) })
         r.send(.Tick)
         assert r.app.preview.state is .Nothing && r.app.preview.silent.contains(clip().key())
+    } }
+}
+
+test "a preview that can't be had says so for a few seconds, and can be asked for again" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Hall, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.Preview { step: .Play { of: clip() } })
+        let _ = r.news.send(.Preview { key: clip().key(), got: .Err(.Away) })
+        r.send(.Tick)
+        assert r.app.error is .Some(_) && r.app.hearing(clip()) is .Nothing && r.app.preview.silent.is_empty()
+        let said = r.app.error.clone() ?? ""
+        r.app.brief = .Some((said, 0))
+        r.send(.Tick)
+        assert r.app.error is .None && r.app.brief is .None
+        // What stays is left alone.
+        r.app.say("Stays")
+        r.app.brief = .Some(("Went", 0))
+        r.send(.Tick)
+        assert r.app.error == .Some("Stays")
+        for _ in 0..5 {
+            r.send(.Preview { step: .Play { of: clip() } })
+            r.clip_comes(clip())?
+            r.send(.Tick)
+            assert r.app.hearing(clip()) is .Playing && !r.app.preview.wave.is_empty()
+            Room.wait()
+            r.send(.Tick)
+            assert r.app.hearing(clip()) is .Nothing
+        }
     } }
 }

@@ -158,6 +158,8 @@ pub struct App {
     /// Files read and files to read, while a scan runs.
     pub scanning: Option<(u64, u64)> = .None
     pub error: Option<str> = .None
+    /// A line that goes away by itself, and when.
+    pub brief: Option<(str, u64)> = .None
     /// The path being typed, where there is no system folder dialog.
     pub typing: Option<str> = .None
     /// The folder that was asked to be removed.

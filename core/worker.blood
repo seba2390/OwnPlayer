@@ -44,9 +44,8 @@ pub enum News {
     Online { item: ownplayer.online.worker.Found }
     /// From the worker that makes the suggestions.
     Suggest { item: ownplayer.online.suggest.Found }
-    /// Half a minute of a song that isn't in the library, or nothing when there is none to be had. `lost`
-    /// means that it couldn't be fetched or played just now.
-    Preview { key: str, tape: Option<ownplayer.tape.Tape>, lost: bool }
+    /// Half a minute of a song that isn't in the library, or why there is none.
+    Preview { key: str, got: Result<ownplayer.online.preview.Heard, ownplayer.online.preview.Lost> }
     /// From the worker that looks for new releases.
     Releases { item: ownplayer.online.news.Found }
 }

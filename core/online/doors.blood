@@ -23,17 +23,21 @@ pub shareable service Doors {
 }
 
 pub const DEEZER: str = "deezer"
-/// Its pictures and clips come from other computers, which are also left alone when Deezer refuses.
+/// Its pictures and its clips come from other computers, which are also left alone when Deezer refuses. They are
+/// told apart, because a few pictures that are refused say nothing about the clips.
 pub const DEEZER_FILES: str = "deezer files"
+pub const DEEZER_CLIPS: str = "deezer clips"
 
 /// The site that a host belongs to.
 pub fn site_of(host: str) -> str {
-    if host == "deezer.com" || host.ends_with(".deezer.com") { DEEZER } else if host.ends_with(".dzcdn.net") { DEEZER_FILES } else { host.clone() }
+    if host == "deezer.com" || host.ends_with(".deezer.com") { DEEZER } else if host.ends_with(".dzcdn.net") { if host.contains("preview") { DEEZER_CLIPS } else { DEEZER_FILES } } else { host.clone() }
 }
 
 /// How long a site is left alone the first time. It doubles with every refusal, up to a day.
 const FIRST_S: u64 = 900
 const MOST_S: u64 = 86_400
+priv fn is_deezers_files(site: str) -> bool { site == DEEZER_FILES || site == DEEZER_CLIPS }
+
 /// After this long without a refusal it starts from the beginning.
 const FORGOTTEN_S: u64 = 7 * 86_400
 /// One file that is refused says little about the others.
@@ -83,7 +87,7 @@ fn Door.enter(mut d: Door, rank: Rank, now: u64) -> bool {
 fn Door.refuse(mut d: Door, now: u64) {
     // Those that were under way when it closed are no news.
     if d.is_shut(now) { return }
-    if d.site == DEEZER_FILES { d.files += 1; if d.files < FILES { return } }
+    if is_deezers_files(d.site) { d.files += 1; if d.files < FILES { return } }
     if d.last + FORGOTTEN_S < now { d.times = 0 }
     d.until = now + std.num.min(FIRST_S << std.num.min(d.times, 10), MOST_S)
     d.times += 1
@@ -101,7 +105,7 @@ pub layer Doors.Kept(folder: str): Doors needs { std.sys.Fs, std.sys.Clock } {
     fn enter(site: str, rank: Rank) -> bool {
         let now = seconds()
         std.sync.Mutex.with(doors) { mut all: Vec<Door> =>
-            if site == DEEZER_FILES && all.any({ d => d.site == DEEZER && d.is_shut(now) }) { false } else {
+            if is_deezers_files(site) && all.any({ d => d.site == DEEZER && d.is_shut(now) }) { false } else {
                 let i = place(mut all, site)
                 let yes = all[i].enter(rank, now)
                 if yes && site == DEEZER { write(folder, all) }
@@ -112,7 +116,7 @@ pub layer Doors.Kept(folder: str): Doors needs { std.sys.Fs, std.sys.Clock } {
 
     fn is_shut(site: str) -> bool {
         let now = seconds()
-        std.sync.Mutex.with(doors) { mut all: Vec<Door> => all.any({ d => d.is_shut(now) && (d.site == site || (d.site == DEEZER && site == DEEZER_FILES)) }) }
+        std.sync.Mutex.with(doors) { mut all: Vec<Door> => all.any({ d => d.is_shut(now) && (d.site == site || (d.site == DEEZER && is_deezers_files(site))) }) }
     }
 
     fn refused(site: str) {

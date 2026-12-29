@@ -131,8 +131,8 @@ priv fn pace_of(host: str) -> Pace {
     if host == "lrclib.net" { return Pace { name: host.clone(), gap_ms: 750, at_once: 8, apart_ms: 200 } }
     // Apple allows some 20 a minute.
     if host == "itunes.apple.com" { return Pace { name: host.clone(), gap_ms: 4_000, at_once: 5, apart_ms: 200 } }
-    // Which of Deezer's picture computers it is makes no difference.
-    if host.ends_with(".dzcdn.net") { return Pace { name: ownplayer.online.doors.DEEZER_FILES, gap_ms: 400 } }
+    // Which of Deezer's picture computers it is makes no difference. Its clips are apart.
+    if host.ends_with(".dzcdn.net") { return Pace { name: ownplayer.online.doors.site_of(host), gap_ms: 400 } }
     // TheAudioDB allows 30 a minute, and turns everything away for a minute after that.
     if host == "www.theaudiodb.com" { return Pace { name: host.clone(), gap_ms: 2_500, at_once: 6, apart_ms: 100 } }
     Pace { name: host.clone(), gap_ms: match host { "musicbrainz.org" => 1_100, "api.discogs.com" => 2_500, "api.deezer.com" => 1_500, "api.listenbrainz.org" | "labs.api.listenbrainz.org" => 1_000, "coverartarchive.org" => 500, "music.163.com" => 100, "unison.betterlyrics.org" => 120, "upload.wikimedia.org" => 250, _ => 100 } }
@@ -172,7 +172,7 @@ pub layer Web.Paced: Web needs { Web, std.sys.Clock, std.tasks.Tasks, ownplayer.
         std.sync.Mutex.with(lanes) { mut all: Vec<Lane> => settle(mut all, pace, failures, wait, then) }
         if got is .Ok(a) {
             // For a file it may mean that one alone, unless it is Deezer's, where `doors` counts them.
-            let refused = a.status == 403 && (!ask.file || site == ownplayer.online.doors.DEEZER_FILES) && !is_about_key(a.body)
+            let refused = a.status == 403 && (!ask.file || site == ownplayer.online.doors.DEEZER_FILES || site == ownplayer.online.doors.DEEZER_CLIPS) && !is_about_key(a.body)
             if refused { ownplayer.online.doors.Doors.refused(site) } else if a.status == 200 { ownplayer.online.doors.Doors.answered(site) }
         }
         match move got { .Ok(a) => a, .Err(e) => fail e }
@@ -271,7 +271,7 @@ pub fn host_of(url: str) -> str {
 const RETRY_MS: [i64; 3] = [750, 1_500, 4_000]
 
 /// Asks up to four times while the source is busy or can't be reached.
-priv fn ask_well(ask: Ask) -> Answer needs { Web, std.sys.Clock } fails { Unreachable } {
+pub fn ask_well(ask: Ask) -> Answer needs { Web, std.sys.Clock } fails { Unreachable } {
     for wait in RETRY_MS {
         match try Web.get(ask) {
             .Ok(a) => if !is_busy(a.status) { return a }

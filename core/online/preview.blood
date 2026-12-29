@@ -1,5 +1,5 @@
-/// Half a minute of a song that isn't in the library, from Deezer. A site is only told the names of the artist
-/// and the song or album, or the number Deezer itself gave a song.
+/// Half a minute of a song that isn't in the library, from Deezer, or from Apple when Deezer has none or doesn't
+/// answer. A site is only told the names of the artist and the song or album, or the number Deezer itself gave it.
 namespace ownplayer.online.preview
 
 /// What is to be heard.
@@ -8,15 +8,15 @@ pub enum Of {
     Song { artist: str, title: str }
     /// The first song of an album that has a clip.
     Album { artist: str, title: str }
-    /// The first song with a clip of a release by its number at Deezer.
-    Release { id: str }
+    /// The first song with a clip of a release by its number at Deezer. The names are for Apple.
+    Release { id: str, artist: str, title: str }
     /// A song by its number at Deezer.
     Track { id: str }
 }
 
 /// Tells one from another, and names it where only one can play.
 pub fn Of.key(o: Of) -> str {
-    match o { .Song { artist, title } => "song:${ownplayer.online.text.key(artist)}:${ownplayer.online.text.key(title)}", .Album { artist, title } => "album:${ownplayer.online.text.key(artist)}:${ownplayer.online.text.key(title)}", .Track { id } => "track:$id", .Release { id } => "release:$id" }
+    match o { .Song { artist, title } => "song:${ownplayer.online.text.key(artist)}:${ownplayer.online.text.key(title)}", .Album { artist, title } => "album:${ownplayer.online.text.key(artist)}:${ownplayer.online.text.key(title)}", .Track { id } => "track:$id", .Release { id, .. } => "release:$id" }
 }
 
 /// The address of a clip works for a quarter of an hour, so it is asked for when it is to be played.
@@ -24,14 +24,16 @@ pub fn Of.key(o: Of) -> str {
 pub struct Clip { pub sound: str, pub artist: str, pub title: str }
 
 const API: str = "https://api.deezer.com"
+const APPLE: str = "https://itunes.apple.com/search"
 
-pub fn find(o: Of) -> Option<Clip> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+/// Looks at Deezer.
+fn find(o: Of) -> Option<Clip> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
     match o {
         .Track { id } => {
             let n = ask("$API/track/$id")?
             clip(n.root(), "")
         }
-        .Release { id } => first_of(id)?
+        .Release { id, .. } => first_of(id)?
         .Song { artist, title } => {
             let n = ask(ownplayer.online.text.url("$API/search", [("q", "$artist ${ownplayer.online.artists.without_guests(title)}"), ("limit", "10")]))?
             choose(n.root(), artist, title)
@@ -53,7 +55,8 @@ priv fn first_of(id: str) -> Option<Clip> needs { ownplayer.online.web.Web, std.
 }
 
 priv fn ask(url: str) -> std.json.Doc needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
-    let doc = ownplayer.online.web.json(url)?
+    // The listener waits for it.
+    let doc = ownplayer.online.web.json_of(ownplayer.online.web.Ask { url: url.clone(), urgent: true })?
     ownplayer.online.deezer.check(doc.root())?
     doc
 }
@@ -91,18 +94,101 @@ priv fn album_in(n: std.json.DocNode, artist: str, title: str) -> str {
     ""
 }
 
-/// The most a clip may weigh. Half a minute is half a megabyte.
+/// Looks at Apple, which has whole albums among its songs.
+fn find_at_apple(o: Of) -> Option<Clip> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let (artist, title, whole): (str, str, bool) = match o {
+        .Track { .. } => return .None
+        .Song { artist, title } => (artist.clone(), title.clone(), false)
+        .Album { artist, title } | .Release { artist, title, .. } => (artist.clone(), title.clone(), true)
+    }
+    let doc = ownplayer.online.web.json_of(ownplayer.online.web.Ask { url: ownplayer.online.text.url(APPLE, [("term", "$artist ${ownplayer.online.artists.without_guests(title)}"), ("entity", "song"), ("limit", "25")]), urgent: true })?
+    let n = doc.root()
+    let want = plain(title)
+    for i in 0..ownplayer.online.json.count(n, "results") {
+        let at = "results.$i"
+        let (by, song, sound) = (ownplayer.online.json.text(n, "$at.artistName"), ownplayer.online.json.text(n, "$at.trackName"), ownplayer.online.json.text(n, "$at.previewUrl"))
+        if !sound.starts_with("https://") || !is_credited(by, artist) { continue }
+        if plain(if whole { without_kind(ownplayer.online.json.text(n, "$at.collectionName")) } else { song }) == want { return .Some(Clip { sound, artist: by, title: song }) }
+    }
+    .None
+}
+
+/// Whether a credit at Apple, which names everyone in one line, shares somebody with the one that is wanted.
+priv fn is_credited(by: str, artist: str) -> bool {
+    if ownplayer.online.text.is_same_artist(ownplayer.online.text.key(artist), ownplayer.online.text.key(by)) { return true }
+    let all: Vec<str> = [ownplayer.online.text.key(x) for x in ownplayer.online.artists.split(by)]
+    ownplayer.online.artists.split(artist).any({ one => all.contains(ownplayer.online.text.key(one)) })
+}
+
+/// Apple writes "Name - Single" and "Name - EP".
+priv fn without_kind(name: str) -> str {
+    for end in [" - Single", " - EP"] { if name.ends_with(end) { return name[0..name.len() - end.len()].clone() } }
+    name.clone()
+}
+
+/// The most a clip may weigh. Half a minute is half a megabyte, and Apple's are twice that.
 const MOST_BYTES: u64 = 4_000_000
 
-/// Fetches a clip into `folder` and gets it ready to play. It takes the place of the one before.
-pub fn fetch(o: Of, folder: str) -> Option<(Clip, ownplayer.tape.Tape)> needs { ownplayer.online.web.Web, std.sys.Clock, std.sys.Fs, ownplayer.media.Foreign } fails { ownplayer.online.web.Unreachable, ownplayer.media.Error } {
+/// Why there is nothing to hear.
+@derive(Copy, Eq, Show)
+pub enum Lost {
+    /// Nobody has a clip of it.
+    None
+    /// Those who may have one don't give it just now.
+    Away
+    /// It came and can't be played.
+    Broken
+}
+
+/// A clip that is ready, and how loud it is from start to end, for drawing it.
+pub struct Heard { pub tape: ownplayer.tape.Tape, pub wave: Vec<f32> }
+
+/// The sound at `url`, or nothing when it isn't there any more.
+priv fn sound_at(url: str) -> Option<Vec<u8>> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let got = ownplayer.online.web.ask_well(ownplayer.online.web.Ask { url: url.clone(), timeout_ms: 15_000, urgent: true, file: true })?
+    if got.status == 404 || got.status == 410 { return .None }
+    if got.status != 200 || got.body.is_empty() || got.body.len() > MOST_BYTES { fail ownplayer.online.web.Unreachable { why: "${ownplayer.online.web.host_of(url)} answered ${got.status}", gone: true } }
+    .Some(got.body)
+}
+
+/// A clip from Deezer. An address that is refused may have run out on the way, so a fresh one is asked for once.
+priv fn from_deezer(o: Of) -> Option<Vec<u8>> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
     let .Some(c) = find(o)? else { return .None }
-    let got = ownplayer.online.web.Web.get(ownplayer.online.web.Ask { url: c.sound.clone(), timeout_ms: 15_000, urgent: true, file: true })?
-    if got.status != 200 || got.body.is_empty() || got.body.len() > MOST_BYTES { return .None }
-    let path = std.path.join(folder, "preview.mp3")
-    try { std.sys.Fs.make_dir_all(folder)?; std.sys.Fs.write(path, got.body)? } catch { e => fail ownplayer.media.Error.Unreadable { detail: "$e" } }
+    if (try sound_at(c.sound)) is .Ok(got) { return got }
+    let .Some(again) = find(o)? else { return .None }
+    sound_at(again.sound)?
+}
+
+priv fn from_apple(o: Of) -> Option<Vec<u8>> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let .Some(c) = find_at_apple(o)? else { return .None }
+    sound_at(c.sound)?
+}
+
+/// Gets the clip in `body` ready to play. It takes the place of the one before.
+priv fn ready(body: Vec<u8>, folder: str, name: str) -> Heard needs { std.sys.Fs, ownplayer.media.Foreign } fails { ownplayer.media.Error } {
+    let path = std.path.join(folder, name)
+    try { std.sys.Fs.make_dir_all(folder)?; std.sys.Fs.write(path, body)? } catch { e => fail ownplayer.media.Error.Unreadable { detail: "$e" } }
     let tape = ownplayer.media.open(path)?
-    .Some((c, move tape))
+    let wave: Vec<f32> = []
+    try {
+        for k in 0..ownplayer.waveform.PARTS { wave.push(ownplayer.waveform.loudness(mut tape, k)?) }
+        tape.seek(0)?
+    } catch { e => fail ownplayer.media.Error.Unreadable { detail: "$e" } }
+    ownplayer.waveform.heights(mut wave)
+    Heard { tape, wave }
+}
+
+/// Fetches a clip into `folder` and gets it ready to play.
+pub fn fetch(o: Of, folder: str) -> Result<Heard, Lost> needs { ownplayer.online.web.Web, std.sys.Clock, std.sys.Fs, ownplayer.media.Foreign } {
+    let lost = Lost.None
+    for apple in [false, true] {
+        match move (try { if apple { from_apple(o)? } else { from_deezer(o)? } }) {
+            .Err(_) => if lost is .None { lost = .Away }
+            .Ok(.None) => {}
+            .Ok(.Some(body)) => if move (try ready(body, folder, if apple { "preview.m4a" } else { "preview.mp3" })) is .Ok(h) { return .Ok(move h) } else { lost = .Broken }
+        }
+    }
+    .Err(lost)
 }
 
 /// Runs until `jobs` closes. Only the newest job matters.
@@ -111,12 +197,6 @@ pub fn worker(jobs: std.sync.Channel<Of>, folder: str, news: std.sync.Channel<ow
         let .Ok(first) = try jobs.recv() else { return }
         let of = first
         while move jobs.try_recv() is .Ok(newer) { of = newer }
-        let lost = false
-        let tape: Option<ownplayer.tape.Tape> = .None
-        try { if move fetch(of, folder)? is .Some(got) { let (_, t) = move got; tape = .Some(move t) } } catch {
-            ownplayer.online.web.Unreachable { .. } => lost = true
-            ownplayer.media.Error.Unreadable { .. } | ownplayer.media.Error.Unsupported { .. } => lost = true
-        }
-        if news.send(.Preview { key: of.key(), tape, lost }) is .Err(_) { return }
+        if news.send(.Preview { key: of.key(), got: fetch(of, folder) }) is .Err(_) { return }
     }
 }

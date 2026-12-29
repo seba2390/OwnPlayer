@@ -67,4 +67,14 @@ test "a refusal is still known after a restart, and holds for Deezer's pictures 
 
 test "Deezer goes by two names" {
     assert site_of("api.deezer.com") == DEEZER && site_of("e-cdns-images.dzcdn.net") == DEEZER_FILES && site_of("notdeezer.com") == "notdeezer.com"
+    assert site_of("cdnt-preview.dzcdn.net") == DEEZER_CLIPS && site_of("e-cdns-preview-d.dzcdn.net") == DEEZER_CLIPS
+}
+
+test "pictures that are refused don't stop the clips, and clips that are refused stop by themselves" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs } { provide { Doors.Kept("/d") } {
+        for _ in 0..FILES { Doors.refused(DEEZER_FILES) }
+        assert Doors.is_shut(DEEZER_FILES) && !Doors.is_shut(DEEZER_CLIPS) && Doors.enter(DEEZER_CLIPS, .Listener)
+        for _ in 0..FILES { Doors.refused(DEEZER_CLIPS) }
+        assert Doors.is_shut(DEEZER_CLIPS) && !Doors.enter(DEEZER_CLIPS, .Listener) && !Doors.is_shut(DEEZER)
+    } }
 }

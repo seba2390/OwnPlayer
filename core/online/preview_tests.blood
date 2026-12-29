@@ -79,3 +79,15 @@ test "an address that ran out is asked for again, and after that Apple is" {
         provide { Shops(9, 403) } { assert fetch(oak(), "/p") is .Err(.Away) }
     }
 }
+
+test "Apple names guests in the title, and has some releases only as a song on another" {
+    let found = r#"{"results":[
+     {"artistName":"Tobias Rahim","trackName":"Sindssygt År (feat. Benjamin Hav)","collectionName":"Sindssygt År (feat. Benjamin Hav) - Single","previewUrl":"https://a.org/1"},
+     {"artistName":"BERWYN","trackName":"HOUSE IS ON FIRE","collectionName":"Another","previewUrl":"https://a.org/2"}]}"#
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([("https://itunes.apple.com/", 200, found)]) } {
+        assert find_at_apple(.Release { id: "1", artist: "Benjamin Hav", title: "Sindssygt År (feat. Benjamin Hav)" })? is .Some(c) && c.sound == "https://a.org/1"
+        assert find_at_apple(.Album { artist: "BERWYN", title: "House Is On Fire" })? is .Some(c) && c.sound == "https://a.org/2"
+        assert find_at_apple(.Album { artist: "Somebody", title: "House Is On Fire" })? is .None
+    }
+    assert guests("Song (feat. Ann & Bo) [Live]") == ["Ann", "Bo"] && guests("Song").is_empty() && guests("Song ft. Ann") == ["Ann"]
+}

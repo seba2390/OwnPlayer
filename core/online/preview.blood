@@ -104,20 +104,37 @@ fn find_at_apple(o: Of) -> Option<Clip> needs { ownplayer.online.web.Web, std.sy
     let doc = ownplayer.online.web.json_of(ownplayer.online.web.Ask { url: ownplayer.online.text.url(APPLE, [("term", "$artist ${ownplayer.online.artists.without_guests(title)}"), ("entity", "song"), ("limit", "25")]), urgent: true })?
     let n = doc.root()
     let want = plain(title)
+    // A release that Apple only has as part of another one is still there as a song.
+    let as_song: Option<Clip> = .None
     for i in 0..ownplayer.online.json.count(n, "results") {
         let at = "results.$i"
         let (by, song, sound) = (ownplayer.online.json.text(n, "$at.artistName"), ownplayer.online.json.text(n, "$at.trackName"), ownplayer.online.json.text(n, "$at.previewUrl"))
-        if !sound.starts_with("https://") || !is_credited(by, artist) { continue }
-        if plain(if whole { without_kind(ownplayer.online.json.text(n, "$at.collectionName")) } else { song }) == want { return .Some(Clip { sound, artist: by, title: song }) }
+        if !sound.starts_with("https://") || !is_credited(by, song, artist) { continue }
+        let is_song = plain(song) == want
+        if if whole { plain(without_kind(ownplayer.online.json.text(n, "$at.collectionName"))) == want } else { is_song } { return .Some(Clip { sound, artist: by, title: song }) }
+        if is_song && as_song is .None { as_song = .Some(Clip { sound, artist: by, title: song }) }
     }
-    .None
+    as_song
 }
 
-/// Whether a credit at Apple, which names everyone in one line, shares somebody with the one that is wanted.
-priv fn is_credited(by: str, artist: str) -> bool {
+/// Whether somebody who is wanted is among those a song at Apple is by, or is a guest named in its title.
+priv fn is_credited(by: str, song: str, artist: str) -> bool {
     if ownplayer.online.text.is_same_artist(ownplayer.online.text.key(artist), ownplayer.online.text.key(by)) { return true }
     let all: Vec<str> = [ownplayer.online.text.key(x) for x in ownplayer.online.artists.split(by)]
+    for g in guests(song) { all.push(ownplayer.online.text.key(g)) }
     ownplayer.online.artists.split(artist).any({ one => all.contains(ownplayer.online.text.key(one)) })
+}
+
+/// The guests in a title: "Song (feat. A & B) [Live]" has A and B.
+priv fn guests(title: str) -> Vec<str> {
+    let whole = ownplayer.online.artists.clean(title)
+    let own = ownplayer.online.artists.without_guests(title)
+    if own.len() >= whole.len() { return [] }
+    let rest = whole[own.len()..whole.len()].trim().replace("(", "").replace("[", "")
+    for end in [")", "]"] { if (try rest.find(end)) is .Ok(i) { rest = rest[0..i].clone() } }
+    // What is before the guests is the title, and no name.
+    let all = ownplayer.online.artists.split("x $rest")
+    [all[i].clone() for i in 1..std.num.max(all.len(), 1)]
 }
 
 /// Apple writes "Name - Single" and "Name - EP".

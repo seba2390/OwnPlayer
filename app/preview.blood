@@ -98,12 +98,18 @@ fn preview_button(a: App, mut v: ui.View<Msg>, key: str, size: f32, t: ownplayer
     let on = a.hearing(of)
     let none = a.preview.silent.contains(of.key())
     let label = if none { t.tr("No preview to be had") } else { match on { .Nothing => t.tr("Play a preview"), .Fetching => t.tr("Loading"), .Playing => t.tr("Stop the preview") } }
+    note_tip(a, mut v, v.scope_id().child(key), if none { .NoPreview } else if on is .Nothing { .Preview } else { .StopPreview })
     v.stack(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
         let st = feel(mut v, "press", t, ui.Style {
             corners: .Circle, bg: .Some(ownplayer.themes.ink(if on is .Nothing { t.page } else { t.accent })), border_w: 1.0
             border: .Some(ownplayer.themes.ink(if on is .Nothing { t.line } else { t.accent })), font: unseen()
         })
-        if none { v.decorative(); centered_icon(mut v, .Muted, size * 0.42, t.soft); return }
+        if none {
+            let ground = v.style(ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.page)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)) })
+            v.rect("ground", ui.Box { w: .Fill, h: .Fill, style: ground })
+            centered_icon(mut v, .Muted, size * 0.42, t.soft)
+            return
+        }
         v.button_box("press", label, .Fill, .Fill, st, .Preview { step: .Play { of: of.clone() } })
         centered_icon(mut v, match on { .Nothing => .Play, .Fetching => .Dots, .Playing => .Stop }, size * 0.42, if on is .Nothing { t.text } else { t.on_accent })
     }

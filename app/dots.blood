@@ -23,7 +23,7 @@ pub struct Menu {
 @derive(Copy, Eq)
 enum Tip {
     Similar, List, Queue, Like, Unlike, More, Unqueue, Up, Down, Unlist
-    Previous, Play, Pause, Next, ShuffleOn, ShuffleOff, RepeatOff, RepeatAll, RepeatOne, ShowQueue, Equalizer, Mute, Unmute, Device, Refuse
+    Previous, Play, Pause, Next, ShuffleOn, ShuffleOff, RepeatOff, RepeatAll, RepeatOne, ShowQueue, Equalizer, Mute, Unmute, Device, Refuse, Web, Owned, Preview, StopPreview, NoPreview
 }
 
 fn Tip.label(p: Tip) -> str {
@@ -33,6 +33,7 @@ fn Tip.label(p: Tip) -> str {
         .Previous => "Previous", .Play => "Play", .Pause => "Pause", .Next => "Next", .ShuffleOn => "Shuffle on", .ShuffleOff => "Shuffle off"
         .RepeatOff => "Repeat off", .RepeatAll => "Repeat all", .RepeatOne => "Repeat one", .ShowQueue => "Queue", .Equalizer => "Equalizer"
         .Mute => "Mute", .Unmute => "Unmute", .Device => "Play on", .Refuse => "Not for me"
+        .Web => "Opens in your browser", .Owned => "Opens the album in your library", .Preview => "Play a preview", .StopPreview => "Stop the preview", .NoPreview => "No preview to be had"
     }
 }
 
@@ -128,7 +129,7 @@ fn tip(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     if on.id.is_none() || a.menu is .Some(_) { return }
     let .Some((id, box)) = a.pointed.box else { return }
     if id != on.id { return }
-    let title = if on.tip is .Device && a.devices.active() is .Some(o) { t.put("Plays on {1}", [o.name]) } else { t.tr(on.tip.label()) }
+    let title = if on.tip is .Web { t.put("Opens {1} in your browser", [WEB_SITE]) } else if on.tip is .Device && a.devices.active() is .Some(o) { t.put("Plays on {1}", [o.name]) } else { t.tr(on.tip.label()) }
     let wide = hint_w(mut v, title, "")
     let over = box.y - TIP_H - 3.0
     let top = if over < EDGE_GAP { box.y + box.h + 3.0 } else { over }

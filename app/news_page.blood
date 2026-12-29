@@ -82,9 +82,10 @@ priv fn is_by(date: str, day: u64) -> bool { !(date.cmp(ownplayer.online.news.da
 priv fn news_card(a: App, c: NewsCard, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let r: view ownplayer.online.profile.Release = c.item.release
     let over = lit(mut v, r.key)
+    let whole = v.scope_id().child(r.key)
     let st = v.style(ui.Style { radius: 14.0, bg: .Some(ui.Color.clear()), pressed_opacity: .Some(HELD) })
     v.col(r.key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 1.0, style: st }) { mut v =>
-        v.on_click(if c.song is .Some(i) { a.to_album(i) } else { .Online { step: .Visit { url: r.page.clone() } } })
+        v.on_click(if c.song is .Some(i) { a.to_album(i) } else { web_click(c.item.by, r.title) })
         v.stack("art", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: w } }) { mut v =>
             framed(mut v, "cover", a.stored_picture(ownplayer.online.news.cover_key(r.key)), sleeve(r.title), w, 14.0, over, a.theme)
             if c.fresh { badge(mut v, t) }
@@ -93,7 +94,10 @@ priv fn news_card(a: App, c: NewsCard, w: f32, t: ownplayer.themes.Theme, mut v:
         v.spacer("space", .Fill, .Fixed { pt: 8.0 })
         words(mut v, "name", r.title, .Fill, 15.0, ui.FACE_BOLD, t.text)
         link(mut v, "by", c.item.by, w, 14.0, ui.FACE_REGULAR, t.soft, t, .Open { page: .Artists, key: a.artists[c.artist].key.clone() })
-        words(mut v, "when", if c.song is .Some(_) { t.tr("In your library") } else { "${t.tr(r.kind)} · ${day_and_month(r.date, t)}" }, .Fill, 13.0, ui.FACE_REGULAR, if c.song is .Some(_) { t.accent_text } else { t.soft })
+        v.row("line", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            if c.song is .None { web_mark(a, mut v, "web", whole, 14.0, t) }
+            words(mut v, "when", if c.song is .Some(_) { t.tr("In your library") } else { "${t.tr(r.kind)} · ${day_and_month(r.date, t)}" }, .Fill, 13.0, ui.FACE_REGULAR, if c.song is .Some(_) { t.accent_text } else { t.soft })
+        }
     }
 }
 

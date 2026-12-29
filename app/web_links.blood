@@ -1,0 +1,22 @@
+/// Where a click on music goes that isn't in the library. It is one place for every page, so another site only takes
+/// a change here. A search always answers, needs no account, and also finds what a shop has no page for.
+namespace ownplayer.app
+
+/// The site, as the listener is told before they click.
+const WEB_SITE: str = "YouTube"
+
+/// The page for a song, an album or an artist, whose `title` is "".
+fn web_page(artist: str, title: str) -> str {
+    ownplayer.online.text.url("https://www.youtube.com/results", [("search_query", "$artist $title".trim())])
+}
+
+/// What a click on it does.
+fn web_click(artist: str, title: str) -> Msg { .Online { step: .Visit { url: web_page(artist, title) } } }
+
+/// The symbol that says a click leaves the app. While the pointer is on `whole`, the item it belongs to, it is lit and
+/// says where the click goes. Draw it before the item's own buttons, so that theirs is said on them.
+fn web_mark(a: App, mut v: ui.View<Msg>, key: str, whole: ui.Id, size: f32, t: ownplayer.themes.Theme) {
+    let on = v.hover_within(whole)
+    if on { a.pointed.noted.set(Noted { id: v.scope_id().child(key), tip: .Web }) }
+    icon(mut v, key, .Web, size, ownplayer.themes.ink(if on { t.accent_text } else { t.soft }))
+}

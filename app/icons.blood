@@ -4,7 +4,7 @@ namespace ownplayer.app
 @derive(Copy, Eq)
 pub enum Icon {
     Play, Pause, Next, Previous, Shuffle, Repeat, RepeatOne, Heart, HeartFull, Speaker, Muted, Plus, Close, Restore
-    Home, Note, Person, Disc, Bars, Search, Sliders, Equalizer, Down, Up, Back, Forward, Grid, Lines, AddToList, Queue, Folder, Check, Pencil, Map, Expand, Gear, Skip, Stop, Headphones, Loudspeaker, Screen, Sun, Moon, Timing, Dots, News, Sparkle
+    Home, Note, Person, Disc, Bars, Search, Sliders, Equalizer, Down, Up, Back, Forward, Grid, Lines, AddToList, Queue, Folder, Check, Pencil, Map, Expand, Gear, Skip, Stop, Headphones, Loudspeaker, Screen, Sun, Moon, Timing, Dots, News, Sparkle, Web
 }
 
 /// Each icon is laid out on a 20 by 20 grid and scaled to `size`.
@@ -144,6 +144,13 @@ pub fn icon(mut v: ui.View<Msg>, key: str, which: Icon, size: f32, ink: ui.Color
                     c.tri_solid(pt(k, x, y), pt(k, x + dx * r, y), pt(k, x + dx * r * 0.24, y + dy * r * 0.24), ink, 0)
                     c.tri_solid(pt(k, x, y), pt(k, x, y + dy * r), pt(k, x + dx * r * 0.24, y + dy * r * 0.24), ink, 0)
                 }
+            }
+            // An arrow that leaves its box.
+            .Web => {
+                let round = ui.canvas.StrokeStyle { caps: ui.CAP_ROUND, ..pen }
+                c.line(pt(k, 9.0, 5.0), pt(k, 5.6, 5.0), round); c.quad_bezier(pt(k, 5.6, 5.0), pt(k, 4.0, 5.0), pt(k, 4.0, 6.6), round); c.line(pt(k, 4.0, 6.6), pt(k, 4.0, 14.4), round)
+                c.quad_bezier(pt(k, 4.0, 14.4), pt(k, 4.0, 16.0), pt(k, 5.6, 16.0), round); c.line(pt(k, 5.6, 16.0), pt(k, 13.4, 16.0), round); c.quad_bezier(pt(k, 13.4, 16.0), pt(k, 15.0, 16.0), pt(k, 15.0, 14.4), round); c.line(pt(k, 15.0, 14.4), pt(k, 15.0, 11.0), round)
+                c.line(pt(k, 9.0, 11.0), pt(k, 16.6, 3.4), round); c.line(pt(k, 12.0, 3.4), pt(k, 16.6, 3.4), round); c.line(pt(k, 16.6, 3.4), pt(k, 16.6, 8.0), round)
             }
             .Close => { c.line(pt(k, 5.5, 5.5), pt(k, 14.5, 14.5), pen); c.line(pt(k, 14.5, 5.5), pt(k, 5.5, 14.5), pen) }
         }

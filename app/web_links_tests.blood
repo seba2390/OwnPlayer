@@ -1,0 +1,8 @@
+namespace ownplayer.app
+
+test "a click on music that isn't here searches YouTube, whatever its name" {
+    assert web_page("A & B", "Sindssygt År (feat. C)") == "https://www.youtube.com/results?search_query=A%20%26%20B%20Sindssygt%20%C3%85r%20%28feat.%20C%29"
+    assert web_page("Ann", "") == "https://www.youtube.com/results?search_query=Ann"
+    assert web_page("Ann", "").contains(std.text.lower(WEB_SITE))
+    assert ownplayer.online.links.tidy(web_page("A/B?", "\"#1\" +")) is .Some(_)
+}

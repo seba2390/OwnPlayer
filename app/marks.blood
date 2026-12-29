@@ -83,3 +83,30 @@ fn marked(mut v: ui.View<Msg>, key: str, text: str, marks: [(u64, u64)], room: f
         }
     }
 }
+
+/// A name on one line, or on two where it is too long for one and `high` has the room.
+fn marked_lines(mut v: ui.View<Msg>, key: str, text: str, marks: [(u64, u64)], room: f32, high: f32, st: ui.Style, t: ownplayer.themes.Theme) {
+    let line = std.f32.ceil(st.font.size_pt * 1.36)
+    let at = if high < line * 2.0 { text.len() } else { first_line(mut v, text, room, st.font) }
+    if at == text.len() { marked(mut v, key, text, marks, room, high, false, st, t); return }
+    // As far apart as the lines of an unmarked name, so that none moves when a mark comes.
+    let apart = std.f32.ceil(st.font.size_pt * 1.21)
+    v.col(key, ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: high } }) { mut v =>
+        marked(mut v, "first", text[0..at], marks_within(marks, 0, at), room, apart, false, st, t)
+        marked(mut v, "second", text[at..text.len()], marks_within(marks, at, text.len()), room, apart, false, st, t)
+    }
+}
+
+/// Where the second line of a text begins, or its length when one line does.
+priv fn first_line(mut v: ui.View<Msg>, text: str, room: f32, font: ui.Font) -> u64 {
+    if v.measure_text(text, font) <= room { return text.len() }
+    let bytes = std.bytes.of_str(text)
+    let out = text.len()
+    for i in 1..bytes.len() { if bytes[i] == 0x20 && v.measure_text(text[0..i], font) <= room { out = i + 1 } }
+    out
+}
+
+/// The marks from `from` up to `to`, counted from there.
+priv fn marks_within(marks: [(u64, u64)], from: u64, to: u64) -> Vec<(u64, u64)> {
+    [(std.num.max(m.0, from) - from, std.num.min(m.1, to) - from) for m in marks if m.0 < to && m.1 > from]
+}

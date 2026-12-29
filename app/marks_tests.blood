@@ -36,3 +36,19 @@ test "lists are marked by what they are narrowed down by, and the queue isn't" {
         assert r.app.sought() == ""
     } }
 }
+
+priv fn two_lines(a: App, mut v: ui.View<Msg>) { marked_lines(mut v, "name", a.query, ownplayer.search.marks(a.query, "harb"), 160.0, 44.0, ui.Style { font: face(16.0, ui.FACE_BOLD) }, a.theme) }
+
+test "a name on two lines is parted between words, with the marks on both" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.query = "Harbour lights going under Harbour"
+        let w = ui.Scene.open<Msg>(64, 400.0, 60.0)
+        let shell = ui.FakeShell {}
+        for _ in 0..2 { let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, two_lines) }
+        let (one, two) = (w.rect_of(ui.key("name").child("first")), w.rect_of(ui.key("name").child("second")))
+        assert one is .Some(a) && two is .Some(b) && b.y == a.y + 20.0 && a.h == 20.0
+        assert marks_within([(0, 4), (27, 31)], 0, 15) == [(0u64, 4u64)] && marks_within([(0, 4), (27, 31)], 15, 34) == [(12u64, 16u64)]
+    } }
+}

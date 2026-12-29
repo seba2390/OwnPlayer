@@ -83,13 +83,20 @@ priv fn news_search(a: App, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Ms
 }
 
 /// The name of a release, drawn the same way wherever it stands.
-priv fn news_name(a: App, mut v: ui.View<Msg>, c: NewsCard, w: ui.Sizing, h: ui.Sizing, pt: f32, weight: u8, t: ownplayer.themes.Theme) {
+priv fn news_name(a: App, mut v: ui.View<Msg>, c: NewsCard, w: ui.Sizing, h: ui.Sizing, pt: f32, weight: u8, room: f32, t: ownplayer.themes.Theme) {
+    let title: view str = c.item.release.title
+    let marks = ownplayer.search.marks(title, a.news.query)
+    if !marks.is_empty() {
+        let high = if h is .Fixed { pt: whole } { whole } else { std.f32.ceil(pt * 1.36) }
+        marked_lines(mut v, "name", title, marks, room, high, ui.Style { font: face(pt, weight), color: .Some(ownplayer.themes.ink(t.text)) }, t)
+        return
+    }
     let st = v.style(ui.Style { font: face(pt, weight), color: .Some(ownplayer.themes.ink(t.text)) })
-    v.text_box("name", c.item.release.title, w, h, st)
+    v.text_box("name", title, w, h, st)
 }
 
 /// Who a release is by, which leads to the artist in the library.
-priv fn news_by(a: App, mut v: ui.View<Msg>, c: NewsCard, room: f32, t: ownplayer.themes.Theme) { link(mut v, "by", c.item.by, room, 14.0, ui.FACE_REGULAR, t.soft, t, whose(a, c)) }
+priv fn news_by(a: App, mut v: ui.View<Msg>, c: NewsCard, room: f32, t: ownplayer.themes.Theme) { link_sought(mut v, "by", c.item.by, a.news.query, room, 14.0, ui.FACE_REGULAR, t.soft, t, whose(a, c)) }
 
 /// The kinds of release there are, to see one of them alone.
 priv fn news_kinds(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
@@ -207,7 +214,7 @@ priv fn news_card(a: App, c: NewsCard, w: f32, t: ownplayer.themes.Theme, mut v:
             if c.song is .None && a.news.part is .Out { sample(a, mut v, c, w, t) }
         }
         v.spacer("space", .Fill, .Fixed { pt: 8.0 })
-        news_name(a, mut v, c, .Fill, .Fixed { pt: 21.0 }, 15.0, ui.FACE_BOLD, t)
+        news_name(a, mut v, c, .Fill, .Fixed { pt: 21.0 }, 15.0, ui.FACE_BOLD, w, t)
         news_by(a, mut v, c, w, t)
         facts(a, mut v, c, whole, t)
     }
@@ -254,7 +261,7 @@ priv fn wide_card(a: App, c: NewsCard, w: f32, t: ownplayer.themes.Theme, mut v:
         v.col("words", ui.Box { w: .Fixed { pt: room }, h: .Fill, gap: 2.0 }) { mut v =>
             v.spacer("over", .Fill, .Fixed { pt: 2.0 })
             let high: f32 = if v.measure_text(r.title, face(16.0, ui.FACE_BOLD)) > room { 44.0 } else { 22.0 }
-            news_name(a, mut v, c, .Fill, .Fixed { pt: high }, 16.0, ui.FACE_BOLD, t)
+            news_name(a, mut v, c, .Fill, .Fixed { pt: high }, 16.0, ui.FACE_BOLD, room, t)
             news_by(a, mut v, c, room, t)
             facts(a, mut v, c, whole, t)
             v.spacer("between", .Fill, .Fill)
@@ -277,11 +284,12 @@ priv fn news_line(a: App, c: NewsCard, t: ownplayer.themes.Theme, mut v: ui.View
     v.row(r.key, ui.Box { w: .Fill, h: .Fixed { pt: NEWS_LINE }, gap: 12.0, align: .Center, style: st }) { mut v =>
         v.on_click(opens(a, c))
         framed(mut v, "cover", a.stored_picture(ownplayer.online.news.cover_key(r.key)), sleeve(r.title), 40.0, 7.0, 0.0, t)
+        let room = (a.page_w() - 20.0 - 40.0 - NEWS_KIND_W - NEWS_DAY_W - 34.0 - 17.0 - 12.0 * 6.0) / 2.0
         v.row("title", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-            news_name(a, mut v, c, .Fill, .Fixed { pt: 20.0 }, 14.0, ui.FACE_SEMIBOLD, t)
+            let name_w = if c.fresh { room - 8.0 - 18.0 - v.measure_text(t.tr("New"), face(12.0, ui.FACE_BOLD)) } else { room }
+            news_name(a, mut v, c, .Fill, .Fixed { pt: 20.0 }, 14.0, ui.FACE_SEMIBOLD, name_w, t)
             if c.fresh { new_mark(mut v, t) }
         }
-        let room = (a.page_w() - 20.0 - 40.0 - NEWS_KIND_W - NEWS_DAY_W - 34.0 - 17.0 - 12.0 * 6.0) / 2.0
         v.row("whose", ui.Box { w: .Fill, h: .Hug }) { mut v => news_by(a, mut v, c, room, t) }
         // The waveform takes the place of what matters least while it plays.
         if a.hearing(clip_of_news(c)) is .Playing { preview_wave(a, mut v, "wave", NEWS_KIND_W + NEWS_DAY_W + 12.0, 30.0, t) } else {

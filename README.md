@@ -7,11 +7,14 @@
 <p align="center">
   A native player for the music you own, written in
   <a href="https://github.com/anomalyco/blood">Blood</a>.
+  <br>
+  <a href="https://seba2390.github.io/OwnPlayer/"><b>Documentation</b></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/seba2390/OwnPlayer/actions/workflows/ci.yml"><img src="https://github.com/seba2390/OwnPlayer/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/seba2390/OwnPlayer/releases"><img src="https://img.shields.io/github/v/release/seba2390/OwnPlayer" alt="Release"></a>
+  <a href="https://seba2390.github.io/OwnPlayer/"><img src="https://img.shields.io/badge/docs-seba2390.github.io-1f6fd9" alt="Docs"></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue" alt="License"></a>
   <a href="https://bloodpkg.org/pkg/seba2390/ownplayer/"><img src="https://bloodpkg.org/badge/seba2390/ownplayer.svg" alt="BloodPkg"></a>
 </p>

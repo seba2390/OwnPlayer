@@ -77,9 +77,19 @@ English and Danish. It speaks the computer's language when it knows it, and Sett
 `package/mac.sh` makes `OwnPlayer.app` and a zip on an Apple silicon Mac, and `package/linux.sh`
 makes a `.deb` and a `.tar.gz` on x86-64 Linux, all in `dist/`.
 
-For maintainers: set the version in `package.blood`, give it a dated section in `CHANGELOG.md`,
-merge, and push the tag `v<version>`. `release.yml` builds and checks the packages, publishes the
-release and updates the Homebrew cask, which is edited in `package/homebrew/ownplayer.rb`.
+For maintainers: describe the changes under `## [Unreleased]` in `CHANGELOG.md`, commit, and run
+`script/release.sh 0.8.0` on the branch with the changes (`--dry-run` only checks). It sets the
+version, dates the changelog section, opens a pull request into `main` and turns on auto-merge.
+GitHub does the rest: `tag-release.yml` tags the merge, and `release.yml` builds and checks the
+packages, publishes the release and updates the Homebrew cask, which is edited in
+`package/homebrew/ownplayer.rb`. If GitHub misses the merge, run Tag release by hand on `main`.
+
+- **Retries.** A job that never got a machine is run again by `retry.yml`, up to 10 attempts in all,
+  for CI and for releases. A job that ran and failed is left alone.
+- **Build cache.** CI saves Blood's object files and the packages on `main`, and every CI run and
+  release restores them. GitHub deletes caches that nobody used for a week, so CI also runs weekly.
+- **Size.** `size.yml` fails a pull request with more than 10,000 new lines, unless it has the label
+  `large change accepted`.
 
 Every Sunday `blood-update.yml` looks for a newer Blood, and opens a pull request that moves to it.
 To do the same by hand, install that version and run `script/update-blood.sh <version>`.

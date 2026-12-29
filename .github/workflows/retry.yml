@@ -1,16 +1,18 @@
-name: Release retry
+name: Retry
 
-# Started by release.yml for each release (on its first attempt), to watch it. Hosted macOS arm64
-# runners are sometimes short: a job then waits in the queue until GitHub gives up and cancels it
-# without running a step. While a run ends with such a job, this
-# re-runs its failed jobs (the publish follows), up to 10 attempts in all. A job that ran and
-# failed is a real failure: it is left alone. Run it by hand with a Release run's ID to watch one.
+# Started by release.yml and ci.yml for each run (on its first attempt), to watch it. Hosted macOS
+# arm64 runners are sometimes short: a job then waits in the queue until GitHub gives up and cancels
+# it without running a step. While a run ends with such a job, this re-runs its failed jobs (a
+# release's publish follows), up to 10 attempts in all. A job that ran and failed is a real failure:
+# it is left alone. Run it by hand with a run's ID to watch one.
 on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: ID of the Release run to watch
+        description: ID of the CI or Release run to watch
         required: true
+
+run-name: Watch run ${{ inputs.run_id }}
 
 permissions:
   actions: write
@@ -21,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
-      - name: Watch the release and re-run
+      - name: Watch the run and re-run
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -61,7 +63,7 @@ jobs:
             sleep 60
             if ! gh run rerun "$RUN_ID" --failed; then
               sleep 120
-              gh run rerun "$RUN_ID" --failed || { echo "::error::Could not re-run the release."; exit 1; }
+              gh run rerun "$RUN_ID" --failed || { echo "::error::Could not re-run it."; exit 1; }
             fi
             # The run shows as completed for a moment after the re-run is asked for.
             until [[ "$(api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .run_attempt)" -gt "$attempt" ]]; do

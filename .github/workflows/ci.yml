@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "41 3 * * 1" # GitHub deletes caches that nobody used for a week
   workflow_dispatch: # blood-update.yml starts it on its pull requests
 
 permissions:
@@ -14,6 +16,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  watchdog:
+    # retry.yml re-runs the jobs GitHub found no runner for. It is started once, on the first
+    # attempt, and watches the later ones too; if it can't start, CI goes on.
+    name: Start the runner watchdog
+    if: github.run_attempt == 1
+      && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ github.event.repository.default_branch }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh workflow run retry.yml --ref "$REF" -f run_id="$RUN_ID"
+
   check:
     name: check + lint + test (${{ matrix.os }})
     strategy:
@@ -25,15 +45,26 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
+        id: setup
       - run: ./check.sh
+      # With --symbols, like the downloads: the crash test needs the functions' names.
       - name: The app builds and starts
         run: |
-          blood build -o ownplayer
+          blood build --symbols -o ownplayer
           ./ownplayer --help
       - name: Crashes are reported
         run: |
-          blood build --symbols -o ownplayer
           if [ "$RUNNER_OS" = Linux ]; then
             sudo apt-get install -y -qq --no-install-recommends xvfb mesa-vulkan-drivers
+            # Otherwise Ubuntu's own crash reporter holds each crashed app for 90 seconds.
+            sudo sysctl -q -w kernel.core_pattern=core
             xvfb-run -a package/crash_test.sh ./ownplayer
           else package/crash_test.sh ./ownplayer; fi
+      # Saved from main only: a pull request's cache serves only that pull request, and the 10 GB
+      # the repository has for caches is better kept for main's, which everything else can use.
+      - name: Save the build cache
+        if: github.ref == 'refs/heads/main' && steps.setup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.setup.outputs.cache-path }}
+          key: ${{ steps.setup.outputs.cache-key }}

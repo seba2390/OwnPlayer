@@ -1,8 +1,38 @@
 name: Set up Blood
 description: Installs the Blood version package.blood pins and what a build needs on macOS and Linux
+outputs:
+  cache-hit:
+    description: Whether this very commit's cache was there
+    value: ${{ steps.cache.outputs.cache-hit }}
+  cache-key:
+    description: What CI saves the cache as
+    value: ${{ steps.cache.outputs.cache-primary-key }}
+  cache-path:
+    description: What is in the cache
+    value: ${{ steps.pin.outputs.path }}
 runs:
   using: composite
   steps:
+    - name: What to restore
+      id: pin
+      shell: bash
+      # Blood's object files and the packages. Not ~/.cache/blood/v1/ws, which is eight times the
+      # size and saves no time.
+      run: |
+        {
+          echo "version=$(sed -n 's/^ *toolchain: "\(.*\)"/\1/p' package.blood)"
+          echo "path<<END"
+          printf '%s\n' "$HOME/.cache/blood/objs" "$HOME/.cache/blood/toolchain" "$HOME/.cache/blood/v1/pkgs"
+          echo "END"
+        } >> "$GITHUB_OUTPUT"
+    # ci.yml saves it on main. The newest one for this version of Blood is restored.
+    - name: Build cache
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pin.outputs.path }}
+        key: blood-${{ runner.os }}-${{ steps.pin.outputs.version }}-${{ github.sha }}
+        restore-keys: blood-${{ runner.os }}-${{ steps.pin.outputs.version }}-
     - name: Linux libraries
       if: runner.os == 'Linux'
       shell: bash

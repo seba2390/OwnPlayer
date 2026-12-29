@@ -209,7 +209,7 @@ test "a library folder that can't be opened is named, and a path that isn't full
 }
 
 fn act(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    match move msg { .Online { step } => if step is .Fold { on } { a.online.folded = on }, .Search { text } => a.query = move text, .Toggle => a.player.muted = true, .Scroll { dy } => { let _ = a.list.scroll_by(dy) }, _ => {} }
+    match move msg { .Online { step } => { if step is .Fold { on } { a.online.folded = on }; if step is .Explain { on } { a.online.explained = on } }, .Search { text } => a.query = move text, .Toggle => a.player.muted = true, .Scroll { dy } => { let _ = a.list.scroll_by(dy) }, _ => {} }
     cmds
 }
 

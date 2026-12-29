@@ -4,7 +4,7 @@ namespace ownplayer.app
 @derive(Copy, Eq)
 pub enum Icon {
     Play, Pause, Next, Previous, Shuffle, Repeat, RepeatOne, Heart, HeartFull, Speaker, Muted, Plus, Close, Restore
-    Home, Note, Person, Disc, Bars, Search, Sliders, Equalizer, Down, Up, Back, Forward, Grid, Lines, AddToList, Queue, Folder, Check, Pencil, Map, Expand, Gear, Skip, Stop, Headphones, Loudspeaker, Screen, Sun, Moon, Timing, Dots, News, Sparkle, Web
+    Home, Note, Person, Disc, Bars, Search, Sliders, Equalizer, Down, Up, Back, Forward, Grid, Lines, AddToList, Queue, Folder, Check, Pencil, Map, Expand, Gear, Skip, Stop, Headphones, Loudspeaker, Screen, Sun, Moon, Timing, Dots, News, Sparkle, Web, Info
 }
 
 /// Each icon is laid out on a 20 by 20 grid and scaled to `size`.
@@ -146,6 +146,11 @@ pub fn icon(mut v: ui.View<Msg>, key: str, which: Icon, size: f32, ink: ui.Color
                 }
             }
             // An arrow that leaves its box.
+            .Info => {
+                c.arc(pt(k, 10.0, 10.0), 7.4 * k, 0.0, 6.2832, pen)
+                c.line(pt(k, 10.0, 9.4), pt(k, 10.0, 13.6), pen)
+                c.line(pt(k, 10.0, 6.35), pt(k, 10.0, 6.45), ui.canvas.StrokeStyle { width: 2.2 * k, ink, caps: ui.CAP_ROUND })
+            }
             .Web => {
                 let round = ui.canvas.StrokeStyle { caps: ui.CAP_ROUND, ..pen }
                 c.line(pt(k, 9.0, 5.0), pt(k, 5.6, 5.0), round); c.quad_bezier(pt(k, 5.6, 5.0), pt(k, 4.0, 5.0), pt(k, 4.0, 6.6), round); c.line(pt(k, 4.0, 6.6), pt(k, 4.0, 14.4), round)

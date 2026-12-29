@@ -77,6 +77,50 @@ test "the card folds away and comes back while things are looked up" {
     } }
 }
 
+test "the button about it says what is being done while it is pointed at, and stays open once pressed" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        for (w, h) in [(1280.0f32, 800.0f32), (960.0, 620.0)] {
+            let a = passing(w, h)
+            a.online.steps[1].began = 1
+            a.online.steps[1].at = 1
+            a.online.steps[3].began = 1
+            a.online.steps[3].at = 1
+            a.online.tucked = .Some(false)
+            let s = ui.Scene.open<Msg>(64, w, h)
+            let shell = ui.FakeShell {}
+            let _ = s.step_with(a, mut shell, ui.OutlineText {}, draw_strip)
+            let card = ui.key("strip").child("card")
+            let box = card.child("explain").child("box")
+            let .Some(r) = s.rect_of(card.child("inside").child("line").child("about")) else { assert false; return }
+            let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+            for (ev, open) in [(ui.Input.Move { x, y }, true), (.Move { x: 5.0, y: 500.0 }, false), (.Move { x, y }, true), (.Down { x, y }, true), (.Up { x, y }, true), (.Move { x: 5.0, y: 500.0 }, true)] {
+                s.input_with(mut a, ev, draw_strip, act)
+                let _ = s.step_with(a, mut shell, ui.OutlineText {}, draw_strip)
+                assert s.rect_of(box).is_some() == open
+            }
+            let .Some(b) = s.rect_of(box) else { assert false; return }
+            assert b.x >= SIDE_W && b.x + b.w <= w && b.y + b.h <= h
+            // Both that run are told about, and those that wait or are done are not.
+            assert s.rect_of(box.child("Artist photos")).is_some() && s.rect_of(box.child("Lyrics")).is_some() && s.rect_of(box.child("Album covers")).is_none() && s.rect_of(box.child("Genres and years")).is_none()
+        }
+    } }
+}
+
+test "the folded card says what it is doing while it is pointed at" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let a = passing(960.0, 620.0)
+        a.online.folded = true
+        let s = ui.Scene.open<Msg>(64, a.w, a.h)
+        let shell = ui.FakeShell {}
+        let _ = s.step_with(a, mut shell, ui.OutlineText {}, draw_strip)
+        let .Some(r) = s.rect_of(ui.key("strip").child("unfold")) else { assert false; return }
+        assert s.rect_of(ui.key("hint")).is_none()
+        s.input_with(mut a, .Move { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 }, draw_strip, act)
+        let _ = s.step_with(a, mut shell, ui.OutlineText {}, draw_strip)
+        assert s.rect_of(ui.key("hint").child("box")) is .Some(b) && b.y >= r.y + r.h && b.x > SIDE_W && b.x + b.w <= a.w
+    } }
+}
+
 test "what was found goes away by itself after a while, but not while it is pointed at or can't be seen" {
     provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
         for away in [false, true] {

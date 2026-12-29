@@ -42,6 +42,8 @@ pub enum OnlineStep {
     CloseStrip
     /// Folds the card at the top away, or brings it back.
     Fold { on: bool }
+    /// Keeps the words about what is being done open, or closes them.
+    Explain { on: bool }
     /// Moves a song's lyrics to come this much earlier.
     Shift { song: str, by_ms: i64 }
     Deeper
@@ -124,6 +126,10 @@ pub struct Online {
     pub told: bool = false
     /// Whether the card at the top is folded away. Then only a small button says how far things are.
     pub folded: bool = false
+    /// While a pass runs that nobody asked for: whether the card was folded before that folded it.
+    pub tucked: Option<bool> = .None
+    /// Whether the card says what is being done, also without the pointer on its button.
+    pub explained: bool = false
     pub wanted: bool = false
     /// Artists whose details lack a source that was busy, and when to ask it again by itself, in seconds
     /// since 1970, or 0. `retries` counts how often that was done.
@@ -499,7 +505,8 @@ fn App.do_online(mut a: App, move step: OnlineStep) needs { sql.Db, std.sys.Cloc
         }
         .Wait => {}
         .CloseStrip => a.put_strip_away()
-        .Fold { on } => { a.online.folded = on; a.filter() }
+        .Fold { on } => { a.online.folded = on; a.online.explained = false; a.filter() }
+        .Explain { on } => a.online.explained = on
         .Shift { song, by_ms } => a.shift_lyrics(song, by_ms)?
         .Deeper => { a.online.without_bio = 0; a.fill(.Deeper)? }
         .NotDeeper => a.online.without_bio = 0
@@ -523,7 +530,15 @@ priv fn App.stop_pass(mut a: App) {
     a.online.wanted = false
     a.online.cut_short = 0
     a.online.left = false
+    a.untuck()
     a.put_strip_away()
+}
+
+/// After a pass, the card is as the listener left it before one that started by itself.
+priv fn App.untuck(mut a: App) {
+    if a.online.tucked is .Some(was) { a.online.folded = was }
+    a.online.tucked = .None
+    a.online.explained = false
 }
 
 /// Has the pass leave out what is left of one kind.
@@ -569,7 +584,7 @@ fn App.forget_online_choice(mut a: App) needs { sql.Db } fails { sql.Error } {
 fn App.after_scan(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     if a.tracks.is_empty() { return }
     if a.online.is_on(.Fixes) { a.fix_here()?; a.lay_over() }
-    if a.online.chosen && !a.online.fresh { a.fill(.Missing)?; return }
+    if a.online.chosen && !a.online.fresh { a.fill(.Missing, true)?; return }
     a.online.fresh = false
     let p = a.plan([true; 7], seconds())?
     let q = Asking { ticks: [true; 7], counts: [p.songs.len(), p.covers.len(), p.photos.len(), p.bios.len(), p.facts.len(), p.checks.len(), p.profiles.len()], first: !a.online.chosen }
@@ -580,8 +595,9 @@ fn App.after_scan(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error 
     a.online.asking = .Some(q)
 }
 
-/// Starts a pass through the library, unless one is running or there is nothing to do.
-fn App.fill(mut a: App, what: Fill) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+/// Starts a pass through the library, unless one is running or there is nothing to do. One that starts `by_itself` keeps the
+/// card folded.
+fn App.fill(mut a: App, what: Fill, by_itself: bool = false) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     if a.online.running || a.scanning is .Some(_) || a.online.asking is .Some(_) { return }
     let now = seconds()
     let p = ownplayer.online.worker.Pass {}
@@ -606,6 +622,7 @@ fn App.fill(mut a: App, what: Fill) needs { sql.Db, std.sys.Clock } fails { sql.
         return
     }
     a.online.running = true
+    if by_itself { a.online.tucked = .Some(a.online.folded); a.online.folded = true }
     a.online.doing = []
     a.online.leaving = .None
     a.online.cut_short = 0
@@ -831,6 +848,7 @@ fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs {
         }
         .Ended => {
             a.online.running = false
+            a.untuck()
             a.online.doing = []
             if a.online.cut_short > 0 && a.online.retries < RETRY_S.len() {
                 a.online.again_at = now + RETRY_S[a.online.retries]
@@ -1003,11 +1021,11 @@ priv fn is_left(item: ownplayer.online.worker.Found) -> bool {
 fn App.ask_again(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     if a.online.left_at > 0 && a.now >= a.online.left_at && !a.online.running && a.scanning is .None && a.online.asking is .None {
         a.online.left_at = 0
-        a.fill(if a.online.again_at > 0 { .Details } else { .Missing })?
+        a.fill(if a.online.again_at > 0 { .Details } else { .Missing }, true)?
     }
     if a.online.again_at == 0 || a.now < a.online.again_at || a.online.running { return }
     a.online.again_at = 0
-    a.fill(.Details)?
+    a.fill(.Details, true)?
 }
 
 /// The step that found something, if this says so.

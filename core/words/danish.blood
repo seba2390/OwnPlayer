@@ -2,7 +2,7 @@
 /// `{1}` and `{2}` are where values go, and may change places.
 namespace ownplayer.words.danish
 
-pub const TEXTS: [(str, str); 739] = [
+pub const TEXTS: [(str, str); 750] = [
     ("A Chinese streaming service that knows much music from everywhere.", "En kinesisk streamingtjeneste, der kender meget musik fra hele verden.")
     ("A few lines about each artist", "Et par linjer om hver kunstner")
     ("A few lines about each artist.", "Et par linjer om hver kunstner.")
@@ -138,6 +138,7 @@ pub const TEXTS: [(str, str); 739] = [
     ("Drummer", "Trommeslager")
     ("EP", "EP")
     ("EPs", "EP'er")
+    ("Each answer is saved as it comes in. If you close OwnPlayer, the rest is looked up another time.", "Hvert svar gemmes, når det kommer. Lukker du OwnPlayer, slås resten op en anden gang.")
     ("Earlier", "Tidligere")
     ("Earlier in {1}", "Tidligere i {1}")
     ("Earlier members", "Tidligere medlemmer")
@@ -167,6 +168,12 @@ pub const TEXTS: [(str, str); 739] = [
     ("Find lyrics", "Find sangtekst")
     ("Find on {1}", "Find på {1}")
     ("Finding the closest matches", "Finder de sange, der ligner mest")
+    ("Finds a few lines about each artist.", "Finder et par linjer om hver kunstner.")
+    ("Finds a longer biography and more details for each artist.", "Finder en længere biografi og flere oplysninger om hver kunstner.")
+    ("Finds a photo for each artist's page.", "Finder et foto til hver kunstners side.")
+    ("Finds covers for albums that have none in their files.", "Finder omslag til album, der ikke har et i deres filer.")
+    ("Finds the genre and year of albums whose files don't say.", "Finder genre og år til de album, hvis filer ikke siger det.")
+    ("Finds the words of your songs, timed to the music where possible.", "Finder teksterne til dine sange, i takt med musikken hvor det er muligt.")
     ("Finishing", "Gør færdig")
     ("Fit map", "Vis hele kortet")
     ("Flat", "Neutral")
@@ -252,6 +259,7 @@ pub const TEXTS: [(str, str); 739] = [
     ("Looking up dates, members and places", "Slår datoer, medlemmer og steder op")
     ("Looking up genres and years", "Slår genrer og år op")
     ("Looking up releases", "Slår udgivelser op")
+    ("Looks for misspelled titles and artists. Deezer and MusicBrainz have to agree before a name is corrected, and your files stay as they are.", "Leder efter titler og kunstnere, der er stavet forkert. Deezer og MusicBrainz skal være enige, før et navn rettes, og dine filer forbliver, som de er.")
     ("Lyrics", "Sangtekst")
     ("Lyrics and biographies", "Sangtekster og biografier")
     ("Lyrics came along for {1}.", "Sangtekster kom med til {1}.")
@@ -451,6 +459,7 @@ pub const TEXTS: [(str, str); 739] = [
     ("Search deeper", "Søg dybere")
     ("Search deeper for biographies?", "Søg dybere efter biografier?")
     ("Search your music", "Søg i din musik")
+    ("Searches more widely for artists that still have no biography.", "Søger bredere efter kunstnere, der stadig mangler en biografi.")
     ("Searching deeper for biographies", "Søger dybere efter biografier")
     ("See all", "Se alle")
     ("See the whole queue", "Se hele køen")
@@ -567,6 +576,7 @@ pub const TEXTS: [(str, str); 739] = [
     ("This playlist is empty", "Playlisten er tom")
     ("This song couldn't be followed", "Sangen kunne ikke følges")
     ("This song is next", "Denne sang er den næste")
+    ("This started by itself, because some of your music hasn't been looked up yet.", "Det gik i gang af sig selv, fordi noget af din musik ikke er slået op endnu.")
     ("This track", "Denne sang")
     ("Time", "Tid")
     ("Time every word on this computer", "Find tiden for hvert ord på denne computer")
@@ -612,6 +622,7 @@ pub const TEXTS: [(str, str); 739] = [
     ("Waiting, {1} to go", "Venter, {1} tilbage")
     ("Was {1}. {2}", "Var {1}. {2}")
     ("What couldn't be found is looked for again in a month.", "Der søges igen om en måned efter det, der ikke blev fundet.")
+    ("What is this?", "Hvad er det her?")
     ("What your artists released in the last three months shows up here.", "Her ser du, hvad dine kunstnere har udgivet de seneste tre måneder.")
     ("When OwnPlayer opens", "Når OwnPlayer åbner")
     ("Where OwnPlayer keeps its library", "Her gemmer OwnPlayer sit bibliotek")

@@ -95,6 +95,7 @@ fn pass_strip(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             }
             let edge = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: 0.0, top: STRIP_H - FOLD_H / 2.0, right: 0.0, bottom: 0.0 } })
             v.col("edge", ui.Box { w: .Fill, h: .Hug, align: .Center, style: edge }) { mut v => fold_button(mut v, "fold", FOLD_W, FOLD_H, t.tr("Collapse"), true, t) { mut v => icon(mut v, "arrow", .Up, 14.0, ownplayer.themes.ink(t.text)) } }
+            if a.online.running && !a.shows_scan() { explain(a, t, mut v) }
             hints(a, t, mut v)
         }
         // Makes all of the card something the pointer can be on, which keeps it there.
@@ -118,6 +119,9 @@ priv fn folded(a: App, side: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>
             icon(mut v, "arrow", .Down, 14.0, ownplayer.themes.ink(t.text))
         }
     }
+    if !busy || !v.hover_within(v.scope_id().child("strip").child("unfold").child("press")) { return }
+    let (title, more) = if a.shows_scan() { (t.tr("Reading your music"), a.read_so_far()) } else if a.now_step() is .Some(i) { (t.tr(a.online.steps[i].step.doing()), said_of(a.online.steps[i], a.runs(i), t)) } else { (t.tr("Finishing"), "") }
+    hint(mut v, title, more, (side + a.w) / 2.0, head_h() + 1.0, a.w - STRIP_OFF, t)
 }
 
 /// A small pill that folds the card away, or brings it back.
@@ -155,6 +159,51 @@ priv fn hints(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     if v.hover_within(orders.child("stop").child("press")) { hint(mut v, t.tr("Stop looking things up"), "", room - ROUND / 2.0, 58.0, room, t) }
 }
 
+const ABOUT_W: f32 = 400.0
+
+/// What a step is for.
+priv fn purpose(s: ownplayer.online.worker.Step) -> str {
+    match s {
+        .Facts => "Finds the genre and year of albums whose files don't say."
+        .Photos => "Finds a photo for each artist's page."
+        .Bios => "Finds a few lines about each artist."
+        .Covers => "Finds covers for albums that have none in their files."
+        .Lyrics => "Finds the words of your songs, timed to the music where possible."
+        .Profiles => "Finds a longer biography and more details for each artist."
+        .DeepBios => "Searches more widely for artists that still have no biography."
+        .Fixes => "Looks for misspelled titles and artists. Deezer and MusicBrainz have to agree before a name is corrected, and your files stay as they are."
+    }
+}
+
+/// Under the card: what is being done and why, while the pointer is on the button for it, or since that was pressed.
+priv fn explain(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let button = v.scope_id().child("inside").child("line").child("about").child("press")
+    if !a.online.explained && !v.hover_within(button) { return }
+    if a.online.explained { v.key(.Escape, ui.Mods {}, .Online { step: .Explain { on: false } }) }
+    let room = a.strip_w() - STRIP_PAD * 2.0
+    let above = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: std.num.max(room - ABOUT_W, 0.0), top: STRIP_H + FOLD_H / 2.0 + 6.0, right: 0.0, bottom: 0.0 } })
+    v.col("explain", ui.Box { w: .Fill, h: .Hug, style: above }) { mut v =>
+        let st = v.style(ui.Style {
+            radius: 16.0, bg: .Some(ownplayer.themes.ink(t.page)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), pad: ui.Insets.all(18.0)
+            shadow_blur: 26.0, shadow_dy: 8.0, shadow_alpha: 0.26
+        })
+        v.col("box", ui.Box { w: .Fixed { pt: std.num.min(ABOUT_W, room) }, h: .Hug, gap: 12.0, style: st }) { mut v =>
+            let wide = std.num.min(ABOUT_W, room) - 36.0
+            let first = a.now_step()
+            for i in 0..a.online.steps.len() {
+                if !a.runs(i) && first != .Some(i) { continue }
+                let s: view StepLine = a.online.steps[i]
+                v.col(s.step.name(), ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    words(mut v, "title", t.tr(s.step.doing()), .Fill, 14.0, ui.FACE_BOLD, t.text)
+                    paragraph(mut v, "about", t.tr(purpose(s.step)), wide, 13.5, ui.FACE_REGULAR, t.text)
+                }
+            }
+            if a.online.tucked is .Some(_) { paragraph(mut v, "why", t.tr("This started by itself, because some of your music hasn't been looked up yet."), wide, 13.0, ui.FACE_REGULAR, t.soft) }
+            paragraph(mut v, "kept", t.tr("Each answer is saved as it comes in. If you close OwnPlayer, the rest is looked up another time."), wide, 13.0, ui.FACE_REGULAR, t.soft)
+        }
+    }
+}
+
 const FOLDERS: str = "Music folders"
 
 /// The reading of the music folders.
@@ -181,12 +230,16 @@ fn App.read_so_far(a: App) -> str {
 /// Whether step `i` is being worked on. Several can be at once.
 priv fn App.runs(a: App, i: u64) -> bool { a.online.steps[i].began > 0 && !a.online.steps[i].ended }
 
+/// The step to name: the one that has been under way the longest, or before the first one starts, the first in line.
+priv fn App.now_step(a: App) -> Option<u64> {
+    let which = a.online.current()
+    a.online.steps.find_index({ s => if which is .Some(w) { s.step == w } else { !s.ended } })
+}
+
 priv fn under_way(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let legs = a.online.legs()
     let left = ownplayer.online.pace.say(ownplayer.online.pace.left_ms(legs), t.tongue)
-    let which = a.online.current()
-    // Before the first one starts, that is the first in line.
-    let now: Option<u64> = a.online.steps.find_index({ s => if which is .Some(w) { s.step == w } else { !s.ended } })
+    let now = a.now_step()
     v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 14.0, align: .Center }) { mut v =>
         spinner(mut v, "busy", 24.0, t)
         v.col("what", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
@@ -200,6 +253,7 @@ priv fn under_way(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             words(mut v, "percent", "${(ownplayer.online.pace.part(legs) * 100.0).to_u64()}%", .Hug, 14.0, ui.FACE_BOLD, t.text)
             words(mut v, "left", t.put("Time left: {1}", [left]), .Hug, 13.0, ui.FACE_REGULAR, t.soft)
         }
+        round_button(mut v, "about", t.tr("What is this?"), .Info, t, .Online { step: .Explain { on: !a.online.explained } })
         if a.online.leaving is .Some(_) {
             words(mut v, "leaving", t.tr("Skipping…"), .Hug, 14.0, ui.FACE_SEMIBOLD, t.accent_text)
         } else {

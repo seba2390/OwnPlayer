@@ -232,6 +232,35 @@ test "nothing is looked up before the listener chose, and a new folder asks agai
     } }
 }
 
+test "look-ups that start by themselves keep the card folded, and those that were asked for open it" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.online.chosen = true
+        let page = r.app.page_h()
+        scanned(mut r)
+        assert r.app.online.running && r.app.online.folded && r.app.has_strip() && r.app.page_h() == page
+        // It can be opened, and the next one starts folded all the same.
+        r.send(.Online { step: .Fold { on: false } })
+        r.send(.Online { step: .Explain { on: true } })
+        assert r.app.page_h() < page && r.app.online.explained
+        hear(mut r, .Ended)
+        assert !r.app.has_strip() && !r.app.online.folded && !r.app.online.explained
+        scanned(mut r)
+        assert r.app.online.folded
+        r.app.online.start = []
+        r.send(.Online { step: .Stop })
+        hear(mut r, .Ended)
+        assert !r.app.online.folded && r.app.online.tucked is .None
+        r.send(.Online { step: .Fill })
+        assert r.app.online.running && !r.app.online.folded
+        // One that the listener folded stays so.
+        r.send(.Online { step: .Fold { on: true } })
+        hear(mut r, .Ended)
+        assert r.app.online.folded && r.app.online.told
+    } }
+}
+
 test "saying not now the first time keeps everything offline" {
     provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
         let r = rig()?

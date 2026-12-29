@@ -70,8 +70,10 @@ fn tile(a: App, g: ownplayer.browse.Group, w: f32, page: Page, picked: bool, t: 
         }
         v.spacer("space", .Fill, .Fixed { pt: 8.0 })
         let align = if round { ui.TextAlign.Center } else { ui.TextAlign.Left }
-        let name = v.style(ui.Style { font: ui.Font.aligned(15.0, ui.FACE_BOLD, align), color: .Some(ink_between(if picked { t.accent_text } else { t.text }, t.accent_text, over)) })
-        v.text_box("name", t.name_of(g.title), .Fill, .Fixed { pt: 21.0 }, name)
+        let name = ui.Style { font: ui.Font.aligned(15.0, ui.FACE_BOLD, align), color: .Some(ink_between(if picked { t.accent_text } else { t.text }, t.accent_text, over)) }
+        let title = t.name_of(g.title)
+        let marks = ownplayer.search.near_marks(title, if round { "" } else { g.note }, a.sought())
+        if marks.is_empty() { let st = v.style(name); v.text_box("name", title, .Fill, .Fixed { pt: 21.0 }, st) } else { marked(mut v, "name", title, marks, w, 21.0, round, ui.Style { font: face(15.0, ui.FACE_BOLD), ..name }, t) }
         if !round { credit(a, mut v, "note", g, w, 14.0, ui.FACE_REGULAR, t.soft, t); return }
         let note = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_REGULAR, align), color: .Some(ownplayer.themes.ink(t.soft)) })
         v.text_box("note", t.count(g.songs.len(), "song"), .Fill, .Fixed { pt: 20.0 }, note)
@@ -88,7 +90,9 @@ priv fn line(a: App, r: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     v.row_ix(r, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, gap: 12.0, align: .Center, style: st }) { mut v =>
         v.on_click(.Open { page: a.at.page, key: g.key.clone() })
         if a.at.page is .Artists { portrait(mut v, "cover", a, g, 36.0) } else { cover(mut v, "cover", a, g.songs[0], 36.0, 6.0) }
-        words(mut v, "title", t.name_of(g.title), .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
+        let title = t.name_of(g.title)
+        let marks = ownplayer.search.marks(title, a.sought())
+        if marks.is_empty() { words(mut v, "title", title, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text) } else { sought_words(mut v, "title", title, marks, (a.page_w() - 222.0) / 2.0, 14.0, ui.FACE_SEMIBOLD, t.text, t) }
         if a.at.page is .Artists { v.spacer("note", .Fill, .Fixed { pt: 1.0 }) } else {
             let room = (a.page_w() - 222.0) / 2.0
             v.row("note", ui.Box { w: .Fill, h: .Hug }) { mut v => credit(a, mut v, "by", g, room, 14.0, ui.FACE_REGULAR, t.soft, t) }

@@ -1,0 +1,85 @@
+/// Names with the letters marked that a search matched. Any list can use these: `sought_words` for text, and
+/// `link_sought` and `artist_link_sought` for what can be clicked. Without a match they draw what the plain ones do.
+namespace ownplayer.app
+
+/// How much of the accent is in what lies behind the letters, for the eye.
+const MARK_TINT: f32 = 0.34
+
+/// How strongly the accent is laid over a row for that. The screen mixes light, in which the same share is far more
+/// on a dark page than on a light one.
+fn mark_alpha(t: ownplayer.themes.Theme) -> f32 {
+    let page = ownplayer.themes.ink(t.page)
+    let accent = ownplayer.themes.ink(t.accent)
+    let aim = ui.Color.mix_srgb(page, accent, MARK_TINT)
+    let most = 0.0f32
+    let alpha = MARK_TINT
+    // The colour that differs most says it best.
+    for (from, to, at) in [(page.r, accent.r, aim.r), (page.g, accent.g, aim.g), (page.b, accent.b, aim.b)] {
+        let far = std.f32.abs(to - from)
+        if far > most { most = far; alpha = (at - from) / (to - from) }
+    }
+    alpha
+}
+
+/// What to mark in the library's lists: what they are narrowed down by. The queue always shows all of its songs.
+fn App.sought(a: App) -> str { if a.at.page is .Queue { "" } else { a.query.clone() } }
+
+/// `words` in a box `room` wide, with the places in `marks` marked.
+fn sought_words(mut v: ui.View<Msg>, key: str, text: str, marks: [(u64, u64)], room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme) {
+    if marks.is_empty() { words(mut v, key, text, .Fixed { pt: room }, pt, weight, rgb); return }
+    marked(mut v, key, text, marks, room, std.f32.ceil(pt * 1.36), false, ui.Style { font: face(pt, weight), color: .Some(ownplayer.themes.ink(rgb)) }, t)
+}
+
+/// A stretch of a text that is marked or isn't.
+@derive(Copy)
+priv struct Stretch { from: u64, to: u64, on: bool }
+
+priv fn stretches(length: u64, marks: [(u64, u64)]) -> Vec<Stretch> {
+    let out: Vec<Stretch> = []
+    let at: u64 = 0
+    for m in marks {
+        if m.0 > at { out.push(Stretch { from: at, to: m.0, on: false }) }
+        out.push(Stretch { from: m.0, to: m.1, on: true })
+        at = m.1
+    }
+    if at < length { out.push(Stretch { from: at, to: length, on: false }) }
+    out
+}
+
+/// One line of text in `st`. Every stretch stands where it would in the unbroken text, so nothing moves while
+/// someone types.
+fn marked(mut v: ui.View<Msg>, key: str, text: str, marks: [(u64, u64)], room: f32, high: f32, centered: bool, st: ui.Style, t: ownplayer.themes.Theme) {
+    let plain = v.style(st)
+    let bright = v.style(ui.Style { color: .Some(ownplayer.themes.ink(t.text)), ..st })
+    let ground = v.style(ui.Style { radius: 4.0, bg: .Some(ownplayer.themes.ink(t.accent).with_alpha(mark_alpha(t))) })
+    let whole = v.measure_text(text, st.font)
+    let cut = whole > room + 0.5
+    let start = if centered && !cut { (room - whole) / 2.0 } else { 0.0 }
+    // What begins after this has no room for more than the dots that say something is missing.
+    let last_start = room - v.measure_text("…", st.font)
+    let parts = stretches(text.len(), marks)
+    let xs = [v.measure_text(text[0..p.from], st.font) for p in parts]
+    v.stack(key, ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: high } }) { mut v =>
+        // Read aloud as one.
+        let said = v.style(ui.Style { font: unseen() })
+        v.text_box("said", text, .Fill, .Fill, said)
+        for i in 0..parts.len() {
+            let p = parts[i]
+            if cut && i > 0 && xs[i] > last_start { break }
+            let ends = i + 1 == parts.len() || (cut && xs[i + 1] > last_start)
+            let next = if i + 1 < parts.len() { xs[i + 1] } else { whole }
+            let wide = std.num.max(std.num.min(next, room) - xs[i], 0.0)
+            v.row_ix(i, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                v.spacer("before", .Fixed { pt: start + xs[i] }, .Fixed { pt: 1.0 })
+                v.stack("part", ui.Box { w: .Fixed { pt: wide }, h: .Fill }) { mut v =>
+                    if p.on { v.rect("mark", ui.Box { w: .Fill, h: .Fill, style: ground }) }
+                    // The last one that fits takes the rest along, which puts the dots at its end.
+                    let piece: view str = if ends { text[p.from..text.len()] } else { text[p.from..p.to] }
+                    // A little more than measured, so that rounding never brings dots.
+                    v.text_box("text", piece, .Fixed { pt: if ends && cut { wide } else { wide + 2.0 } }, .Fill, if p.on { bright } else { plain })
+                }
+            }
+        }
+    }
+}

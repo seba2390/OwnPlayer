@@ -60,8 +60,10 @@ priv fn info_row(a: App, r: u64, i: u64, room: f32, t: ownplayer.themes.Theme, m
         v.describe(if on { ui.SELECTED } else { 0 }, "")
         cover(mut v, "cover", a, i, 36.0, 6.0)
         v.col("names", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-            words(mut v, "title", song.title, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
-            artist_link(a, mut v, "artist", song.artist, if tight { room - 76.0 } else { room * 0.4 }, 13.0, ui.FACE_REGULAR, t.soft, t)
+            let sought: view str = a.online.form.query
+            let marks = ownplayer.search.marks(song.title, sought)
+            if marks.is_empty() { words(mut v, "title", song.title, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text) } else { sought_words(mut v, "title", song.title, marks, if tight { room - 76.0 } else { room * 0.55 }, 14.0, ui.FACE_SEMIBOLD, t.text, t) }
+            artist_link_sought(a, mut v, "artist", song.artist, sought, if tight { room - 76.0 } else { room * 0.4 }, 13.0, ui.FACE_REGULAR, t.soft, t)
         }
         let gone = std.text.join([t.tr(l.label()) for l in a.lacking(i)], ", ")
         if !tight { words(mut v, "lacks", if gone.is_empty() { "" } else { t.put("No {1}", [std.text.lower(gone)]) }, .Hug, 13.0, ui.FACE_REGULAR, t.soft) }

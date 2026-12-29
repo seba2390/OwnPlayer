@@ -1,0 +1,30 @@
+namespace ownplayer.search
+
+/// The marked letters in brackets.
+fn shown(name: str, marks: Vec<(u64, u64)>) -> str {
+    let out = ""
+    let at: u64 = 0
+    for m in marks { out = "$out${name[at..m.0]}[${name[m.0..m.1]}]"; at = m.1 }
+    "$out${name[at..name.len()]}"
+}
+
+test "every place is marked, whatever its case and accents" {
+    assert shown("Harbour Lights", marks("Harbour Lights", "harb")) == "[Harb]our Lights"
+    assert shown("Banana", marks("Banana", "an")) == "B[anan]a"
+    assert shown("Rød grød", marks("Rød grød", "rod")) == "[Rød] g[rød]"
+    assert shown("Bjo\u{308}rk", marks("Bjo\u{308}rk", "bjo")) == "[Bjo\u{308}]rk"
+    assert shown("Ænima", marks("Ænima", "aen")) == "[Æn]ima"
+    assert shown("日本 Tokyo", marks("日本 Tokyo", "tok")) == "日本 [Tok]yo"
+}
+
+test "the whole query is marked where it stands, and otherwise each of its words" {
+    assert shown("The Blue Hour the", marks("The Blue Hour the", "the blue")) == "[The Blue] Hour the"
+    assert shown("Blue over the sea", marks("Blue over the sea", "the blue")) == "[Blue] over [the] sea"
+    assert marks("Blue", "").is_empty() && marks("Blue", "  ").is_empty() && marks("", "a").is_empty() && marks("Blue", "red").is_empty()
+}
+
+test "a name found with letters left out has the others marked, and one found by its artist has none" {
+    assert shown("Hyperballad", near_marks("Hyperballad", "Björk Post", "hyprballad")) == "[Hyp]e[rballad]"
+    assert near_marks("Quiet", "Ann Letters", "letters").is_empty()
+    assert shown("Quiet", near_marks("Quiet", "Ann Letters", "quiet ann")) == "[Quiet]"
+}

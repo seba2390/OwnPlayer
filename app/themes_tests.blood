@@ -48,6 +48,22 @@ test "text can still be read on what is pointed at or pressed" {
     assert bad == []
 }
 
+test "letters a search matched can be read on their tint, and the tint be seen" {
+    let bad: Vec<str> = []
+    for t in THEMES {
+        let by = ownplayer.app.mark_alpha(t).to_f64()
+        for under in [t.page, t.bar, t.hover, t.selected] {
+            // The tint is mixed as light.
+            let ground = light(under) * (1.0 - by) + light(t.accent) * by + 0.05
+            let (ink, below) = (light(t.text) + 0.05, light(under) + 0.05)
+            let read = std.num.max(ink, ground) / std.num.min(ink, ground)
+            let seen = std.num.max(below, ground) / std.num.min(below, ground)
+            if read < 4.5 || seen < 1.15 { bad.push("${t.key} ${(read * 100.0).to_u64()} ${(seen * 100.0).to_u64()}") }
+        }
+    }
+    assert bad == []
+}
+
 test "theme keys are unique, and an unknown one falls back to the default" {
     let seen: Set<str> = Set.new()
     for t in THEMES { assert seen.insert(t.key.clone()) }

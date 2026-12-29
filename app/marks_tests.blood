@@ -1,0 +1,38 @@
+namespace ownplayer.app
+
+priv fn long_line(a: App, mut v: ui.View<Msg>) { sought_words(mut v, "name", a.query, ownplayer.search.marks(a.query, "harb"), 160.0, 14.0, ui.FACE_REGULAR, a.theme.text, a.theme) }
+
+/// Where part `i` of the line is.
+priv fn stretch_at(w: ui.Scene<Msg>, i: u64) -> Option<ui.Rect> { w.rect_of(ui.key("name").index(i).child("part")) }
+
+test "marked letters stand side by side with the rest, and a name too long is cut at its end" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        for (name, parts) in [("Old Harbour", 3u64), ("Harb", 1), ("Harbour Lights Go Under and never come back up to Harbour again", 2)] {
+            r.app.query = name.clone()
+            let w = ui.Scene.open<Msg>(64, 400.0, 40.0)
+            let shell = ui.FakeShell {}
+            for _ in 0..2 { let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, long_line) }
+            let end = 0.0f32
+            let n: u64 = 0
+            while stretch_at(w, n) is .Some(box) {
+                assert std.f32.abs(box.x - end) < 0.6 && box.x + box.w < 160.6
+                end = box.x + box.w
+                n += 1
+            }
+            assert n == parts
+        }
+    } }
+}
+
+test "lists are marked by what they are narrowed down by, and the queue isn't" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.Search { text: "ann" })
+        assert r.app.sought() == "ann" && r.app.shown.len() == 2
+        r.app.go(.Queue, "")
+        assert r.app.sought() == ""
+    } }
+}

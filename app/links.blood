@@ -20,15 +20,19 @@ fn App.to_album(a: App, song: u64) -> Msg {
 
 /// One line of text that opens something, no wider than `room`. Under the pointer it takes the accent and a line.
 /// Only the text itself can be clicked, so what it stands on keeps its own click.
-fn link(mut v: ui.View<Msg>, key: str, text: str, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme, move msg: Msg) {
+fn link(mut v: ui.View<Msg>, key: str, text: str, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme, move msg: Msg) { link_sought(mut v, key, text, "", room, pt, weight, rgb, t, move msg) }
+
+/// `link` with what a search for `sought` matched marked in it.
+fn link_sought(mut v: ui.View<Msg>, key: str, text: str, sought: str, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme, move msg: Msg) {
     let text = t.name_of(text)
     let w = std.num.min(v.measure_text(text, face(pt, weight)) + 0.5, std.num.max(room, 0.0))
     let high = std.f32.ceil(pt * 1.36)
     let g = lit(mut v, key)
     v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: high } }) { mut v =>
         v.on_click(move msg)
-        let ink = v.style(ui.Style { font: face(pt, weight), color: .Some(ink_between(rgb, t.accent_text, g)), pressed_opacity: .Some(HELD), inherit_hover: true })
-        v.text_box("text", text, .Fill, .Fill, ink)
+        let ink = ui.Style { font: face(pt, weight), color: .Some(ink_between(rgb, t.accent_text, g)), pressed_opacity: .Some(HELD), inherit_hover: true }
+        let marks = ownplayer.search.marks(text, sought)
+        if marks.is_empty() { let st = v.style(ink); v.text_box("text", text, .Fill, .Fill, st) } else { marked(mut v, "text", text, marks, w, high, false, ink, t) }
         v.col("under", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
             v.decorative()
             let line = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.accent_text).with_alpha(g)) })
@@ -41,9 +45,12 @@ fn link(mut v: ui.View<Msg>, key: str, text: str, room: f32, pt: f32, weight: u8
 const LEAST_NAME: f32 = 30.0
 
 /// A song's artists, each name opening its own page. A guest without a page is only text.
-fn artist_link(a: App, mut v: ui.View<Msg>, key: str, credit: str, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme) {
+fn artist_link(a: App, mut v: ui.View<Msg>, key: str, credit: str, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme) { artist_link_sought(a, mut v, key, credit, "", room, pt, weight, rgb, t) }
+
+/// `artist_link` with what a search for `sought` matched marked in it.
+fn artist_link_sought(a: App, mut v: ui.View<Msg>, key: str, credit: str, sought: str, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme) {
     let pieces = a.people.pieces(credit)
-    if pieces.len() < 2 { link(mut v, key, credit, room, pt, weight, rgb, t, a.to_artist(credit)); return }
+    if pieces.len() < 2 { link_sought(mut v, key, credit, sought, room, pt, weight, rgb, t, a.to_artist(credit)); return }
     let font = face(pt, weight)
     v.row(key, ui.Box { w: .Hug, h: .Hug }) { mut v =>
         let left = room
@@ -58,8 +65,8 @@ fn artist_link(a: App, mut v: ui.View<Msg>, key: str, credit: str, room: f32, pt
             }
             let w = std.num.min(wide, left)
             if x.who is .Some(at) && a.people.all[at].leads {
-                link(mut v, "name$i", x.text, w, pt, weight, rgb, t, .Open { page: .Artists, key: a.people.all[at].id.clone() })
-            } else { words(mut v, "text$i", x.text, .Fixed { pt: w }, pt, weight, rgb) }
+                link_sought(mut v, "name$i", x.text, sought, w, pt, weight, rgb, t, .Open { page: .Artists, key: a.people.all[at].id.clone() })
+            } else { sought_words(mut v, "text$i", x.text, ownplayer.search.marks(x.text, sought), w, pt, weight, rgb, t) }
             left -= w
         }
     }
@@ -68,16 +75,21 @@ fn artist_link(a: App, mut v: ui.View<Msg>, key: str, credit: str, room: f32, pt
 /// Who an album is by and its year, each opening its own songs.
 fn credit(a: App, mut v: ui.View<Msg>, key: str, album: ownplayer.browse.Group, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme) {
     let font = face(pt, weight)
+    let sought = a.sought()
     v.row(key, ui.Box { w: .Fixed { pt: room }, h: .Hug }) { mut v =>
         // Where the two don't fit together, the artist's whole name is worth more than the year.
         let both = v.measure_text("${album.by}, ${album.year}", font) + 4.0 <= room
         let year = if album.year == 0 || !both { "" } else { "${album.year}" }
         let after = if year.is_empty() { 0.0 } else { std.f32.ceil(v.measure_text(", ", font)) + std.f32.ceil(v.measure_text(year, font)) + 3.0 }
         // An album by several artists has no page of its artist to open.
-        if album.mixed { words(mut v, "by", t.name_of(album.by), .Hug, pt, weight, rgb) } else { artist_link(a, mut v, "by", album.by, room - after, pt, weight, rgb, t) }
+        if album.mixed {
+            let by = t.name_of(album.by)
+            let marks = ownplayer.search.marks(by, sought)
+            if marks.is_empty() { words(mut v, "by", by, .Hug, pt, weight, rgb) } else { sought_words(mut v, "by", by, marks, std.num.min(v.measure_text(by, font) + 0.5, room - after), pt, weight, rgb, t) }
+        } else { artist_link_sought(a, mut v, "by", album.by, sought, room - after, pt, weight, rgb, t) }
         if !year.is_empty() {
             words(mut v, "comma", ", ", .Hug, pt, weight, rgb)
-            link(mut v, "year", year, after, pt, weight, rgb, t, to_year(album.year))
+            link_sought(mut v, "year", year, sought, after, pt, weight, rgb, t, to_year(album.year))
         }
     }
 }

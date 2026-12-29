@@ -63,7 +63,7 @@ pub fn weights(all: [Taste]) -> Vec<(f64, bool)> {
     out
 }
 
-/// A newcomer, and how much each seed says for them.
+/// A newcomer, and how much each seed says for them, the one with the best reason first.
 @derive(Eq, Show)
 pub struct Score { pub artist: Artist, pub by: Vec<(u64, f64)>, pub total: f64, factor: f64 }
 
@@ -84,7 +84,11 @@ const FAME: f64 = 0.1
 const FAMOUS: f64 = 40_000.0
 /// From here on everyone knows someone, so it is no discovery and they count for less.
 const TOO_FAMOUS: f64 = 120_000.0
-const TOO_FAMOUS_FAME: f64 = 0.3
+const TOO_FAMOUS_FAME: f64 = 0.8
+/// How near someone has to be to the library's artists, all of them together, to be suggested without a doubt: first on
+/// one list, or further down on several.
+const SOLID: f64 = 0.08
+const DOUBT: f64 = 1.5
 /// What someone counts who is like one that was refused, for each such one.
 const LIKE_REFUSED: f64 = 0.6
 
@@ -124,12 +128,21 @@ pub fn scores(seeds: [Seed], lists: Map<str, Vec<Artist>>, past: Past) -> Vec<Sc
             }
         }
         s.factor *= std.f64.pow(LIKE_REFUSED, ((try near.get(s.artist.id)).ok() ?? 0).to_f64())
+        let near_all = 0.0f64
+        for b in s.by { near_all += nearness(b, seeds) }
+        s.factor *= std.f64.pow(std.num.min(near_all / SOLID, 1.0), DOUBT)
+        // The one who says most comes first. Being near counts twice, so that nobody is there because of a loud one who
+        // hardly knows them.
+        s.by.sort_by(|a: (u64, f64), b: (u64, f64)| -> Ordering { falling(a.1 * nearness(a, seeds), b.1 * nearness(b, seeds)) })
         for b in s.by { s.total += b.1 }
         s.total *= s.factor
     }
     out.sort_by(|a: Score, b: Score| -> Ordering { if a.total == b.total { a.artist.id.cmp(b.artist.id) } else { falling(a.total, b.total) } })
     out
 }
+
+/// How near a seed is to someone, however loud it speaks.
+priv fn nearness(b: (u64, f64), seeds: [Seed]) -> f64 { if seeds[b.0].weight > 0.0 { b.1 / seeds[b.0].weight } else { 0.0 } }
 
 priv fn falling(a: f64, b: f64) -> Ordering { if a > b { .Less } else if a < b { .Greater } else { .Equal } }
 
@@ -154,32 +167,50 @@ const POOL: u64 = 400
 /// How many suggestions one artist of the library may stand behind.
 pub const MOST_EACH: u64 = 3
 
-/// The first `n` of `all`, so that every side of the taste has its turn and not only the loudest. `said` counts for how
-/// many each seed is the first reason.
-pub fn pick(all: [Score], mut said: Vec<u64>, n: u64) -> Vec<Score> {
-    let used: Vec<f64> = Vec.filled(said.len(), 0.0)
+/// Goes through newcomers so that every side of the taste has its turn and not only the loudest.
+pub struct Picker { all: Vec<Score>, left: Vec<u64>, used: Vec<f64>, names: Set<str> = Set.new() }
+
+pub fn Picker.new(move all: Vec<Score>, seeds: u64) -> Picker {
     let left: Vec<u64> = [i for i in 0..std.num.min(all.len(), POOL)]
-    let out: Vec<Score> = []
-    while out.len() < n && !left.is_empty() {
-        let (best, most) = (0u64, -1.0f64)
-        for k in 0..left.len() {
-            let s: view Score = all[left[k]]
-            if s.by.is_empty() || said[s.loudest()] >= MOST_EACH { continue }
-            let sum = 0.0f64
-            for b in s.by { sum += b.1 * std.f64.pow(AGAIN, used[b.0]) }
-            if sum * s.factor > most { best = k; most = sum * s.factor }
-        }
-        if most < 0.0 { break }
-        let s = all[left[best]].clone()
-        said[s.loudest()] += 1
-        let _ = try left.remove(best)
-        let sum = 0.0f64
-        for b in s.by { sum += b.1 }
-        if sum > 0.0 { for b in s.by { used[b.0] += b.1 / sum } }
-        out.push(s)
-    }
-    out
+    Picker { all, left, used: Vec.filled(seeds, 0.0) }
 }
+
+/// The likeliest one now, who doesn't come again. `said` counts for how many each seed is the first reason.
+pub fn Picker.next(mut p: Picker, said: [u64]) -> Option<Score> {
+    let (best, most) = (0u64, -1.0f64)
+    for k in 0..p.left.len() {
+        let s: view Score = p.all[p.left[k]]
+        if !p.fits(s, said) { continue }
+        let sum = 0.0f64
+        for b in s.by { sum += b.1 * std.f64.pow(AGAIN, p.used[b.0]) }
+        if sum * s.factor > most { best = k; most = sum * s.factor }
+    }
+    if most < 0.0 { return .None }
+    let at = p.left[best]
+    let _ = try p.left.remove(best)
+    .Some(p.all[at].clone())
+}
+
+/// Whether `s` may be suggested: for a reason that isn't used up, and not twice, as someone may have two ids.
+pub fn Picker.fits(p: Picker, s: Score, said: [u64]) -> bool { !s.by.is_empty() && said[s.by[0].0] < MOST_EACH && !p.names.contains(ownplayer.online.text.key(s.artist.name)) }
+
+/// Counts `s` as one that is suggested.
+pub fn Picker.take(mut p: Picker, s: Score, mut said: Vec<u64>) {
+    said[s.by[0].0] += 1
+    let _ = p.names.insert(ownplayer.online.text.key(s.artist.name))
+    let sum = 0.0f64
+    for b in s.by { sum += b.1 }
+    if sum > 0.0 { for b in s.by { p.used[b.0] += b.1 / sum } }
+}
+
+/// From how many followers on Deezer on hardly anyone doesn't know someone.
+const STAR: u64 = 2_000_000
+
+/// Whether nearly everyone knows them. `followers` are those on Deezer, when they are known. Listeners tell less.
+pub fn is_star(a: Artist, followers: Option<u64>) -> bool { match followers { .Some(n) => n >= STAR, .None => a.fans.to_f64() >= TOO_FAMOUS } }
+
+/// Whether another star fits among `taken` suggestions with `stars` of them. No more than a third are.
+pub fn has_room(stars: u64, taken: u64) -> bool { (stars + 1) * 3 <= taken + 1 }
 
 /// Why something is suggested.
 @derive(Copy, Eq, Show, std.Json)
@@ -197,18 +228,10 @@ pub enum Reason {
 @derive(Eq, Show, std.Json)
 pub struct Why { pub reason: Reason, pub names: Vec<str> }
 
-/// The seed that says most for someone.
-fn Score.loudest(s: Score) -> u64 {
-    let best: u64 = 0
-    for i in 1..s.by.len() { if s.by[i].1 > s.by[best].1 { best = i } }
-    s.by[best].0
-}
-
 /// Whose fault it is, the first three at most. Those who say much less than the first aren't named, nor are those who
 /// were named often enough as `said` counts, unless they are the first.
 pub fn why(s: Score, seeds: [Seed], mut said: Vec<u64>) -> Why {
-    let by = s.by.clone()
-    by.sort_by(|a: (u64, f64), b: (u64, f64)| -> Ordering { falling(a.1, b.1) })
+    let by: view Vec<(u64, f64)> = s.by
     if by.is_empty() { return Why { reason: .Like, names: [] } }
     if seeds[by[0].0].lately { return Why { reason: .Lately, names: [seeds[by[0].0].name.clone()] } }
     let names: Vec<str> = [seeds[by[0].0].name.clone()]

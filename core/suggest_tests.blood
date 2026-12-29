@@ -43,27 +43,29 @@ test "nobody is suggested who is in the library or was refused, and who was ther
 test "someone everyone knows is less of a discovery" {
     let lists: Map<str, Vec<Artist>> = Map.new()
     let _ = lists.insert("a", [someone("star", 450_000), someone("known", 30_000), someone("nobody", 60)])
-    assert [s.artist.id.clone() for s in scores([seed("a", 1.0)], lists, Past {})] == ["known", "star", "nobody"]
+    assert [s.artist.id.clone() for s in scores([seed("a", 1.0)], lists, Past {})] == ["known", "nobody", "star"]
 }
 
 test "a list has something from every side of the taste" {
     let lists = like([("a", ["a$i" for i in 0..20u64]), ("b", ["b$i" for i in 0..20u64])])
     let seeds = [seed("a", 0.65), seed("b", 0.35)]
     let all = scores(seeds, lists, Past {})
-    assert all[0..8].all({ s => s.artist.id.starts_with("a") })
+    assert all[0..5].all({ s => s.artist.id.starts_with("a") })
     let said: Vec<u64> = [0, 1]
-    let picked = pick(all, mut said, 12)
+    let p = Picker.new(all, 2)
+    let picked: Vec<Score> = []
+    while p.next(said) is .Some(s) { p.take(s, mut said); picked.push(s) }
     // Neither stands behind too many, though there are more to be had.
     assert picked.len() == 5 && said == [MOST_EACH, MOST_EACH] && picked[0].artist.id == "a0" && picked.any({ s => s.artist.id == "b0" })
 }
 
 test "the reason names those who weigh the most" {
     let seeds = [seed("a", 0.3), Seed { lately: true, ..seed("b", 0.7) }, seed("c", 0.3)]
-    let s = Score { artist: someone("x"), by: [(0, 0.3), (1, 0.01), (2, 0.2)], total: 1.0, factor: 1.0 }
+    let s = Score { artist: someone("x"), by: [(0, 0.3), (2, 0.2), (1, 0.01)], total: 1.0, factor: 1.0 }
     let said: Vec<u64> = [1, 0, 2]
     assert why(s, seeds, mut said) == Why { reason: .Like, names: ["Name a", "Name c"] } && said == [1, 0, 3]
     assert why(s, seeds, mut said) == Why { reason: .Like, names: ["Name a"] }
-    s.by[1].1 = 0.5
+    s.by = [(1, 0.5), (0, 0.3)]
     assert why(s, seeds, mut said) == Why { reason: .Lately, names: ["Name b"] }
 }
 
@@ -93,4 +95,27 @@ test "weeks start on Monday" {
     let monday: i64 = 20_815
     assert std.time.weekday(std.time.date(2026, 12, 28)?) is .Mon && std.time.days_from_civil(std.time.date(2026, 12, 28)?) == monday
     assert week_of(monday - 1) + 1 == week_of(monday) && week_of(monday + 6) == week_of(monday) && week_of(-4) == week_of(-10) && week_of(-3) == 0
+}
+
+priv fn place(all: [Score], id: str) -> u64 { all.find_index({ s => s.artist.id == id }) ?? 999 }
+
+test "who several point to, or one points to first, goes before who is far down on the list of a loud one" {
+    let far = ["f$i" for i in 0..40u64]
+    let seeds = [seed("loud", 0.8), seed("b", 0.1), seed("c", 0.1)]
+    let several: Vec<str> = [far[i].clone() for i in 0..12u64]
+    several.push("shared")
+    let all = scores(seeds, like([("loud", far.clone()), ("b", several.clone()), ("c", several)]), Past {})
+    assert place(all, "shared") < place(all, "f39") && place(all, "f0") == 0
+    // The reason is the one who is nearest, not the one who is loudest.
+    let last: Vec<str> = [far[i].clone() for i in 0..30u64]
+    last.push("y")
+    let near = scores(seeds, like([("loud", last), ("b", ["y"])]), Past {})
+    assert near.find({ s => s.artist.id == "y" }) is .Some(y) && y.by[0].0 == 1
+}
+
+test "a star is told by followers, and no more than a third are stars" {
+    assert is_star(someone("a", 10), .Some(12_000_000)) && !is_star(someone("a", 170_000), .Some(250_000)) && is_star(someone("a", 400_000), .None) && !is_star(someone("a", 900), .None)
+    let (stars, taken) = (0u64, 0u64)
+    for _ in 0..30u64 { if has_room(stars, taken) { stars += 1 }; taken += 1; assert stars * 3 <= taken }
+    assert stars == 10
 }

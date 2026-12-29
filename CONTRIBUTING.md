@@ -84,6 +84,7 @@ GitHub does the rest: `tag-release.yml` tags the merge, and `release.yml` builds
 packages, publishes the release and updates the Homebrew cask, which is edited in
 `package/homebrew/ownplayer.rb`. If GitHub misses the merge, run Tag release by hand on `main`.
 
+- **Settings.** `script/github-settings.sh` turns on auto-merge and the checks that `main` requires.
 - **Retries.** A job that never got a machine is run again by `retry.yml`, up to 10 attempts in all,
   for CI and for releases. A job that ran and failed is left alone.
 - **Build cache.** CI saves Blood's object files and the packages on `main`, and every CI run and

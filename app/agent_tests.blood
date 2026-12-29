@@ -97,3 +97,26 @@ test "agent panel follows saved lists and undo refuses newer edits" {
         assert r.app.agent.task.is_empty() && r.app.agent.history.len() == 4
     } }
 }
+
+test "the expanded agent panel fits the smallest window in both languages" {
+    provide { std.sys.Clock.Fixed, Deaf, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.w = 960.0
+        r.app.h = 620.0
+        r.app.agent = Agent { enabled: true, expanded: true, task: "A playlist for a rainy day", undo: .Heart { id: "x", on: true } }
+        for _ in 0..4 { r.app.agent.note("Created playlist") }
+        for tongue in ownplayer.words.TONGUES {
+            r.app.theme.tongue = tongue
+            let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+            let shell = ui.FakeShell {}
+            let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+            let side = ui.key("root").child("window").child("main").child("side")
+            let panel = w.rect_of(side.child("agent")) ?? ui.Rect.zero()
+            let undo = w.rect_of(side.child("agent").child("options").child("undo")) ?? ui.Rect.zero()
+            let foot = w.rect_of(side.child("foot")) ?? ui.Rect.zero()
+            assert panel.h > 0.0 && panel.y > 0.0 && panel.y + panel.h <= foot.y
+            assert undo.w > 0.0 && undo.x + undo.w <= panel.x + panel.w
+        }
+    }
+}

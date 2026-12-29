@@ -14,7 +14,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 
-async def smoke(binary: str, root: Path):
+async def smoke(binary: str, root: Path, writable: bool):
     music = root / "music"
     music.mkdir()
     for title in ("Birch", "Maple"):
@@ -22,9 +22,10 @@ async def smoke(binary: str, root: Path):
             track.setparams((1, 2, 44100, 0, "NONE", ""))
             track.writeframes(bytes(88200))
     directory = root / "socket"
+    grants = ["--allow-playlists", "--allow-library", "--allow-playback"] if writable else []
     app = await asyncio.create_subprocess_exec(
         binary, "--data", str(root / "data"), "--folder", str(music), "--silent",
-        "--agent", str(directory), "--allow-playlists", "--frames", "600",
+        "--agent", str(directory), *grants, "--frames", "600",
     )
     try:
         for _ in range(100):
@@ -55,8 +56,27 @@ async def smoke(binary: str, root: Path):
             assert (await call("get_song", id=x))["id"] == x
             assert (await call("search_library", query="Birch"))["songs"]
             assert (await call("playback", action="status"))["playing"] is False
-            denied = await client.call_tool("set_favorite", {"id": x, "favorite": True})
-            assert denied.isError
+            for _ in range(20):
+                similar = await call("similar_songs", id=x)
+                if not similar["pending"]:
+                    break
+                await asyncio.sleep(.2)
+            assert not similar["pending"], similar
+            if not writable:
+                for tool, args in [
+                    ("set_favorite", {"id": x, "favorite": True}),
+                    ("playback", {"action": "volume", "amount": 10}),
+                    ("create_playlist", {"name": "Blocked", "songs": [x]}),
+                    ("edit_metadata", {"id": x, "field": "title", "value": "Blocked"}),
+                ]:
+                    assert (await client.call_tool(tool, args)).isError
+                assert not (await call("list_playlists"))["playlists"]
+                await call("end_task")
+                return
+            assert (await call("set_favorite", id=x, favorite=True))["favorite"]
+            assert (await call("edit_metadata", id=x, field="title", value="Oak"))["title"] == "Oak"
+            assert (await call("playback", action="volume", amount=25))["volume"] == 25
+            await call("playback", action="play", id=x)
             assert not (await call("find_duplicates", id=x))["songs"]
             await call("update_task", label="Making a playlist")
             made = await call("create_playlist", name="Smoke", songs=[x, y])
@@ -65,6 +85,10 @@ async def smoke(binary: str, root: Path):
             edited = await call("edit_playlist", id=pid, revision=listed["revision"],
                                 changes=[{"action": "move", "song": y, "before": x}])
             assert edited["order"] == [y, x]
+            stale = await client.call_tool("edit_playlist", {
+                "id": pid, "revision": listed["revision"], "name": "Too late", "changes": []
+            })
+            assert stale.isError
             assert (await call("list_playlists"))["playlists"][0]["count"] == 2
             await call("end_task")
     finally:
@@ -74,5 +98,6 @@ async def smoke(binary: str, root: Path):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(dir="/tmp") as temp:
-        asyncio.run(smoke(sys.argv[1], Path(temp)))
+    for writable in (False, True):
+        with tempfile.TemporaryDirectory(dir="/tmp") as temp:
+            asyncio.run(smoke(sys.argv[1], Path(temp), writable))

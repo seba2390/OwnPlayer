@@ -37,7 +37,7 @@ fn App.act(
     match move msg {
         .AgentPanel => a.agent.expanded = !a.agent.expanded
         .AgentMode => a.agent.mode = match a.agent.mode { .Ambient => .Follow, .Follow => .Silent, .Silent => .Ambient }
-        .AgentUndo => if !a.undo_agent()? { a.say_briefly("Could not undo. Check for newer edits or an open editor.") }
+        .AgentUndo => if !a.undo_agent()? { a.say_briefly(a.theme.tr("Could not undo. Check for newer edits or an open editor.")) }
         .Tick => {
             if a.agent.pulse > 0 { a.agent.pulse -= 1; if a.agent.pulse == 0 { a.agent.touched = [] } }
             while move news.try_recv() is .Ok(item) { a.hear(move item, decode)? }

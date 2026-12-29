@@ -7,7 +7,7 @@ struct Playing { song: Option<str>, playing: bool, position_ms: u64, duration_ms
 struct MatchInfo { song: SongInfo, percent: u64, reasons: str }
 
 @derive(std.Json)
-struct Matches { matches: Vec<MatchInfo> = [] }
+struct Matches { pending: bool = false, matches: Vec<MatchInfo> = [] }
 
 fn App.control_agent(
     mut a: App, q: Request, decode: std.sync.Channel<ownplayer.worker.DecodeJob>,
@@ -44,7 +44,8 @@ fn App.control_agent(
     }
     let .Some(i) = a.place_of(q.id) else { return .Err("Unknown song") }
     if q.tool == "similar_songs" {
-        if a.map.graph.find(q.id) is .None { return .Err("Song is not on the sound map yet") }
+        a.map.wanted = true
+        if a.map.graph.find(q.id) is .None { return .Ok(std.json.encode(Matches { pending: true })) }
         if a.agent.mode is .Follow && !a.has_typed() { a.on_map(.Visit { id: q.id.clone() }, decode)? }
         let out = Matches {}
         for n in a.neighbors(q.id) { out.matches.push(MatchInfo { song: info_for(a.tracks[n.track]), percent: n.percent, reasons: n.reasons.clone() }) }

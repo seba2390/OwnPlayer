@@ -33,7 +33,7 @@ fn activity(q: Request) -> str {
         "edit_metadata" => "Edited song details"
         "similar_songs" => "Explored sound map"
         "find_duplicates" => "Checked duplicates"
-        "playback" => "Playback · ${q.action}"
+        "playback" => if q.action == "status" { "Checked playback" } else { "Changed playback" }
         _ => "Request declined"
     }
 }
@@ -87,15 +87,15 @@ fn agent_panel(g: Agent, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             v.on_click(.AgentPanel)
             let size: f32 = if live && !t.calm { 18.0 + 2.0 * std.f32.sin(g.pulse.to_f32() * 0.6) } else { 18.0 }
             icon(mut v, "mark", .Sparkle, size, ownplayer.themes.ink(t.accent_text))
-            let label = if live && !g.expanded && !g.history.is_empty() { g.history[g.history.len() - 1].clone() } else { "Agent Mode" }
+            let label = if live && !g.expanded && !g.history.is_empty() { t.tr(g.history[g.history.len() - 1]) } else { t.tr("Agent Mode") }
             words(mut v, "label", label, .Fill, 13.0, ui.FACE_BOLD, t.accent_text)
             icon(mut v, "expand", if g.expanded { .Down } else { .Up }, 14.0, ownplayer.themes.ink(t.soft))
         }
-        if live && !g.task.is_empty() { words(mut v, "task", "Agent · ${g.task}", .Fill, 12.0, ui.FACE_MEDIUM, t.text) }
+        if live && !g.task.is_empty() { words(mut v, "task", t.put("Agent · {1}", [g.task.clone()]), .Fill, 12.0, ui.FACE_MEDIUM, t.text) }
         if g.expanded {
-            if g.history.is_empty() { words(mut v, "waiting", "Waiting for requests", .Fill, 13.0, ui.FACE_REGULAR, t.soft) }
+            if g.history.is_empty() { words(mut v, "waiting", t.tr("Waiting for requests"), .Fill, 13.0, ui.FACE_REGULAR, t.soft) }
             for i in 0..g.history.len() {
-                words(mut v, "entry$i", g.history[g.history.len() - i - 1], .Fill, 13.0, ui.FACE_MEDIUM, if i == 0 { t.text } else { t.soft })
+                words(mut v, "entry$i", t.tr(g.history[g.history.len() - i - 1]), .Fill, 13.0, ui.FACE_MEDIUM, if i == 0 { t.text } else { t.soft })
             }
             let undo = match g.undo {
                 .None => ""
@@ -103,11 +103,11 @@ fn agent_panel(g: Agent, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
                 .Heart { .. } => "Undo favorite change"
                 .Details { .. } => "Undo song details"
             }
-            if !undo.is_empty() { words(mut v, "change", undo, .Fill, 12.0, ui.FACE_SEMIBOLD, t.accent_text) }
+            if !undo.is_empty() { words(mut v, "change", t.tr(undo), .Fill, 12.0, ui.FACE_SEMIBOLD, t.accent_text) }
             let mode = match g.mode { .Ambient => "Ambient", .Follow => "Follow", .Silent => "Silent" }
             v.row("options", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
-                pill(mut v, "mode", mode, .Some(.Sliders), false, 30.0, t, .AgentMode)
-                if !(g.undo is .None) { pill(mut v, "undo", "Undo", .None, false, 30.0, t, .AgentUndo) }
+                pill(mut v, "mode", t.tr(mode), .Some(.Sliders), false, 30.0, t, .AgentMode)
+                if !(g.undo is .None) { pill(mut v, "undo", t.tr("Undo"), .None, false, 30.0, t, .AgentUndo) }
             }
         }
     }

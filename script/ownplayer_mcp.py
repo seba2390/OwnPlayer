@@ -105,7 +105,7 @@ def playback(action: Literal["status", "play", "pause", "next", "previous", "see
 
 @server.tool()
 def similar_songs(id: str) -> dict[str, object]:
-    """Find neighbors of a song on OwnPlayer's sound map with scores and reasons."""
+    """Find neighbors of a song on OwnPlayer's sound map with scores and reasons. Retry after a short wait if pending."""
     return request("similar_songs", id=id)
 
 

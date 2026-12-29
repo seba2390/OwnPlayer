@@ -145,8 +145,8 @@ pub fn App.agent_request(
     mut a: App, line: str, decode: std.sync.Channel<ownplayer.worker.DecodeJob>,
     scan: std.sync.Channel<ownplayer.worker.ScanJob>, news: std.sync.Channel<ownplayer.worker.News>,
 ) -> str needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
-    let .Ok(q) = try std.json.decode<Request>(line) else { return std.json.encode(AgentError { error: "Malformed request" }) }
-    if !a.agent.enabled { return std.json.encode(AgentError { error: "Agent Mode disabled" }) }
+    let .Ok(q) = try std.json.decode<Request>(line) else { return std.json.encode(AgentError { error: a.theme.tr("Malformed request") }) }
+    if !a.agent.enabled { return std.json.encode(AgentError { error: a.theme.tr("Agent Mode disabled") }) }
     let result = if q.tool == "begin_task" || q.tool == "update_task" || q.tool == "end_task" {
         a.agent.task = if q.tool == "end_task" { "" } else { ownplayer.track.shorten(q.value.replace("\n", " ").replace("\r", " ").trim(), 60) }
         Result<str, str>.Ok("{}")
@@ -156,5 +156,5 @@ pub fn App.agent_request(
         (try a.control_agent(q, decode, scan, news)).ok() ?? Result<str, str>.Err("Player or library error. Check state before retrying")
     } else { a.read_agent(q) }
     a.agent.note(if result is .Ok(_) { activity(q) } else { "Request declined" })
-    match move result { .Ok(text) => text, .Err(error) => std.json.encode(AgentError { error }) }
+    match move result { .Ok(text) => text, .Err(error) => std.json.encode(AgentError { error: a.theme.tr(error) }) }
 }

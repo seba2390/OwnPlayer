@@ -37,6 +37,9 @@ pub enum Sort { Title, Artist, Album }
 pub enum AlbumSort { Title, Artist, Newest, Added }
 
 pub enum Msg {
+    AgentPanel
+    AgentMode { mode: AgentMode }
+    AgentUndo
     Opening { step: OpeningStep }
     /// Feeds the sound card and collects finished work.
     Tick
@@ -124,6 +127,7 @@ pub enum Msg {
 const DOUBLE_CLICK_NS: u64 = 450_000_000
 
 pub struct App {
+    pub agent: Agent = Agent {}
     pub tracks: Vec<ownplayer.track.Track> = []
     pub folders: Vec<str> = []
     pub player: ownplayer.player.Player = ownplayer.player.Player.new()
@@ -282,7 +286,7 @@ const AWAKE: u64 = 8
 /// Milliseconds until the next look at the player and at finished work. Every look draws the window, so an
 /// idle one hardly looks.
 pub fn App.tempo(a: App) -> i64 {
-    if a.is_starting() || a.update.is_working() || a.covers.is_awaited() || a.is_flowing() || a.is_dancing() || a.is_shimmering() || (a.is_opening() && !a.ripples.is_alone()) { 16 } else if a.is_opening() { 33 } else if a.player.playing || a.preview.state is .Playing { 50 } else if a.awake > 0 || a.is_busy() || a.timing.fetching is .Some(_) || a.covers.is_busy() { 120 } else { 1_000 }
+    if a.is_starting() || a.update.is_working() || a.covers.is_awaited() || a.is_flowing() || a.is_dancing() || a.is_shimmering() || (a.is_opening() && !a.ripples.is_alone()) { 16 } else if a.is_opening() { 33 } else if a.player.playing || a.preview.state is .Playing { 50 } else if a.awake > 0 || a.is_busy() || a.timing.fetching is .Some(_) || a.covers.is_busy() { 120 } else if a.agent.enabled { 100 } else { 1_000 }
 }
 
 /// Whether a worker still has something to do.

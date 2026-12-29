@@ -1,0 +1,36 @@
+namespace ownplayer.agent
+
+/// Replies with the request it got, or the player's error for an unknown song.
+layer Player.Echo: Player {
+    fn ask(request: str) -> Result<str, str> {
+        if std.text.contains(request, "missing") { .Ok("{\"error\":\"Unknown song\"}") } else { .Ok(request.clone()) }
+    }
+}
+
+test "the MCP handshake, listing and errors follow JSON-RPC" {
+    provide { Player.Echo } {
+        let hello = answer(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}"#) ?? ""
+        assert std.text.contains(hello, r#""id":1,"result":{"protocolVersion":"2025-06-18""#)
+        let newer = answer(r#"{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"2099-01-01"}}"#) ?? ""
+        assert std.text.contains(newer, r#""id":"a""#) && std.text.contains(newer, LATEST)
+        assert answer(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#) is .None
+        assert std.text.contains(answer(r#"{"jsonrpc":"2.0","id":2,"method":"nope"}"#) ?? "", "-32601")
+        assert std.text.contains(answer("not json") ?? "", "-32700")
+        let tools = answer(r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#) ?? ""
+        for name in NAMES { assert std.text.contains(tools, "\"name\":\"$name\"") }
+    }
+}
+
+test "tool calls pass their arguments to the player and never name another tool" {
+    provide { Player.Echo } {
+        let call = r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_song","arguments":{"id":"x"}}}"#
+        assert std.text.contains(answer(call) ?? "", r#""structuredContent":{"tool":"get_song","id":"x"}"#)
+        let bare = answer(r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"end_task","arguments":{}}}"#) ?? ""
+        assert std.text.contains(bare, r#""structuredContent":{"tool":"end_task"}"#)
+        let error = answer(r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_song","arguments":{"id":"missing"}}}"#) ?? ""
+        assert std.text.contains(error, "Unknown song") && std.text.contains(error, r#""isError":true"#)
+        let smuggled = answer(r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_songs","arguments":{"tool":"create_playlist","name":"x"}}}"#) ?? ""
+        assert std.text.contains(smuggled, "Invalid arguments") && !std.text.contains(smuggled, "structuredContent")
+        assert std.text.contains(answer(r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"rm"}}"#) ?? "", "Unknown tool")
+    }
+}

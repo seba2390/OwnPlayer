@@ -1,0 +1,190 @@
+/// The bridge only sees these projections of the live library. Never serialize a Track.
+namespace ownplayer.app
+
+pub struct Agent {
+    pub enabled: bool = false
+    pub playlists: bool = false
+    pub library: bool = false
+    pub playback: bool = false
+    pub generation: u64 = 0
+    reused: Map<i64, u64> = Map.new()
+    pub expanded: bool = false
+    pub mode: AgentMode = .Ambient
+    pub task: str = ""
+    pub pulse: u64 = 0
+    highlight: u64 = 0
+    /// Milliseconds since the last request.
+    quiet: u64 = 0
+    touched: Set<str> = Set.new()
+    pub undo: UndoAgent = .None
+    pub history: Vec<str> = []
+}
+
+@derive(std.Json)
+struct Request {
+    tool: str
+    action: str = ""
+    field: str = ""
+    value: Option<str> = .None
+    label: Option<str> = .None
+    amount: Option<u64> = .None
+    name: Option<str> = .None
+    revision: str = ""
+    changes: Vec<Change> = []
+    songs: Vec<str> = []
+    preview: bool = false
+    id: str = ""
+    query: str = ""
+    artist: str = ""
+    album: str = ""
+    genre: str = ""
+    year: u64 = 0
+    favorite: Option<bool> = .None
+    min_ms: u64 = 0
+    max_ms: u64 = 0
+    offset: u64 = 0
+    limit: u64 = 50
+}
+
+@derive(std.Json)
+struct SongInfo {
+    id: str
+    title: str = ""
+    artist: str = ""
+    album: str = ""
+    genre: str = ""
+    year: u64 = 0
+    number: u64 = 0
+    duration_ms: u64 = 0
+    format: str = ""
+    favorite: bool = false
+    available: bool = true
+}
+
+fn info_for(t: ownplayer.track.Track) -> SongInfo {
+    SongInfo { id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), genre: t.genre.clone(), year: t.year, number: t.number, duration_ms: t.duration_ms, format: t.format.clone(), favorite: t.favorite }
+}
+
+@derive(std.Json)
+struct ListInfo { id: str, name: str, count: u64, smart: bool }
+
+fn list_info(p: ownplayer.playlists.Playlist) -> ListInfo {
+    ListInfo { id: "${p.id}", name: p.name.clone(), count: p.songs.len(), smart: p.smart is .Some(_) }
+}
+
+@derive(std.Json)
+struct PageResult {
+    songs: Vec<SongInfo> = []
+    artists: Vec<str> = []
+    albums: Vec<str> = []
+    playlists: Vec<ListInfo> = []
+    next_offset: Option<u64> = .None
+    duration_ms: u64 = 0
+    rules: Option<ownplayer.smart.Smart> = .None
+    revision: str = ""
+    capped: bool = false
+}
+
+priv fn matches_request(t: ownplayer.track.Track, q: Request) -> bool {
+    (q.favorite is .None || q.favorite == .Some(t.favorite)) && (q.year == 0 || q.year == t.year) &&
+    t.duration_ms >= q.min_ms && (q.max_ms == 0 || t.duration_ms <= q.max_ms) &&
+    (q.artist.is_empty() || q.artist == t.artist) && (q.album.is_empty() || q.album == t.album) &&
+    (q.genre.is_empty() || q.genre == t.genre)
+}
+
+fn App.read_agent(a: App, q: Request) -> Result<AgentReply, str> {
+    if q.limit == 0 || q.limit > 100 { return .Err("Limit must be 1 to 100") }
+    let page = PageResult {}
+    let last = q.offset.saturating_add(q.limit)
+    match q.tool {
+        "list_songs" => {
+            let count = 0u64
+            for t in a.tracks {
+                if !matches_request(t, q) { continue }
+                if count == last { page.next_offset = .Some(last); break }
+                if count >= q.offset { page.songs.push(info_for(t)) }
+                count += 1
+            }
+        }
+        "get_song" => {
+            let .Some(i) = a.place_of(q.id) else { return .Err("Unknown song") }
+            return q.reply(std.json.encode(info_for(a.tracks[i])))
+        }
+        "search_library" => {
+            let f = ownplayer.search.find(a.tracks, a.artists, a.albums, q.query)
+            page.capped = f.songs.len() == 200 || f.artists.len() == 60 || f.albums.len() == 60
+            for i in f.artists { page.artists.push(a.artists[i].title.clone()) }
+            for i in f.albums { page.albums.push(a.albums[i].title.clone()) }
+            for i in f.songs { page.songs.push(info_for(a.tracks[i])) }
+        }
+        "list_playlists" => {
+            for i in q.offset..std.num.min(last, a.lists.all.len()) { page.playlists.push(list_info(a.lists.all[i])) }
+            if last < a.lists.all.len() { page.next_offset = .Some(last) }
+        }
+        "get_playlist" => {
+            for p in a.lists.all {
+                if "${p.id}" != q.id { continue }
+                page.playlists.push(list_info(p))
+                page.revision = a.revision(p)
+                page.rules = p.smart.clone()
+                for i in 0..p.songs.len() {
+                    let include = i >= q.offset && i < last
+                    if a.place_of(p.songs[i]) is .Some(k) {
+                        page.duration_ms = page.duration_ms.saturating_add(a.tracks[k].duration_ms)
+                        if include { page.songs.push(info_for(a.tracks[k])) }
+                    } else if include { page.songs.push(SongInfo { id: p.songs[i].clone(), available: false }) }
+                }
+                if last < p.songs.len() { page.next_offset = .Some(last) }
+                return q.reply(std.json.encode(page))
+            }
+            return .Err("Unknown playlist")
+        }
+        _ => return .Err("Unknown tool")
+    }
+    q.reply(std.json.encode(page))
+}
+
+/// Keep the human-readable outcome separate from the JSON sent to the client.
+struct AgentReply { text: str, event: str }
+
+fn Request.reply(q: Request, move text: str) -> Result<AgentReply, str> {
+    .Ok(AgentReply { text, event: activity(q) })
+}
+
+/// A task is a single line of client text. Discard direction overrides and control characters.
+fn task_label(value: str) -> str {
+    let line = ""
+    for c in value.chars() {
+        if (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) { continue }
+        if c < 32 || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029 { line.push(" ") }
+        else { std.text.push_scalar(mut line, c) }
+    }
+    ownplayer.track.shorten(line.trim(), 60)
+}
+
+@derive(std.Json)
+struct AgentError { error: str }
+
+pub fn App.agent_request(
+    mut a: App, line: str, decode: std.sync.Channel<ownplayer.worker.DecodeJob>,
+    scan: std.sync.Channel<ownplayer.worker.ScanJob>, news: std.sync.Channel<ownplayer.worker.News>,
+) -> str needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
+    let .Ok(q) = try std.json.decode<Request>(line) else { return std.json.encode(AgentError { error: a.theme.tr("Malformed request") }) }
+    if !a.agent.enabled { return std.json.encode(AgentError { error: a.theme.tr("Agent Mode disabled") }) }
+    a.agent.quiet = 0
+    let result = match q.tool {
+        "begin_task" | "update_task" | "end_task" => {
+            a.agent.task = if q.tool == "end_task" { "" } else { task_label(q.label ?? "") }
+            q.reply("{}")
+        }
+        "create_playlist" | "edit_playlist" =>
+            (try a.write_playlist(q)).ok() ?? Result<AgentReply, str>.Err("Playlist could not be saved")
+        "playback" | "set_favorite" | "edit_metadata" | "similar_songs" | "find_duplicates" =>
+            (try a.control_agent(q, decode, scan, news)).ok() ?? Result<AgentReply, str>.Err("Player or library error. Check state before retrying")
+        _ => a.read_agent(q)
+    }
+    match move result {
+        .Ok(reply) => { a.agent.note(reply.event); reply.text }
+        .Err(error) => { a.agent.note("Request declined"); std.json.encode(AgentError { error: a.theme.tr(error) }) }
+    }
+}

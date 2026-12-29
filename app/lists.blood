@@ -145,6 +145,7 @@ fn App.arrange_list(mut a: App, move step: ListStep) needs { sql.Db } fails { sq
         .AskDelete => if a.playlist() is .Some(_) { a.lists.popup = .Delete }
         .Delete => if a.open_list() is .Some(i) {
             ownplayer.playlists.delete(a.lists.all[i].id)?
+            a.agent.deleted(a.lists.all[i].id)
             let _ = (try a.lists.all.remove(i)).ok()
             a.lists.popup = .None
             a.go(.Home, "")
@@ -163,6 +164,12 @@ fn App.arrange_list(mut a: App, move step: ListStep) needs { sql.Db } fails { sq
                 ownplayer.playlists.set_songs(a.lists.all[i])?
                 a.selected = .Some(to.to_u64())
             }
+        }
+    }
+    // Dismiss the previous edit when the listener changes the same playlist.
+    if a.agent.undo is .List { id, revision, .. } {
+        if a.lists.all.find_index({ p => p.id == id }) is .Some(i) && a.revision(a.lists.all[i]) != revision {
+            a.agent.clear_change()
         }
     }
     a.filter()

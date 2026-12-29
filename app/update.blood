@@ -27,7 +27,7 @@ pub fn App.on(
     a.look()
 }
 
-priv fn App.act(
+fn App.act(
     mut a: App,
     move msg: Msg,
     decode: std.sync.Channel<ownplayer.worker.DecodeJob>,
@@ -35,7 +35,11 @@ priv fn App.act(
     news: std.sync.Channel<ownplayer.worker.News>,
 ) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } fails { sql.Error, ownplayer.output.Error } {
     match move msg {
+        .AgentPanel => a.agent.expanded = !a.agent.expanded
+        .AgentMode { mode } => a.agent.mode = mode
+        .AgentUndo => if !a.undo_agent()? { a.say_briefly(a.theme.tr("Could not undo. Check for newer edits or an open editor.")) }
         .Tick => {
+            if a.agent.enabled { a.agent.tick(a.tempo().to_u64()) }
             while move news.try_recv() is .Ok(item) { a.hear(move item, decode)? }
             if a.player.pump() {
                 if a.player.trouble is .Some(why) { a.jot(.Warn, "sound", "a song broke off"); a.say(a.theme.put("The song broke off: {1}", ["$why"])) }

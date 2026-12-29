@@ -14,6 +14,12 @@ OwnPlayer, a local music player.
   ownplayer --measure       print how long the slow parts take here; with --folder DIR, reading DIR too
   ownplayer --play FILE     play one file without a window
   ownplayer --data DIR      keep the library and decoded copies in DIR instead of the usual places
+  ownplayer --agent DIR     listen in a private local directory for MCP requests (read only)
+  ownplayer --mcp           serve MCP on standard input and output, opening the player in Agent Mode if needed;
+                            the player gets the other options given here, and --agent ~/.ownplayer-agent by default
+  ownplayer --allow-playlists  allow agent playlist edits
+  ownplayer --allow-playback   allow agent playback control
+  ownplayer --allow-library    allow agent favorites and metadata edits
   ownplayer --silent        keep time without a sound card
 """
 
@@ -24,6 +30,11 @@ struct Options {
     page: Option<ownplayer.app.Page> = .None
     play: Option<str> = .None
     data: Option<str> = .None
+    agent: Option<str> = .None
+    mcp: bool = false
+    playlists: bool = false
+    playback: bool = false
+    library: bool = false
     silent: bool = false
     measure: bool = false
     bring_in: bool = false
@@ -48,6 +59,11 @@ fn parse(args: [str]) -> Options fails { BadArgument } {
             "--play" => o.play = value
             "--data" => o.data = value
             "--headless-render" | "--frames" => {}
+            "--agent" => o.agent = value
+            "--mcp" => { o.mcp = true; takes = false }
+            "--allow-playlists" => { o.playlists = true; takes = false }
+            "--allow-playback" => { o.playback = true; takes = false }
+            "--allow-library" => { o.library = true; takes = false }
             "--silent" => { o.silent = true; takes = false }
             "--bring-in" => { o.bring_in = true; takes = false }
             "--measure" => { o.measure = true; takes = false }
@@ -81,4 +97,12 @@ fn page(name: str) -> ownplayer.app.Page fails { BadArgument } {
         "suggested" => .Suggested
         _ => fail BadArgument {}
     }
+}
+
+/// What `--mcp` starts the player with: the same options, listening in `dir`.
+fn player_args(args: [str], dir: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in args { if a != "--mcp" { out.push(a.clone()) } }
+    if out.find_index({ a => a == "--agent" }) is .None { out.push("--agent"); out.push(dir.clone()) }
+    out
 }

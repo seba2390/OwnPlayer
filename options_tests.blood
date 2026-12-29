@@ -16,3 +16,9 @@ test "a folder is stored under its full path, however it was given" {
     assert absolute("/home/me", "../you/Music/") == "/home/you/Music"
     assert absolute("/home/me", "/m/") == "/m"
 }
+
+test "--mcp starts the player with the same options and a default agent directory" {
+    assert parse(["--mcp", "--allow-playlists"])? == Options { mcp: true, playlists: true }
+    assert player_args(["--mcp", "--allow-playlists"], "/h/.ownplayer-agent") == ["--allow-playlists", "--agent", "/h/.ownplayer-agent"]
+    assert player_args(["--agent", "/a", "--mcp"], "/h/.ownplayer-agent") == ["--agent", "/a"]
+}

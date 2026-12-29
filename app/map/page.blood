@@ -83,6 +83,14 @@ priv fn song_card(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
                 icon_button(mut v, "queue", t.tr("Add to queue"), .Queue, 17.0, t.soft, t, .Enqueue { id: song.id.clone() })
             }
             if h >= LOW_CARD { tags(a, song, room, t, mut v) }
+            if a.agent.has_additions() {
+                v.row("agent_picks", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 7.0, align: .Center }) { mut v =>
+                    v.on_click(.AgentPanel)
+                    icon(mut v, "plus", .Plus, 14.0, ownplayer.themes.ink(t.accent_text))
+                    words(mut v, "label", t.tr("Added by agent"), .Fill, 13.0, ui.FACE_SEMIBOLD, t.accent_text)
+                    icon(mut v, "open", .Forward, 14.0, ownplayer.themes.ink(t.accent_text))
+                }
+            }
             words(mut v, "closest", t.tr("Closest in the map"), .Fill, 14.0, ui.FACE_BOLD, t.text)
         }
         scroller(a, mut v, "inside", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 18.0, top: 4.0, right: 18.0, bottom: 0.0 }, gap: 4.0 }, BAR_INSIDE, false) { mut v => neighbor_list(a, song.id, t, mut v) }
@@ -133,7 +141,8 @@ priv fn neighbor_list(a: App, id: str, t: ownplayer.themes.Theme, mut v: ui.View
         let st = feel_row(mut v, k, t, ui.Style { radius: 10.0, pad: ui.Insets.xy(8.0, 6.0), bg: .Some(ui.Color.clear()) })
         v.col_ix(k, ui.Box { w: .Fill, h: .Hug, gap: 1.0, style: st }) { mut v =>
             v.on_click(.Map { msg: .Choose { id: song.id.clone() } })
-            v.row("top", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+            v.row("top", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                if a.agent.added(song.id) { icon(mut v, "added", .Plus, 14.0, ownplayer.themes.ink(t.accent_text)) }
                 words(mut v, "title", song.title, .Fill, 13.5, ui.FACE_MEDIUM, t.text)
                 words(mut v, "percent", "${n.percent}%", .Hug, 12.5, ui.FACE_SEMIBOLD, t.soft)
             }

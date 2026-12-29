@@ -1,7 +1,7 @@
 /// OwnPlayer in Blood. See README.md, and docs/COMPONENTS.md for the parts that are not native Blood yet.
 Package {
     name: "ownplayer"
-    version: "0.8.0"
+    version: "0.9.0"
     toolchain: "0.0.25"
     entry: "ownplayer.main"
     deps: [
@@ -24,9 +24,9 @@ Package {
         Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
     ]
     ffi: Ffi {
-        symbols: ["op_audio_*", "op_listen_*", "op_pinch_*", "op_system_*"]
+        symbols: ["op_audio_*", "op_listen_*", "op_pinch_*", "op_system_*", "op_agent_*"]
         common: Link {
-            c_sources: ["native/audio_out.c", "native/listener.c", "native/pinch.c", "native/system.c"]
+            c_sources: ["native/audio_out.c", "native/listener.c", "native/pinch.c", "native/system.c", "native/agent.c"]
             include_dirs: ["native"]
             c_flags: ["-std=c17"]
         }

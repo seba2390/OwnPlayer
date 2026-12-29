@@ -6,6 +6,17 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-29
+
+### Added
+
+- Agent Mode lets an AI assistant browse your music, build playlists and play songs over MCP, with
+  separate permissions for playlists, playback and song details. `ownplayer --mcp` is the server
+  itself, and opens the player when a client connects. Open the activity drawer to see permissions
+  and undo the last change. New playlist additions are marked in the song list and on the sound map.
+  See [the setup guide](https://seba2390.github.io/OwnPlayer/MCP.html).
+- A documentation site at [seba2390.github.io/OwnPlayer](https://seba2390.github.io/OwnPlayer/).
+
 ## [0.8.0] - 2026-12-29
 
 ### Security

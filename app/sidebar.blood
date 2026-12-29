@@ -17,6 +17,7 @@ fn sidebar(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             scroller(a, mut v, "lists", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }, 0.0, false) { mut v => lists(a, t, mut v) }
         }
         discover(a, t, mut v)
+        if a.agent.enabled { agent_panel(a.agent, t, mut v) }
         v.row("foot", ui.Box { h: .Fixed { pt: 42.0 }, gap: 8.0 }) { mut v =>
             let add = feel(mut v, "add", t, ui.Style {
                 corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.page))

@@ -43,3 +43,9 @@ Keep the existing responsiveness limits in `app/speed_tests.blood`. Test browsin
 - Allow favorites and metadata edits with separate write permission. Explain where edits are saved.
 - Show a connection indicator, recent actions and undo for saved changes. Animate playlist assembly, edited rows and sound map matches. Default to ambient feedback. Silent mode leaves navigation alone and hides transient feedback. Follow mode opens the relevant view.
 - Derive activity from actual tool results. Optional `begin_task`, `update_task` and `end_task` messages can group actions and supply user-facing progress. Treat these labels as untrusted text.
+
+## Running the draft
+
+Start a single instance of the player with `ownplayer --agent "$HOME/.ownplayer-agent"`. It creates a private directory. Use a short absolute path under a trusted parent. The socket grants local processes running as your user the same access as the client. Never share the directory. After an abnormal exit use a fresh directory or remove the stale socket once the player is closed.
+
+Configure a local stdio MCP client with command `uv` and arguments `["run", "/absolute/path/to/OwnPlayer/script/ownplayer_mcp.py"]`. The first run installs the pinned Python MCP SDK in uv's cache. Add `--directory` and the same absolute directory to the arguments if you used a different location. Keep the player open. No TCP listener or separate database connection is needed.

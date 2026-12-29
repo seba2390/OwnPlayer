@@ -1,0 +1,17 @@
+namespace ownplayer.app
+
+test "agent reads are opt in, paged, and hide file paths" {
+    let a = App {}
+    a.tracks.push(ownplayer.track.from_file("/private/one.flac", 10, ownplayer.track.Tags { title: "First" }))
+    a.tracks.push(ownplayer.track.from_file("/private/two.flac", 10, ownplayer.track.Tags { title: "Second" }))
+    a.arrange()
+    let line = "{\"tool\":\"list_songs\",\"limit\":1}"
+    assert a.agent_request(line).contains("disabled")
+    a.agent.enabled = true
+    let response = a.agent_request(line)
+    assert !response.contains("/private")
+    let page = std.json.decode<PageResult>(response)?
+    assert page.songs.len() == 1 && page.next_offset == .Some(1)
+    assert a.agent_request("{}").contains("Malformed")
+    assert a.agent_request("{\"tool\":\"get_song\",\"id\":\"missing\"}").contains("Unknown song")
+}

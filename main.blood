@@ -26,7 +26,7 @@ pub fn main() -> u8 {
         provide {
             ownplayer.media.Foreign.Ffmpeg(programs.clone()), ownplayer.clips.ForeignClips.Ffmpeg(programs.ffmpeg.clone())
             ownplayer.embedder.Embedder.Clmr(model_file()), ownplayer.earlier.Earlier.Sqlite3, ownplayer.output.Native, ownplayer.output.AudioOut.Miniaudio(o.silent)
-            ownplayer.pinch.Native, ownplayer.pinch.Pinch.System, ownplayer.system.Native, ownplayer.system.System.Computer
+            ownplayer.agent.Native, ownplayer.agent.Bridge.Local, ownplayer.pinch.Native, ownplayer.pinch.Pinch.System, ownplayer.system.Native, ownplayer.system.System.Computer
             ownplayer.machine.Native, ownplayer.machine.Stderr.File, ownplayer.journal.Journal.Kept(data, home)
             ownplayer.listener.NativeOrt, ownplayer.timing.download.Unpacker.Tar, ownplayer.updates.install.Programs.System(std.sys.Env.var("HOME") ?? ""), ownplayer.listener.Listener.Omnilingual(timing_folder(data), ears_for_words())
         } {
@@ -127,7 +127,7 @@ const PAGES_KB: u64 = 8_000
 fn window(o: Options, home: str, cache: str, person: str) -> u8 needs {
     sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks
     ownplayer.media.Foreign, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ui.WindowHost, ui.desktop.Host
-    ownplayer.online.web.Web, ownplayer.online.doors.Doors, std.sys.Env, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System
+    ownplayer.online.web.Web, ownplayer.online.doors.Doors, std.sys.Env, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder, ownplayer.earlier.Earlier, ownplayer.agent.Bridge, ownplayer.pinch.Pinch, ownplayer.system.System
     ownplayer.listener.Listener, ownplayer.timing.download.Unpacker, ownplayer.updates.install.Programs, ownplayer.journal.Journal
 } fails { sql.Error } {
     let began = std.sys.Clock.now()
@@ -141,6 +141,11 @@ fn window(o: Options, home: str, cache: str, person: str) -> u8 needs {
     if o.measure { return measure(mut app, o.folder, began) }
     app.earlier = earlier_databases()
     if o.bring_in { return bring_in(mut app) }
+    if o.agent is .Some(dir) {
+        if !ownplayer.agent.Bridge.start(dir) { std.sys.Stdio.eprintln("Agent Mode needs a private directory with no existing player.sock."); return 1 }
+        app.agent = ownplayer.app.Agent { enabled: true, playlists: o.playlists, playback: o.playback, library: o.library }
+    }
+    defer ownplayer.agent.Bridge.stop()
     look_back(mut app, person)
     app.map.model = ownplayer.embedder.Embedder.model()
     app.map.ears = ears()
@@ -284,7 +289,7 @@ fn beside_timing(
     wanted: std.sync.Channel<ownplayer.artwork.Job>,
     made: std.sync.Channel<ownplayer.artwork.Made>,
 ) needs {
-    ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System
+    ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.agent.Bridge, ownplayer.pinch.Pinch, ownplayer.system.System
     std.sys.Process, std.tasks.Tasks, ownplayer.media.Foreign, ownplayer.clips.ForeignClips, ownplayer.listener.Listener, ownplayer.online.web.Web, ownplayer.online.doors.Doors, ownplayer.timing.download.Unpacker, ownplayer.updates.install.Programs, ownplayer.journal.Journal, std.sys.Env
 } {
     let folder = timing_folder(app.home)
@@ -375,7 +380,8 @@ fn run(
     updates: std.sync.Channel<ownplayer.updates.worker.Job>,
     wanted: std.sync.Channel<ownplayer.artwork.Job>,
     made: std.sync.Channel<ownplayer.artwork.Made>,
-) needs { ownplayer.online.doors.Doors, ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.pinch.Pinch, ownplayer.system.System, std.tasks.Tasks, std.sys.Process, std.sys.Env, ownplayer.journal.Journal } {
+) needs { ownplayer.online.doors.Doors, ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.agent.Bridge, ownplayer.pinch.Pinch, ownplayer.system.System, std.tasks.Tasks, std.sys.Process, std.sys.Env, ownplayer.journal.Journal } {
+    let room: Vec<u8> = Vec.filled(if app.agent.enabled { 65536 } else { 0 }, 0u8)
     let logs = app.prefs.log
     let purpose = std.sys.Env.var("OWNPLAYER_CRASH_TEST") ?? ""
     let r = ui.app.Runner.open<Win, ownplayer.app.Msg>()
@@ -393,6 +399,11 @@ fn run(
         }
         |_id: Win, a: ownplayer.app.App, mut v: ui.View<ownplayer.app.Msg>| { ownplayer.app.draw(a, mut v) }
         |mut a: ownplayer.app.App, move msg: ownplayer.app.Msg, mut cmds: ui.Cmds<ownplayer.app.Msg>| {
+            if a.agent.enabled && msg is .Tick {
+                if ownplayer.agent.Bridge.receive(mut room) is .Some(line) {
+                    ownplayer.agent.Bridge.reply(a.agent_request(line))
+                }
+            }
             let to_search = msg is .FocusSearch
             let bring_in = msg is .BringIn
             let to_folder = msg is .AddFolder

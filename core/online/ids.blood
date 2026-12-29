@@ -59,7 +59,7 @@ pub fn Works.shared(w: Works, titles: [str]) -> u64 {
 }
 
 /// Namesakes to look into, the most followed first.
-const NAMESAKES: u64 = 5
+const NAMESAKES: u64 = 3
 
 /// An artist on Deezer with everything they released.
 @derive(Eq, Show)

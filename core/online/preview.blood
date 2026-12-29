@@ -8,13 +8,15 @@ pub enum Of {
     Song { artist: str, title: str }
     /// The first song of an album that has a clip.
     Album { artist: str, title: str }
+    /// The first song with a clip of a release by its number at Deezer.
+    Release { id: str }
     /// A song by its number at Deezer.
     Track { id: str }
 }
 
 /// Tells one from another, and names it where only one can play.
 pub fn Of.key(o: Of) -> str {
-    match o { .Song { artist, title } => "song:${ownplayer.online.text.key(artist)}:${ownplayer.online.text.key(title)}", .Album { artist, title } => "album:${ownplayer.online.text.key(artist)}:${ownplayer.online.text.key(title)}", .Track { id } => "track:$id" }
+    match o { .Song { artist, title } => "song:${ownplayer.online.text.key(artist)}:${ownplayer.online.text.key(title)}", .Album { artist, title } => "album:${ownplayer.online.text.key(artist)}:${ownplayer.online.text.key(title)}", .Track { id } => "track:$id", .Release { id } => "release:$id" }
 }
 
 /// The address of a clip works for a quarter of an hour, so it is asked for when it is to be played.
@@ -29,6 +31,7 @@ pub fn find(o: Of) -> Option<Clip> needs { ownplayer.online.web.Web, std.sys.Clo
             let n = ask("$API/track/$id")?
             clip(n.root(), "")
         }
+        .Release { id } => first_of(id)?
         .Song { artist, title } => {
             let n = ask(ownplayer.online.text.url("$API/search", [("q", "$artist ${ownplayer.online.artists.without_guests(title)}"), ("limit", "10")]))?
             choose(n.root(), artist, title)
@@ -36,13 +39,17 @@ pub fn find(o: Of) -> Option<Clip> needs { ownplayer.online.web.Web, std.sys.Clo
         .Album { artist, title } => {
             let n = ask(ownplayer.online.text.url("$API/search/album", [("q", "$artist $title"), ("limit", "10")]))?
             let id = album_in(n.root(), artist, title)
-            if id.is_empty() { return .None }
-            let songs = ask("$API/album/$id/tracks?limit=20")?
-            let r = songs.root()
-            for i in 0..ownplayer.online.json.count(r, "data") { if clip(r, "data.$i.") is .Some(c) { return .Some(c) } }
-            .None
+            if id.is_empty() { .None } else { first_of(id)? }
         }
     }
+}
+
+/// The first clip on an album.
+priv fn first_of(id: str) -> Option<Clip> needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {
+    let songs = ask("$API/album/$id/tracks?limit=20")?
+    let r = songs.root()
+    for i in 0..ownplayer.online.json.count(r, "data") { if clip(r, "data.$i.") is .Some(c) { return .Some(c) } }
+    .None
 }
 
 priv fn ask(url: str) -> std.json.Doc needs { ownplayer.online.web.Web, std.sys.Clock } fails { ownplayer.online.web.Unreachable } {

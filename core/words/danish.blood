@@ -2,7 +2,7 @@
 /// `{1}` and `{2}` are where values go, and may change places.
 namespace ownplayer.words.danish
 
-pub const TEXTS: [(str, str); 724] = [
+pub const TEXTS: [(str, str); 734] = [
     ("A Chinese streaming service that knows much music from everywhere.", "En kinesisk streamingtjeneste, der kender meget musik fra hele verden.")
     ("A few lines about each artist", "Et par linjer om hver kunstner")
     ("A few lines about each artist.", "Et par linjer om hver kunstner.")
@@ -29,6 +29,7 @@ pub const TEXTS: [(str, str); 724] = [
     ("Album artist", "Albumkunstner")
     ("Album covers", "Albumcovere")
     ("Albums", "Album")
+    ("All", "Alle")
     ("All looked up", "Alt er slået op")
     ("All songs", "Alle sange")
     ("All {1}", "Alle {1}")
@@ -46,6 +47,7 @@ pub const TEXTS: [(str, str); 724] = [
     ("Artist news", "Nyt fra kunstnere")
     ("Artist photos", "Kunstnerfotos")
     ("Artists", "Kunstnere")
+    ("Artists you play most", "Kunstnere du hører mest")
     ("Asked about {1} of {2}", "Har spurgt om {1} af {2}")
     ("Asking MusicBrainz", "Spørger MusicBrainz")
     ("At a glance", "Kort fortalt")
@@ -113,6 +115,7 @@ pub const TEXTS: [(str, str); 724] = [
     ("Create", "Opret")
     ("DJ", "DJ")
     ("Dark themes", "Mørke temaer")
+    ("Date", "Dato")
     ("December", "december")
     ("Deeper biographies", "Dybere biografier")
     ("Delete", "Slet")
@@ -135,7 +138,9 @@ pub const TEXTS: [(str, str); 724] = [
     ("Downloading, {1}", "Henter, {1}")
     ("Drummer", "Trommeslager")
     ("EP", "EP")
+    ("EPs", "EP'er")
     ("Earlier", "Tidligere")
+    ("Earlier in {1}", "Tidligere i {1}")
     ("Earlier members", "Tidligere medlemmer")
     ("Edit metadata", "Rediger metadata")
     ("Edit the whole album", "Rediger hele albummet")
@@ -223,6 +228,7 @@ pub const TEXTS: [(str, str); 724] = [
     ("Last played", "Sidst afspillet")
     ("Last played first", "Senest afspillet")
     ("Later", "Senere")
+    ("Later in {1}", "Senere i {1}")
     ("Left", "Venstre")
     ("Length in minutes", "Længde i minutter")
     ("Less movement", "Mindre bevægelse")
@@ -236,6 +242,7 @@ pub const TEXTS: [(str, str); 724] = [
     ("Listening to this song", "Lytter til sangen")
     ("Listening to your music: {1} of {2} songs heard", "Lytter til din musik: {1} af {2} sange hørt")
     ("Live", "Live")
+    ("Live and more", "Live og mere")
     ("Loading", "Indlæser")
     ("Longest first", "Længste først")
     ("Look for new songs when OwnPlayer opens", "Søg efter nye sange, når OwnPlayer åbner")
@@ -473,6 +480,7 @@ pub const TEXTS: [(str, str); 724] = [
     ("Similar songs", "Lignende sange")
     ("Singer", "Sanger")
     ("Single", "Single")
+    ("Singles", "Singler")
     ("Singles and EPs", "Singler og EP'er")
     ("Skip this step", "Spring trinnet over")
     ("Skipped", "Sprunget over")
@@ -493,6 +501,7 @@ pub const TEXTS: [(str, str); 724] = [
     ("Songs without an artist biography", "Sange uden kunstnerbiografi")
     ("Songs without lyrics", "Sange uden sangtekst")
     ("Songs you play show up here, the latest first.", "Sange, du afspiller, vises her med de seneste først.")
+    ("Soonest first", "Næste først")
     ("Sound", "Lyd")
     ("Sound map", "Musikkort")
     ("Source code", "Kildekode")
@@ -699,6 +708,7 @@ pub const TEXTS: [(str, str); 724] = [
     ("vocals", "sang")
     ("voice", "stemme")
     ("woman", "kvinde")
+    ("{1} by {2} in your library", "{1} fra {2} i dit bibliotek")
     ("{1} by {2}. Nothing is downloaded until you press Go.", "{1} af {2}. Intet hentes, før du trykker på Hent.")
     ("{1} can't be played: {2}", "{1} kan ikke afspilles: {2}")
     ("{1} hertz", "{1} hertz")
@@ -730,7 +740,7 @@ pub const TEXTS: [(str, str); 724] = [
 ]
 
 /// The English word for one thing, then one and several of it.
-pub const THINGS: [(str, str, str); 13] = [
+pub const THINGS: [(str, str, str); 14] = [
     ("album", "album", "album")
     ("album cover", "albumcover", "albumcovere")
     ("artist", "kunstner", "kunstnere")
@@ -743,5 +753,6 @@ pub const THINGS: [(str, str, str); 13] = [
     ("minute", "minut", "minutter")
     ("new song", "ny sang", "nye sange")
     ("playlist", "playliste", "playlister")
+    ("release", "udgivelse", "udgivelser")
     ("song", "sang", "sange")
 ]

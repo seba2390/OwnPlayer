@@ -8,11 +8,7 @@ fn shelf(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             if albums {
                 pill(mut v, "sort", t.tr(a.album_sort.label()), .Some(.Down), false, 42.0, t, .Menu { step: .Open { of: .Sort, from: v.scope_id().child("sort") } })
             }
-            let st = v.style(ui.Style { corners: .Capsule, border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), pad: ui.Insets.all(3.0) })
-            v.row("switch", ui.Box { w: .Hug, h: .Fixed { pt: 42.0 }, align: .Center, style: st }) { mut v =>
-                half(mut v, "tiles", t.tr("Covers"), .Grid, a.tiles, t, .Tiles { on: true })
-                half(mut v, "list", t.tr("List"), .Lines, !a.tiles, t, .Tiles { on: false })
-            }
+            view_switch(mut v, a.tiles, t, .Tiles { on: true }, .Tiles { on: false })
         }
         if a.cards.is_empty() { message(mut v, t.tr("Nothing matches"), t.put(if albums { "No album has \"{1}\" in its name." } else { "No artist has \"{1}\" in its name." }, [a.query.clone()]), t); return }
         let at = a.list.shown()
@@ -37,6 +33,15 @@ const ALBUM_SORTS: [AlbumSort; 4] = [.Title, .Artist, .Newest, .Added]
 
 fn AlbumSort.label(s: AlbumSort) -> str {
     match s { .Title => "Title", .Artist => "Artist", .Newest => "Newest first", .Added => "Recently added" }
+}
+
+/// Covers or a list.
+fn view_switch(mut v: ui.View<Msg>, tiles: bool, t: ownplayer.themes.Theme, move to_tiles: Msg, move to_list: Msg) {
+    let st = v.style(ui.Style { corners: .Capsule, border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), pad: ui.Insets.all(3.0) })
+    v.row("switch", ui.Box { w: .Hug, h: .Fixed { pt: 42.0 }, align: .Center, style: st }) { mut v =>
+        half(mut v, "tiles", t.tr("Covers"), .Grid, tiles, t, move to_tiles)
+        half(mut v, "list", t.tr("List"), .Lines, !tiles, t, move to_list)
+    }
 }
 
 priv fn half(mut v: ui.View<Msg>, key: str, label: str, mark: Icon, on: bool, t: ownplayer.themes.Theme, move msg: Msg) {

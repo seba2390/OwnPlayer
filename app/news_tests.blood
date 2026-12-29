@@ -24,19 +24,21 @@ test "releases are out or coming, the newest and the next first, with a dot unti
         assert [c.item.release.title.clone() for c in n.out] == ["Latest", "Old"]
         assert [c.item.release.title.clone() for c in n.coming] == ["Soon", "Far"]
         assert n.unseen == 2
-        assert r.app.stretch("2026-12-27") == "This past week" && r.app.stretch("2026-10-20") == "Earlier"
-        assert r.app.stretch("2027-01-02") == "In the next week" && r.app.stretch("2027-03-01") == "Later"
+        assert r.app.stretch("2026-12-27") == "This past week" && r.app.stretch("2026-10-20") == "October" && r.app.stretch("2026-12-10") == "Earlier in December"
+        assert r.app.stretch("2027-01-02") == "In the next week" && r.app.stretch("2027-03-01") == "March"
         r.send(.Show { page: .News })
         assert r.app.news.unseen == 0
         // Another start knows them, and that they were seen.
         let again = App.open()?
         assert again.news.items.len() == 5 && again.news.seen == r.app.news.seen
+        r.send(.News { step: .Switch { on: true } })
         for size in [(960.0f32, 620.0f32), (1600.0, 1000.0)] {
             r.send(.Resize { w: size.0, h: size.1 })
             let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
             let shell = ui.FakeShell {}
-            for part in [NewsPart.Out, .Coming] {
+            for (part, tiles) in [(NewsPart.Out, true), (.Out, false), (.Coming, true), (.Coming, false)] {
                 r.send(.News { step: .Part { to: part } })
+                r.send(.News { step: .Tiles { on: tiles } })
                 w.invalidate()
                 let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
             }
@@ -62,5 +64,75 @@ test "nobody is asked before online look-ups were chosen, nor when news is off" 
         hear_news_of(mut r, .Ended { reached: true })
         r.app.tend_news()?
         assert !r.app.news.checking && App.open()?.has_news_on() == false
+    } }
+}
+
+priv fn shown_titles(a: App) -> Vec<str> { [a.news.out[i].item.release.title.clone() for i in a.news.shown] }
+
+test "news can be put in another order and shows one kind alone, and the order and the list are there the next time" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.now = THEN
+        hear_news_of(mut r, .Artist { id: "ann", items: [item("Bee", "2026-12-27", "Single"), item("Cat", "2026-12-20", "Album"), item("Ant", "2026-11-20", "Live"), item("Dog", "2026-11-02", "Album")] })
+        r.app.lay_news()
+        r.send(.Show { page: .News })
+        assert shown_titles(r.app) == ["Bee", "Cat", "Ant", "Dog"]
+        r.send(.News { step: .Sort { by: .Title } })
+        assert shown_titles(r.app) == ["Ant", "Bee", "Cat", "Dog"]
+        r.send(.News { step: .Sort { by: .Kind } })
+        assert shown_titles(r.app) == ["Cat", "Dog", "Bee", "Ant"]
+        r.send(.News { step: .Kind { to: .Album } })
+        assert shown_titles(r.app) == ["Cat", "Dog"] && r.app.count_news(.Rest) == 1 && r.app.count_news(.All) == 4
+        r.send(.News { step: .Tiles { on: false } })
+        let again = App.open()?
+        assert again.news.sort is .Kind && !again.news.tiles
+    } }
+}
+
+test "a check asks Deezer about few artists at a time, and Check now doesn't start all over" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.now = THEN
+        r.app.news.checked = true
+        r.send(.News { step: .Switch { on: true } })
+        r.app.tend_news()?
+        assert r.app.news.take_jobs()[0] is .Check { list: .Whole, most, .. } && most == 12
+        ownplayer.online.store.leave("news", "ann", THEN + 100_000)?
+        ownplayer.online.store.leave("news.list", "lately", THEN + 100_000)?
+        r.send(.News { step: .Check })
+        assert ownplayer.online.store.missed("news", THEN)?.contains("ann") && !ownplayer.online.store.missed("news.list", THEN)?.contains("lately")
+    } }
+}
+
+test "pointing at a release says that it opens in the browser" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.now = THEN
+        hear_news_of(mut r, .Artist { id: "ann", items: [item("Bee", "2026-12-27", "Single"), item("Ant", "2026-11-20", "Album")] })
+        r.app.lay_news()
+        r.send(.Show { page: .News })
+        r.send(.News { step: .Switch { on: true } })
+        r.app.w = 1280.0
+        r.app.h = 1000.0
+        for tiles in [true, false] {
+            r.send(.News { step: .Tiles { on: tiles } })
+            r.app.now = THEN
+            let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+            let shell = ui.FakeShell {}
+            for _ in 0..3u64 { w.invalidate(); let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw) }
+            let seen: u64 = 0
+            let y: f32 = 100.0
+            while y < 900.0 {
+                w.input_with(mut r.app, .Move { x: 380.0, y }, draw, click)
+                w.invalidate()
+                let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+                if r.app.pointed.noted.get().tip is .Web && !r.app.pointed.noted.get().id.is_none() { seen += 1 }
+                y += 20.0
+            }
+            assert seen >= 2
+        }
     } }
 }

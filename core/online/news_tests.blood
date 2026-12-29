@@ -76,7 +76,7 @@ test "who is meant on the list follows from what Deezer has, and a busy MusicBra
         let news = std.sync.Channel.new<ownplayer.worker.News>(0)
         let w = wanted("Nova", [], [])
         w.deezer = .Some("2")
-        assert check([w], [], 20_815, false, jobs, news)
+        assert check([w], [], 20_815, .Lately, 12, jobs, news)
         let last: Option<(Vec<str>, bool)> = .None
         let ids: Vec<str> = []
         news.close()
@@ -101,4 +101,25 @@ test "a release that two artists of the library made together is there once" {
     assert is_same(long, short) && name_key("Ørken (feat. Nova)") == name_key("Ørken")
     short.release.date = "2026-10-16"
     assert !is_same(long, short)
+}
+
+test "Deezer is asked about those with something on the list first, and only about so many" {
+    let list = "{\"payload\":{\"releases\":[{\"artist_credit_name\":\"Nova\",\"artist_mbids\":[\"m2\"],\"release_date\":\"2027-01-05\",\"release_group_mbid\":\"g1\",\"release_name\":\"Second Light\"}]}}"
+    let pages: Vec<(str, u64, str)> = [("https://api.deezer.com/artist/2/albums", 200, "{\"data\":[]}"), ("https://api.listenbrainz.org/", 200, list), ("https://musicbrainz.org/", 503, "")]
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned(pages) } {
+        let jobs = std.sync.Channel.new<Job>(0)
+        let news = std.sync.Channel.new<ownplayer.worker.News>(0)
+        let all = [wanted("Ann", [], []), wanted("Bo", [], []), wanted("Nova", [], [])]
+        for w in mut all { w.deezer = .Some("2") }
+        let _ = check(all, [], 20_815, .Lately, 1, jobs, news)
+        news.close()
+        let asked: Vec<str> = []
+        loop {
+            let .Ok(said) = try news.recv() else { break }
+            if move said is .Releases { item: .Artist { id, .. } } { asked.push(id.clone()) }
+        }
+        assert asked == ["nova"]
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move news)
+    }
 }

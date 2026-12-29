@@ -5,12 +5,22 @@ namespace ownplayer.app
 pub enum NewsPart { Out, Coming }
 
 @derive(Copy, Eq, Show)
+pub enum NewsSort { Date, Played, Artist, Title, Kind }
+
+/// What kind of release is on show. `Rest` is what is recorded live, compiled or mixed.
+@derive(Copy, Eq, Show)
+pub enum NewsKind { All, Album, Ep, Single, Rest }
+
+@derive(Copy, Eq, Show)
 pub enum NewsStep {
     Switch { on: bool }
     /// Looks right away.
     Check
     Part { to: NewsPart }
     All { on: bool }
+    Sort { by: NewsSort }
+    Kind { to: NewsKind }
+    Tiles { on: bool }
 }
 
 /// A release as the page shows it. `artist` is a place in `App.artists`, and `song` one in the library that is on it.
@@ -31,6 +41,11 @@ pub struct NewsView {
     pub coming: Vec<NewsCard> = []
     pub part: NewsPart = .Out
     pub all: bool = false
+    pub sort: NewsSort = .Date
+    pub kind: NewsKind = .All
+    pub tiles: bool = true
+    /// Which of `out` or `coming` are on show, in order.
+    pub shown: Vec<u64> = []
     /// Releases that came out since the page was last open.
     pub unseen: u64 = 0
     /// Whether the cards have to be laid out again, and the day they were laid out for.
@@ -39,6 +54,8 @@ pub struct NewsView {
     pub checking: bool = false
     /// Whether that goes as far back as news does, and how many artists were asked about, of how many.
     whole: bool = false
+    /// Whom the list is read for.
+    hearing: Vec<str> = []
     pub asked: u64 = 0
     pub of: u64 = 0
     /// Whether somebody answered the last time.
@@ -55,11 +72,15 @@ pub struct NewsView {
 }
 
 const NEWS_ON: str = "online.news"
+const NEWS_SORT: str = "news.sort"
+const NEWS_VIEW: str = "news.view"
 const NEWS_SEEN: str = "news.seen"
 const HOUR_S: u64 = 3_600
 /// A little less than a day and a week, so that the time of day doesn't creep.
 const DAILY_S: u64 = 20 * HOUR_S
 const WEEKLY_S: u64 = 164 * HOUR_S
+/// Artists that Deezer is asked about in an hour. Each has a turn about once a week, and Deezer turns away who asks a lot.
+const AN_HOUR: u64 = 12
 /// Until the list is gone through again when it wasn't clear who some of it is by.
 const UNSURE_S: u64 = 4 * HOUR_S
 /// Lets the window, and what the listener does first, go ahead.
@@ -76,6 +97,9 @@ fn App.has_news_on(a: App) -> bool { a.news.switched ?? (a.online.chosen && a.on
 fn App.open_news(mut a: App) needs { sql.Db } fails { sql.Error } {
     a.news.switched = match ownplayer.store.setting(NEWS_ON)? { .Some(s) => .Some(s == "on"), .None => .None }
     a.news.seen = std.num.parse_u64(ownplayer.store.setting(NEWS_SEEN)? ?? "") ?? 0
+    let sort = ownplayer.store.setting(NEWS_SORT)? ?? ""
+    for by in NEWS_SORTS { if by.key() == sort { a.news.sort = by } }
+    a.news.tiles = ownplayer.store.setting(NEWS_VIEW)? != .Some("list")
     a.news.items = ownplayer.online.news.load()?
 }
 
@@ -97,11 +121,14 @@ fn App.do_news(mut a: App, step: NewsStep) needs { sql.Db } fails { sql.Error } 
     match step {
         .Switch { on } => a.switch_news(on)?
         .Check => {
-            ownplayer.online.store.forget_missed("news")?
-            ownplayer.online.store.forget_missed("news.list")?
+            // The artists keep their turns, or a few clicks would ask Deezer hundreds of questions.
+            ownplayer.online.store.forget_miss("news.list", "lately")?
             a.news.next_at = 0
         }
-        .Part { to } => { a.news.part = to; a.news.all = false }
+        .Part { to } => { a.news.part = to; a.news.all = false; a.news.kind = .All; a.arrange_news() }
+        .Sort { by } => { a.news.sort = by; ownplayer.store.set_setting(NEWS_SORT, by.key())?; a.arrange_news() }
+        .Kind { to } => { a.news.kind = to; a.news.all = false; a.arrange_news() }
+        .Tiles { on } => { a.news.tiles = on; ownplayer.store.set_setting(NEWS_VIEW, if on { "tiles" } else { "list" })? }
         .All { on } => a.news.all = on
     }
 }
@@ -132,21 +159,26 @@ fn App.tend_news(mut a: App) needs { sql.Db } fails { sql.Error } {
     let artists: Vec<ownplayer.online.news.Wanted> = []
     let seen: Set<str> = Set.new()
     let due: u64 = 0
+    // Whoever is new in the library may have had something on the list weeks ago.
+    let heard = ownplayer.online.store.missed("news.heard", a.now)?
     let new = false
     for g in a.artists {
         let .Some(x) = a.lead(g.title) else { continue }
         if !seen.insert(x.id.clone()) { continue }
         let ask = !asked.contains(x.id)
         let deezer = (try on_deezer.get(x.id)).ok()
-        if ask { due += 1; new = new || deezer is .None }
+        if ask { due += 1 }
+        new = new || !heard.contains(x.id)
         artists.push(ownplayer.online.news.Wanted { artist: x, ask, works: a.works_of(g), deezer })
     }
-    if due == 0 && lists.contains("lately") { return }
-    a.news.whole = new || !lists.contains("whole")
+    let list: ownplayer.online.news.Reading = if new || !lists.contains("whole") { .Whole } else if !lists.contains("lately") { .Lately } else { .Nothing }
+    if due == 0 && list is .Nothing { return }
+    a.news.whole = list is .Whole
     a.news.checking = true
     a.news.asked = 0
-    a.news.of = due
-    a.news.jobs.push(.Check { artists, known, today: ownplayer.online.news.day_of(a.now), whole: a.news.whole })
+    a.news.of = std.num.min(due, AN_HOUR)
+    if a.news.whole { a.news.hearing = [w.artist.id.clone() for w in artists] }
+    a.news.jobs.push(.Check { artists, known, today: ownplayer.online.news.day_of(a.now), list, most: AN_HOUR })
 }
 
 /// Keeps what the worker found.
@@ -164,12 +196,12 @@ fn App.hear_news(mut a: App, move found: ownplayer.online.news.Found) needs { sq
         .Artist { id, items } => {
             a.news.asked += 1
             a.keep_news(items, now)?
-            ownplayer.online.store.leave("news", id, now + DAILY_S)?
+            ownplayer.online.store.leave("news", id, now + WEEKLY_S)?
         }
         .List { items, sure } => {
             a.keep_news(items, now)?
             ownplayer.online.store.leave("news.list", "lately", now + (if sure { DAILY_S } else { UNSURE_S }))?
-            if a.news.whole { ownplayer.online.store.leave("news.list", "whole", now + (if sure { WEEKLY_S } else { UNSURE_S }))? }
+            if a.news.whole { ownplayer.online.store.leave("news.list", "whole", now + (if sure { WEEKLY_S } else { DAILY_S }))?; for id in std.mem.take(mut a.news.hearing) { ownplayer.online.store.leave("news.heard", id, now + YEAR_S)? } }
         }
         .Cover { key, picture } => match picture {
             .Some(p) => {
@@ -262,6 +294,7 @@ fn App.lay_news(mut a: App) {
     a.show_stored([ownplayer.online.news.cover_key(c.item.release.key) for c in coming])
     a.news.out = move out
     a.news.coming = move coming
+    a.arrange_news()
     a.news.unseen = unseen
 }
 
@@ -280,4 +313,54 @@ priv fn App.has_released(a: App, artist: u64, r: ownplayer.online.profile.Releas
     }
     if r.kind == "Single" { for i in a.artists[artist].songs { if ownplayer.online.discography.title_key(a.tracks[i].title) == title { return (.Some(i), a.tracks[i].year > 0 && a.tracks[i].year < year) } } }
     (.None, false)
+}
+
+/// Every order, as the menu lists them.
+const NEWS_SORTS: [NewsSort; 5] = [.Date, .Played, .Artist, .Title, .Kind]
+
+priv fn NewsSort.key(s: NewsSort) -> str { match s { .Date => "date", .Played => "played", .Artist => "artist", .Title => "title", .Kind => "kind" } }
+
+/// What is coming starts with what comes next.
+fn NewsSort.label(s: NewsSort, part: NewsPart) -> str {
+    match s { .Date => if part is .Out { "Newest first" } else { "Soonest first" }, .Played => "Artists you play most", .Artist => "Artist", .Title => "Title", .Kind => "Type" }
+}
+
+const NEWS_KINDS: [NewsKind; 5] = [.All, .Album, .Ep, .Single, .Rest]
+
+fn NewsKind.label(k: NewsKind) -> str { match k { .All => "All", .Album => "Albums", .Ep => "EPs", .Single => "Singles", .Rest => "Live and more" } }
+
+fn NewsCard.kind(c: NewsCard) -> NewsKind { match c.item.release.kind { "Album" => .Album, "EP" => .Ep, "Single" => .Single, _ => .Rest } }
+
+fn App.news_cards(a: App) -> view Vec<NewsCard> { if a.news.part is .Out { a.news.out } else { a.news.coming } }
+
+/// How many of the cards are of a kind.
+fn App.count_news(a: App, k: NewsKind) -> u64 {
+    let n: u64 = 0
+    for c in a.news_cards() { if k is .All || c.kind() == k { n += 1 } }
+    n
+}
+
+/// Which cards show, and in what order. Cards are in order of their day to begin with, and equal ones keep it.
+fn App.arrange_news(mut a: App) {
+    let out: Vec<u64> = []
+    // What each card is put in order by: a number that goes first when it is high, and a text.
+    let by: Vec<(u64, str)> = []
+    let played: Map<u64, u64> = Map.new()
+    let cards: view Vec<NewsCard> = a.news_cards()
+    for i in 0..cards.len() {
+        let c: view NewsCard = cards[i]
+        by.push(match a.news.sort {
+            .Date => (0, "")
+            .Artist => (0, std.text.lower(a.artists[c.artist].title))
+            .Title => (0, std.text.lower(c.item.release.title))
+            .Kind => (match c.kind() { .Album => 3, .Ep => 2, .Single => 1, _ => 0 }, "")
+            .Played => {
+                if !played.contains(c.artist) { let n: u64 = 0; for s in a.artists[c.artist].songs { n += a.tracks[s].play_count }; let _ = played.insert(c.artist, n) }
+                ((try played.get(c.artist)).ok() ?? 0, std.text.lower(a.artists[c.artist].title))
+            }
+        })
+        if a.news.kind is .All || c.kind() == a.news.kind { out.push(i) }
+    }
+    out.sort_by(|x: u64, y: u64| -> Ordering { match by[y].0.cmp(by[x].0) { .Equal => match by[x].1.cmp(by[y].1) { .Equal => x.cmp(y), o => o }, o => o } })
+    a.news.shown = move out
 }

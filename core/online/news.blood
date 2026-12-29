@@ -1,6 +1,6 @@
-/// New and coming releases by the artists in the library. Deezer is asked about each artist. ListenBrainz has a list
-/// of what everyone releases, also of what is still to come, which is gone through here, so that nobody is told who
-/// is in the library.
+/// New and coming releases by the artists in the library. ListenBrainz has a list of what everyone
+/// releases, also of what is still to come, which is gone through here, so that nobody is told who is in the library.
+/// Small artists can be missing there, so Deezer is asked about each artist too, a few at a time.
 namespace ownplayer.online.news
 
 pub const SCHEMA: str = """
@@ -34,9 +34,14 @@ pub struct Wanted {
 @derive(Eq, Show)
 pub struct Sleeve { pub key: str, pub album: ownplayer.online.albums.Album, pub known: str }
 
+/// How much of the list is to be read: nothing, the last weeks, or all that is still news. What comes is always read.
+@derive(Copy, Eq, Show)
+pub enum Reading { Nothing, Lately, Whole }
+
 pub enum Job {
-    /// Looks for releases since `DAYS` before `today`. The list is read as far back only when `whole`.
-    Check { artists: Vec<Wanted>, known: Vec<ownplayer.online.ids.Known>, today: u64, whole: bool }
+    /// Looks for releases since `DAYS` before `today`, on the list if it is to be read, and at Deezer for `most` of the
+    /// artists.
+    Check { artists: Vec<Wanted>, known: Vec<ownplayer.online.ids.Known>, today: u64, list: Reading, most: u64 }
     Covers { all: Vec<Sleeve> }
     /// Only makes the worker leave what it is doing, as every job does.
     Halt
@@ -79,7 +84,7 @@ priv fn work(jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worke
                 }
                 tell(news, .Rested)
             }
-            .Check { artists, known, today, whole } => { let reached = check(artists, known, today, whole, jobs, news); tell(news, .Ended { reached }) }
+            .Check { artists, known, today, list, most } => { let reached = check(artists, known, today, list, most, jobs, news); tell(news, .Ended { reached }) }
         }
     }
 }
@@ -87,21 +92,33 @@ priv fn work(jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worke
 priv fn is_wanted_elsewhere(jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) -> bool { jobs.len() > 0 || jobs.is_closed() || news.is_closed() }
 
 /// Artists in a row that couldn't be asked about before the rest is left for another time.
-const PATIENCE: u64 = 5
+const PATIENCE: u64 = 2
 
-priv fn check(artists: [Wanted], known: [ownplayer.online.ids.Known], today: u64, whole: bool, jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) -> bool needs { std.sys.Clock, ownplayer.online.web.Web } {
+priv fn check(artists: [Wanted], known: [ownplayer.online.ids.Known], today: u64, list: Reading, most: u64, jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) -> bool needs { std.sys.Clock, ownplayer.online.web.Web } {
     let since = date_of(today - DAYS)
     let reached = false
+    let hits: Vec<Hit> = []
+    let all_known = true
+    let read = false
+    for s in (if list is .Nothing { [] } else { spans(today, list is .Whole) }) {
+        if is_wanted_elsewhere(jobs, news) { return reached }
+        // A part that doesn't come leaves the others, and all of it is read again before long.
+        match try read_list(s, artists, known) { .Ok(some) => { read = true; reached = true; for h in some { hits.push(h.clone()) } }, .Err(_) => all_known = false }
+    }
     let failed: u64 = 0
+    // Those with something on the list go first, so that Deezer is asked little and to some purpose.
+    let turn: Vec<u64> = []
+    for h in hits { if artists[h.at].ask && !turn.contains(h.at) { turn.push(h.at) } }
+    for i in 0..artists.len() { if turn.len() >= most { break }; if artists[i].ask && !turn.contains(i) { turn.push(i) } }
+    turn.truncate(most)
     // What each artist has on Deezer by now, by title, so that the list only adds to it.
     let had: Vec<Set<str>> = [Set.new() for _ in artists]
     // What Deezer has no picture of yet, which is often so before the day.
     let bare: Vec<Item> = []
-    for i in 0..artists.len() {
+    for i in turn {
         if failed >= PATIENCE { break }
         if is_wanted_elsewhere(jobs, news) { return reached }
         let w: view Wanted = artists[i]
-        if !w.ask { continue }
         match try from_deezer(w) {
             .Ok(m) => {
                 reached = true
@@ -114,14 +131,6 @@ priv fn check(artists: [Wanted], known: [ownplayer.online.ids.Known], today: u64
             }
             .Err(_) => failed += 1
         }
-    }
-    let hits: Vec<Hit> = []
-    let all_known = true
-    let read = false
-    for s in spans(today, whole) {
-        if is_wanted_elsewhere(jobs, news) { return reached }
-        // A part that doesn't come leaves the others, and all of it is read again before long.
-        match try read_list(s, artists, known) { .Ok(some) => { read = true; for h in some { hits.push(h.clone()) } }, .Err(_) => all_known = false }
     }
     if !read { return reached }
     let sure: Vec<Item> = []

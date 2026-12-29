@@ -1,5 +1,3 @@
-[![BloodPkg](https://bloodpkg.org/badge/seba2390/ownplayer.svg)](https://bloodpkg.org/pkg/seba2390/ownplayer/)
-
 <p align="center">
   <img src="package/icon.png" width="128" alt="OwnPlayer logo">
 </p>
@@ -15,6 +13,7 @@
   <a href="https://github.com/seba2390/OwnPlayer/actions/workflows/ci.yml"><img src="https://github.com/seba2390/OwnPlayer/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/seba2390/OwnPlayer/releases"><img src="https://img.shields.io/github/v/release/seba2390/OwnPlayer" alt="Release"></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue" alt="License"></a>
+  <a href="https://bloodpkg.org/pkg/seba2390/ownplayer/"><img src="https://bloodpkg.org/badge/seba2390/ownplayer.svg" alt="BloodPkg"></a>
 </p>
 
 <picture>

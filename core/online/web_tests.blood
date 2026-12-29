@@ -137,3 +137,10 @@ test "the sources with a limit a minute are never asked more often" {
         assert within <= (if host == "itunes.apple.com" { 20u64 } else { 30 })
     }
 }
+
+test "Apple's refusal closes it at once, so that others are asked" {
+    provide { std.sys.Clock.Fixed, std.tasks.PoolTasks, Web.Canned([("https://itunes.apple.com/", 403, "")]) } { provide { Web.Paced } {
+        assert Web.get(Ask { url: "https://itunes.apple.com/a" })?.status == 403
+        assert (try Web.get(Ask { url: "https://itunes.apple.com/b" })) is .Err(_)
+    } }
+}

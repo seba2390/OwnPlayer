@@ -100,6 +100,9 @@ const CLOSED_MOST_NS: u64 = 240_000_000_000
 const BUSY_S: u64 = 2
 const BUSY_MOST_S: u64 = 60
 
+/// Refuses for a while after too many questions, and then others are asked instead.
+const APPLE: str = "itunes.apple.com"
+
 /// How often a source may be asked. `at_once` requests may come `apart_ms` after each other when it was left
 /// alone for a while, and the rest `gap_ms`.
 priv struct Pace { name: str, gap_ms: u64, at_once: u64 = 0, apart_ms: u64 = 0 }
@@ -114,10 +117,10 @@ priv fn pace_of(host: str) -> Pace {
     // LRCLIB allows some 90 requests a minute, and asks for 200 ms between two.
     if host == "lrclib.net" { return Pace { name: host.clone(), gap_ms: 750, at_once: 8, apart_ms: 200 } }
     // Apple allows some 20 a minute.
-    if host == "itunes.apple.com" { return Pace { name: host.clone(), gap_ms: 4_000, at_once: 5, apart_ms: 200 } }
+    if host == APPLE { return Pace { name: host.clone(), gap_ms: 4_000, at_once: 5, apart_ms: 200 } }
     // TheAudioDB allows 30 a minute, and turns everything away for a minute after that.
     if host == "www.theaudiodb.com" { return Pace { name: host.clone(), gap_ms: 2_500, at_once: 6, apart_ms: 100 } }
-    Pace { name: host.clone(), gap_ms: match host { "musicbrainz.org" => 1_100, "api.discogs.com" => 2_500, "api.deezer.com" => 120, "music.163.com" => 100, "unison.betterlyrics.org" => 120, "upload.wikimedia.org" => 250, _ => 25 } }
+    Pace { name: host.clone(), gap_ms: match host { "musicbrainz.org" => 1_100, "api.discogs.com" => 2_500, "api.deezer.com" => 105, "music.163.com" => 100, "unison.betterlyrics.org" => 120, "upload.wikimedia.org" => 250, _ => 25 } }
 }
 
 /// Spaces out the requests to each host, and stops asking one that keeps failing.
@@ -143,7 +146,7 @@ pub layer Web.Paced: Web needs { Web, std.sys.Clock, std.tasks.Tasks } {
         if !rests(start - now) || is_dropped() { fail Unreachable { why: "stopped", gone: true } }
         let got = try Web.get(ask)
         if is_dropped() { fail Unreachable { why: "stopped", gone: true } }
-        let failures: u64 = match got { .Ok(a) => if is_trouble(a.status) { 1 } else { 0 }, .Err(e) => if e.late { SILENCE } else { 1 } }
+        let failures: u64 = match got { .Ok(a) => if host == APPLE && a.status == 403 { GIVE_UP_AFTER } else if is_trouble(a.status) { 1 } else { 0 }, .Err(e) => if e.late { SILENCE } else { 1 } }
         let wait = match got { .Ok(a) => if is_busy(a.status) { std.num.clamp(a.wait_s, BUSY_S, BUSY_MOST_S) } else { 0 }, .Err(_) => 0 }
         let then = std.sys.Clock.now()
         std.sync.Mutex.with(lanes) { mut all: Vec<Lane> => settle(mut all, pace, failures, wait, then) }

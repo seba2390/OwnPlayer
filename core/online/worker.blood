@@ -45,7 +45,7 @@ pub struct AlbumJob {
     pub path: str = ""
     /// Whether the genre is wanted too. A year alone takes far fewer questions.
     pub genre: bool = true
-    /// Its songs, when it is to be checked that their years are those they first came out in.
+    /// Its songs whose years are to be those they first came out in.
     pub songs: Vec<ownplayer.online.first.Song> = []
 }
 
@@ -54,6 +54,9 @@ pub struct SongJob { pub id: str, pub path: str, pub song: ownplayer.online.lyri
 /// One trip through the library. A step with nothing to do is left out.
 pub struct Pass {
     pub facts: Vec<AlbumJob> = []
+    /// Albums whose first years are looked up once the steps are done. That goes unseen, as only MusicBrainz knows
+    /// them, which is often busy.
+    pub dates: Vec<AlbumJob> = []
     pub photos: Vec<ownplayer.online.artists.Artist> = []
     pub bios: Vec<ownplayer.online.artists.Artist> = []
     pub covers: Vec<AlbumJob> = []
@@ -89,9 +92,12 @@ pub enum Got<T> { Found { it: T }, Nothing, Unasked }
 pub enum Found {
     /// `own` words came with the file. `partly` means that better ones may be found another day.
     Lyrics { id: str, words: Got<ownplayer.online.lyrics.Words>, own: bool, partly: bool }
-    /// `years` are the right ones for songs whose files have others, by their ids, and `checked` says whether
-    /// they could be looked up.
-    Facts { key: str, ids: Vec<str>, facts: Got<ownplayer.online.albums.Facts>, years: Vec<(str, u64)>, checked: bool }
+    Facts { key: str, ids: Vec<str>, facts: Got<ownplayer.online.albums.Facts> }
+    /// An album whose first year was looked up. `years` are the right ones for songs whose files have others, by
+    /// their ids.
+    Dated { key: str, years: Vec<(str, u64)> }
+    /// The albums of one pass are dated, or as many as could be. `right` says whether any song has a new year.
+    DatesEnded { right: bool }
     /// What is wrong with a song's title or artist.
     Fixed { id: str, fixes: Got<Vec<ownplayer.online.fixes.Fix>> }
     /// `Nothing` is also the answer for an album whose files have a cover.
@@ -217,10 +223,10 @@ const PROFILES: u64 = 10
 const PATIENCE: u64 = 18
 
 /// The orders a pass got, as every one of its look-ups sees them: a bit for each step to skip, and one for
-/// stopping. Beside them, how many look-ups failed in a row in each lane, and how often MusicBrainz stayed silent.
-priv struct Halt { bits: std.sync.Atomic<u64>, albums: std.sync.Atomic<u64>, artists: std.sync.Atomic<u64>, songs: std.sync.Atomic<u64>, silent: std.sync.Atomic<u64> }
+/// stopping. Beside them, how many look-ups failed in a row in each lane.
+priv struct Halt { bits: std.sync.Atomic<u64>, albums: std.sync.Atomic<u64>, artists: std.sync.Atomic<u64>, songs: std.sync.Atomic<u64> }
 
-priv fn Halt.new() -> Halt { Halt { bits: std.sync.Atomic.new<u64>(0), albums: std.sync.Atomic.new<u64>(0), artists: std.sync.Atomic.new<u64>(0), songs: std.sync.Atomic.new<u64>(0), silent: std.sync.Atomic.new<u64>(0) } }
+priv fn Halt.new() -> Halt { Halt { bits: std.sync.Atomic.new<u64>(0), albums: std.sync.Atomic.new<u64>(0), artists: std.sync.Atomic.new<u64>(0), songs: std.sync.Atomic.new<u64>(0) } }
 
 priv fn Halt.failed(h: Halt, s: Step) -> u64 {
     match s.lane() { 0 => std.sync.Atomic.load(h.albums, .SeqCst), 1 => std.sync.Atomic.load(h.artists, .SeqCst), _ => std.sync.Atomic.load(h.songs, .SeqCst) }
@@ -278,22 +284,35 @@ priv fn Halt.listen(h: Halt, orders: std.sync.Channel<Order>) {
 
 /// Runs until `jobs` closes.
 pub fn library(jobs: std.sync.Channel<Pass>, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ownplayer.online.web.Web } {
-    loop {
-        let .Ok(p) = try jobs.recv() else { return }
-        // Orders given to a pass that had already ended mean nothing to this one.
-        while orders.try_recv() is .Ok(_) {}
-        run(p, orders, news)
-        tell(news, .Ended)
+    let later = std.sync.Channel.new<Vec<AlbumJob>>(0)
+    scope {
+        let dating = fork { provide { ownplayer.online.web.Web.Idle } { date_all(later, news) } }
+        loop {
+            let .Ok(p) = try jobs.recv() else { break }
+            // Orders given to a pass that had already ended mean nothing to this one.
+            while orders.try_recv() is .Ok(_) {}
+            // One may be there for its dates alone, and nobody sees that.
+            let shown = !p.steps().is_empty() || p.dates.is_empty()
+            let whole = !shown || run(p, orders, news)
+            // Every pass that has any gets an end to its dates, also one that was stopped.
+            if !p.dates.is_empty() { let _ = later.send(if whole { p.dates.clone() } else { [] }) }
+            if shown { tell(news, .Ended) }
+        }
+        later.close()
+        std.tasks.Task.join_ok(move dating)
     }
+    std.sync.Channel.release(move later)
 }
 
-priv fn run(p: Pass, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ownplayer.online.web.Web } {
+/// Runs a pass, and says whether it came to its end without being stopped.
+priv fn run(p: Pass, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) -> bool needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ownplayer.online.web.Web } {
     let halt = Halt.new()
     // Orders given already count for every lane, whichever starts first.
     halt.hear(orders)
-    if halt.stopped() { return }
+    if halt.stopped() { return false }
     // Whichever ends first cancels the other. A cancelled look-up doesn't wait for its site any more.
     race { look_up_all(p, halt, orders, news), halt.listen(orders) }
+    !halt.stopped()
 }
 
 priv fn look_up_all(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ownplayer.online.web.Web } {
@@ -309,36 +328,19 @@ priv fn look_up_all(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, news: 
 priv fn look_up_albums(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ownplayer.online.web.Web } {
     // What says when an album came out mostly says where its cover is too.
     let seen: std.sync.Mutex<Map<str, Vec<str>>> = std.sync.Mutex.new<Map<str, Vec<str>>>(Map.new())
-    let handfuls = (p.facts.len() + ownplayer.online.first.ALBUMS - 1) / ownplayer.online.first.ALBUMS
-    step(.Facts, handfuls, p.facts.len(), TOGETHER, halt, orders, news) { n =>
-        let from = n * ownplayer.online.first.ALBUMS
-        let some = p.facts[from..std.num.min(from + ownplayer.online.first.ALBUMS, p.facts.len())]
-        let first = read_firsts(some, halt, orders, news)
-        for j in some {
-            if !halt.begin(.Facts, j.key, j.album.name, orders, news) { return }
-            let since = (try first.albums.get(j.key)).ok() ?? 0
-            let checked = first.asked.contains(j.key)
-            let years: Vec<(str, u64)> = []
-            for song in j.songs {
-                let year = if since > 0 { since } else { (try first.songs.get(song.id)).ok() ?? 0 }
-                if ownplayer.online.first.corrects(song.year, year) { years.push((song.id.clone(), year)) }
+    step(.Facts, p.facts.len(), p.facts.len(), TOGETHER, halt, orders, news) { i =>
+        let j = p.facts[i].clone()
+        if !halt.begin(.Facts, j.key, j.album.name, orders, news) { return }
+        let r: Got<ownplayer.online.albums.Facts> = match try ownplayer.online.albums.facts(j.album, j.genre) {
+            .Ok(f) => {
+                std.sync.Mutex.with(seen) { mut all: Map<str, Vec<str>> => let _ = all.insert(j.key.clone(), f.covers.clone()) }
+                if f.genre.is_empty() && f.year == 0 { .Nothing } else { .Found { it: f } }
             }
-            // Many bands have an album named after them, so another band's may answer.
-            if ownplayer.online.text.key(j.album.name) == ownplayer.online.text.key(j.album.artist) { years = [y.clone() for y in years if j.songs.any({ s => s.id == y.0 && s.year == 0 })] }
-            // Without ids, only the years were to be checked.
-            let r: Got<ownplayer.online.albums.Facts> = if j.ids.is_empty() { if checked { .Nothing } else { .Unasked } } else if since > 0 && !j.genre { .Found { it: ownplayer.online.albums.Facts { year: since } } } else {
-                match try ownplayer.online.albums.facts(j.album, since) {
-                    .Ok(f) => {
-                        std.sync.Mutex.with(seen) { mut all: Map<str, Vec<str>> => let _ = all.insert(j.key.clone(), f.covers.clone()) }
-                        if f.genre.is_empty() && f.year == 0 { .Nothing } else { .Found { it: f } }
-                    }
-                    .Err(_) => .Unasked
-                }
-            }
-            let bad = is_unasked(r)
-            halt.tell(news, .Facts { key: j.key.clone(), ids: j.ids.clone(), facts: r, years, checked })
-            halt.over(.Facts, j.key, !bad, news)
+            .Err(_) => .Unasked
         }
+        let bad = is_unasked(r)
+        halt.tell(news, .Facts { key: j.key.clone(), ids: j.ids.clone(), facts: r })
+        halt.over(.Facts, j.key, !bad, news)
     }
     step(.Covers, p.covers.len(), p.covers.len(), TOGETHER, halt, orders, news) { i =>
         let j = p.covers[i].clone()
@@ -365,58 +367,93 @@ priv fn look_up_albums(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, new
     }
 }
 
+// The years that albums and songs first came out in
+
+/// Dates the albums of one pass after another, until `jobs` closes. Nobody waits for it.
+priv fn date_all(jobs: std.sync.Channel<Vec<AlbumJob>>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Clock, ownplayer.online.web.Web } {
+    // A pass that starts before these are done brings them along again.
+    let done: Set<str> = Set.new()
+    loop {
+        let .Ok(all) = try jobs.recv() else { return }
+        let right = date([j.clone() for j in all if !done.contains(j.key)], news, mut done)
+        tell(news, .DatesEnded { right })
+    }
+}
+
+/// Tells the first years of `jobs`, and whether any was new. What MusicBrainz can't be asked about is left for the
+/// next pass.
+priv fn date(jobs: [AlbumJob], news: std.sync.Channel<ownplayer.worker.News>, mut done: Set<str>) -> bool needs { std.sys.Clock, ownplayer.online.web.Web } {
+    let right = false
+    let silent: u64 = 0
+    let at: u64 = 0
+    while at < jobs.len() && silent < SILENT && !news.is_closed() {
+        let some = jobs[at..std.num.min(at + ownplayer.online.first.ALBUMS, jobs.len())]
+        at += some.len()
+        let first = read_firsts(some, news, mut silent)
+        for j in some {
+            if !first.asked.contains(j.key) { continue }
+            let since = (try first.albums.get(j.key)).ok() ?? 0
+            let years: Vec<(str, u64)> = []
+            for song in j.songs {
+                let year = if since > 0 { since } else { (try first.songs.get(song.id)).ok() ?? 0 }
+                if ownplayer.online.first.corrects(song.year, year) { years.push((song.id.clone(), year)) }
+            }
+            right = right || !years.is_empty()
+            let _ = done.insert(j.key.clone())
+            tell(news, .Dated { key: j.key.clone(), years })
+        }
+    }
+    right
+}
+
 /// The years in which albums, by their keys, and the songs of compilations, by their ids, first came out.
 /// `asked` are the albums that were looked up completely.
 priv struct Firsts { albums: Map<str, u64>, songs: Map<str, u64>, asked: Set<str> }
 
 /// Asks MusicBrainz about a handful of albums, and then about the songs of those that it doesn't know or that
-/// collect older songs. What it can't be asked about is left for the next pass.
-priv fn read_firsts(jobs: [AlbumJob], halt: Halt, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) -> Firsts needs { std.sys.Clock, ownplayer.online.web.Web } {
+/// collect older songs.
+priv fn read_firsts(jobs: [AlbumJob], news: std.sync.Channel<ownplayer.worker.News>, mut silent: u64) -> Firsts needs { std.sys.Clock, ownplayer.online.web.Web } {
     let out = Firsts { albums: Map.new(), songs: Map.new(), asked: Set.new() }
-    if jobs.is_empty() || halt.failed(.Facts) >= PATIENCE || !halt.lets(.Facts, orders, news) { return out }
     let these: Vec<ownplayer.online.albums.Album> = [j.album.clone() for j in jobs]
-    halt.tell(news, .Begun { step: .Facts, id: "", name: these[0].name.clone() })
-    let known: Option<Vec<ownplayer.online.first.Album>> = patiently(halt, orders, news) { => (try ownplayer.online.first.albums(these)).ok() }
-    if known is .Some(found) {
-        // The album of each song that has to be asked about by itself.
-        let loose: Vec<ownplayer.online.first.Song> = []
-        let from: Vec<str> = []
-        for i in 0..found.len() {
-            let _ = out.asked.insert(jobs[i].key.clone())
-            if found[i].year > 0 && !found[i].compiled { let _ = out.albums.insert(jobs[i].key.clone(), found[i].year); continue }
-            for s in jobs[i].songs { loose.push(s.clone()); from.push(jobs[i].key.clone()) }
-        }
-        let at: u64 = 0
-        while at < loose.len() {
-            let end = std.num.min(at + ownplayer.online.first.SONGS, loose.len())
-            let some: Vec<ownplayer.online.first.Song> = [s.clone() for s in loose[at..end]]
-            let years: Option<Vec<u64>> = if halt.lets(.Facts, orders, news) { patiently(halt, orders, news) { => (try ownplayer.online.first.songs(some)).ok() } } else { .None }
-            for i in at..end { if years is .Some(all) { if all[i - at] > 0 { let _ = out.songs.insert(loose[i].id.clone(), all[i - at]) } } else { let _ = out.asked.remove(from[i]) } }
-            at = end
-        }
+    let known: Option<Vec<ownplayer.online.first.Album>> = patiently(news, mut silent) { => (try ownplayer.online.first.albums(these)).ok() }
+    let .Some(found) = known else { return out }
+    // The album of each song that has to be asked about by itself.
+    let loose: Vec<ownplayer.online.first.Song> = []
+    let from: Vec<str> = []
+    for i in 0..found.len() {
+        let _ = out.asked.insert(jobs[i].key.clone())
+        if found[i].year > 0 && !found[i].compiled { let _ = out.albums.insert(jobs[i].key.clone(), found[i].year); continue }
+        for s in jobs[i].songs { loose.push(s.clone()); from.push(jobs[i].key.clone()) }
     }
-    halt.tell(news, .Over { step: .Facts, id: "" })
+    let at: u64 = 0
+    while at < loose.len() {
+        let end = std.num.min(at + ownplayer.online.first.SONGS, loose.len())
+        let some: Vec<ownplayer.online.first.Song> = [s.clone() for s in loose[at..end]]
+        let years: Option<Vec<u64>> = patiently(news, mut silent) { => (try ownplayer.online.first.songs(some)).ok() }
+        for i in at..end { if years is .Some(all) { if all[i - at] > 0 { let _ = out.songs.insert(loose[i].id.clone(), all[i - at]) } } else { let _ = out.asked.remove(from[i]) } }
+        at = end
+    }
     out
 }
 
 /// How long to wait for MusicBrainz when it is busy, in seconds. `web` leaves a source alone for a minute when it
 /// keeps failing.
 const REST_S: [u64; 2] = [15, 65]
-/// Once it stayed silent this often, nobody waits for it any more.
+/// Once it stayed silent this often, the rest is left for another day.
 const SILENT: u64 = 3
 
 /// Asks until there is an answer, with a rest in between.
-priv fn patiently<T>(halt: Halt, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>, ask: () -> Option<T>) -> Option<T> needs { std.sys.Clock, ownplayer.online.web.Web } {
+priv fn patiently<T>(news: std.sync.Channel<ownplayer.worker.News>, mut silent: u64, ask: () -> Option<T>) -> Option<T> needs { std.sys.Clock, ownplayer.online.web.Web } {
+    if silent >= SILENT { return .None }
     for rest in REST_S {
-        if ask() is .Some(it) { return .Some(it) }
-        if std.sync.Atomic.load(halt.silent, .SeqCst) >= SILENT { return .None }
+        if ask() is .Some(it) { silent = 0; return .Some(it) }
         for _ in 0..rest {
-            if !halt.lets(.Facts, orders, news) { return .None }
+            if news.is_closed() { return .None }
             std.sys.Clock.sleep(std.time.millis(1_000))
         }
     }
     let last = ask()
-    if last is .None { let _ = std.sync.Atomic.fetch_add(halt.silent, 1, .SeqCst) }
+    if last is .None { silent += 1 } else { silent = 0 }
     last
 }
 

@@ -144,7 +144,7 @@ fn window(o: Options, home: str) -> u8 needs {
         beside_timing(mut app, decode, scan, news, quick, passes, orders, hear, arrange, wanted, made)
         // A worker in the middle of a long file would hold the program open for up to its time limit.
         // Every change is already committed, so leave it behind.
-        if app.is_busy() { ownplayer.output.AudioOut.close(); std.sys.Process.exit(0) }
+        if app.is_busy() || app.online.dating > 0 { ownplayer.output.AudioOut.close(); std.sys.Process.exit(0) }
         decode.close()
         scan.close()
         quick.close()

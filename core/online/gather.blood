@@ -26,18 +26,6 @@ pub fn photo(a: ownplayer.online.artists.Artist, known: str) -> Option<Photo> ne
     // TheAudioDB allows fewer questions.
     let db = hear(mut trouble, try ownplayer.online.audiodb.find(a.lookups), .None)
     if db is .Some(d) { if let_in(mut trouble, d.picture) is .Some(p) { return .Some(p) } }
-    let mbid = hear(mut trouble, try ownplayer.online.musicbrainz.find(a.lookups), "")
-    if !mbid.is_empty() {
-        match try ownplayer.online.musicbrainz.artist(mbid) {
-            .Ok(found) => if !found.wikidata.is_empty() {
-                match try ownplayer.online.wikidata.artist(found.wikidata) {
-                    .Ok(w) => if let_in(mut trouble, w.picture) is .Some(p) { return .Some(p) }
-                    .Err(e) => trouble = .Some(e)
-                }
-            }
-            .Err(e) => trouble = .Some(e)
-        }
-    }
     if trouble is .Some(e) { fail e }
     .None
 }

@@ -16,7 +16,7 @@ test "the right album is picked over the first one" {
  {"artistName":"Radiohead","collectionName":"OK Computer","primaryGenreName":"alternative","releaseDate":"1997-05-21T07:00:00Z","artworkUrl100":"https://a.org/100x100bb.jpg"}]}
 """
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([(ITUNES, 200, page), ("https://a.org/1200x1200bb.jpg", 200, ownplayer.online.web.sample_picture())]) } {
-        assert bare(move facts(ok(), 0)?) == Facts { genre: "Alternative", year: 1997 }
+        assert bare(move facts(ok(), true)?) == Facts { genre: "Alternative", year: 1997 }
         assert cover(ok(), [])?.is_some()
     }
 }
@@ -28,7 +28,7 @@ test "a second source fills in what the first leaves out, and its cover steps in
         (AUDIODB, 200, "{\"album\":[{\"strArtist\":\"Radiohead\",\"strAlbum\":\"OK Computer\",\"intYearReleased\":\"1998\",\"strGenre\":\"Alternative Rock\",\"strAlbumThumb\":\"https://r2.org/a.jpg\"}]}")
         ("https://r2.org/a.jpg", 200, ownplayer.online.web.sample_picture())
     ]) } {
-        assert bare(move facts(ok(), 0)?) == Facts { genre: "Alternative Rock", year: 1997 }
+        assert bare(move facts(ok(), true)?) == Facts { genre: "Alternative Rock", year: 1997 }
         let .Some(c) = cover(ok(), [])? else { assert false; return }
         assert c.url == "https://r2.org/a.jpg"
     }
@@ -38,10 +38,14 @@ test "someone else's album is no match, and silence isn't an answer" {
     provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([
         (ITUNES, 200, "{\"results\":[{\"artistName\":\"Muse\",\"collectionName\":\"Absolution\"}]}"), (DEEZER, 200, "{}"), (AUDIODB, 200, "{\"album\":null}")
     ]) } {
-        assert bare(move facts(ok(), 0)?) == Facts {}
+        assert bare(move facts(ok(), true)?) == Facts {}
         assert cover(ok(), [])? is .None
     }
-    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([]) } { assert (try facts(ok(), 0)) is .Err(_) }
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([]) } { assert (try facts(ok(), true)) is .Err(_) }
+    // Only the year was wanted, so nobody else is asked. With the genre missing too, the others would have been.
+    provide { std.sys.Clock.Fixed, ownplayer.online.web.Web.Canned([(ITUNES, 200, "{\"results\":[{\"artistName\":\"Radiohead\",\"collectionName\":\"OK Computer\",\"releaseDate\":\"1997\"}]}"), (DEEZER, 200, "{\"data\":[]}")]) } {
+        assert facts(ok(), false)? == Facts { year: 1997 } && facts(ok(), true)? == Facts { year: 1997, partly: true }
+    }
 }
 
 test "a cover that was only refused doesn't count as missing" {

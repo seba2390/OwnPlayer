@@ -66,7 +66,8 @@ test "finds fill only what is missing, and count as filled in" {
         defer r.close()
         r.send(.Show { page: .Info })
         assert r.app.online.form.missing == [0u64, 3, 3, 3, 3, 3] && r.app.online.form.rows.len() == 3
-        hear(mut r, .Facts { key: "k", ids: [at("Aspen")], facts: .Found { it: ownplayer.online.albums.Facts { genre: "Jazz", year: 1961 } }, years: [(at("Aspen"), 1959)], checked: true })
+        hear(mut r, .Facts { key: "k", ids: [at("Aspen")], facts: .Found { it: ownplayer.online.albums.Facts { genre: "Jazz", year: 1961 } } })
+        hear(mut r, .Dated { key: "k", years: [(at("Aspen"), 1959)] })
         hear(mut r, .StepEnded { step: .Facts, skipped: false, lost: false })
         hear(mut r, .Lyrics { id: at("Aspen"), words: .Found { it: ownplayer.online.lyrics.Words { plain: "La" } }, own: false, partly: false })
         // The album is a compilation, so the song is older.
@@ -152,7 +153,10 @@ test "a pass asks only for what is switched on and still missing" {
         hear(mut r, .StepEnded { step: .Bios, skipped: false, lost: false })
         hear(mut r, .Ended)
         assert !r.app.online.running && r.app.online.without_bio == 2 && r.app.online.steps[0].note == "Done"
+        r.app.scanning = .None
+        r.app.online.asking = .None
         r.app.online.start = []
+        r.app.online.running = false
         r.app.fill(.Missing)?
         assert r.app.online.start.is_empty()
         r.send(.Online { step: .Deeper })
@@ -323,14 +327,14 @@ test "a reissue's year gives way to the first one, once, and can be brought back
         r.send(.Tick)
         let jobs = [j.clone() for j in r.app.albums_to_date(true, true, 0)? if j.songs.any({ s => s.id == id })]
         assert jobs.len() == 1 && !jobs[0].ids.contains(id) && jobs[0].songs.any({ s => s.id == id && s.year == 2016 })
-        hear(mut r, .Facts { key: jobs[0].key.clone(), ids: [], facts: .Nothing, years: [(id.clone(), 1981)], checked: true })
+        hear(mut r, .Dated { key: jobs[0].key.clone(), years: [(id.clone(), 1981)] })
         r.app.lay_over()
         assert shown(r.app, id).year == 1981 && shown(r.app, id).genre == "Rock" && r.app.online.fixed.len() == 1
         for j in r.app.albums_to_date(false, true, 0)? { assert !j.songs.any({ s => s.id == id }) }
         r.send(.Online { step: .UndoFix { nth: 0 } })
         assert shown(r.app, id).year == 2016 && r.app.online.fixed.is_empty()
         // It isn't made again.
-        hear(mut r, .Facts { key: "k", ids: [], facts: .Nothing, years: [(id.clone(), 1981)], checked: true })
+        hear(mut r, .Dated { key: "k", years: [(id.clone(), 1981)] })
         r.app.lay_over()
         assert shown(r.app, id).year == 2016
     } }
@@ -354,5 +358,28 @@ test "a misspelled title is put right, unless the listener typed one or switches
         r.send(form_msg(.Type { field: .Title, text: "Mine" }))
         r.send(form_msg(.Save))
         assert shown(r.app, id).title == "Mine"
+    } }
+}
+
+test "first years are looked up unseen, and show when they are all there" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        let _ = r.news.send(.Tracks { tracks: [song_on("Late", "Fir")], pictured: [], done: 1, total: 1 })
+        r.send(.Tick)
+        r.app.online.chosen = true
+        for i in 0..SOURCES.len() { r.app.online.on[i] = SOURCES[i] is .Fixes }
+        for t in r.app.tracks { ownplayer.online.store.miss("checked", t.id, 0)? }
+        r.app.scanning = .None
+        r.app.online.asking = .None
+        r.app.online.start = []
+        r.app.online.running = false
+        r.app.fill(.Missing)?
+        // Nothing is left but the years, so no bar comes up.
+        assert !r.app.online.running && !r.app.has_strip() && r.app.online.dating == 1
+        assert r.app.online.start.len() == 1 && !r.app.online.start[0].dates.is_empty() && r.app.online.start[0].steps().is_empty()
+        hear(mut r, .Dated { key: "k", years: [(song_on("Late", "Fir").id, 1959)] })
+        hear(mut r, .DatesEnded { right: true })
+        assert r.app.online.dating == 0 && shown(r.app, song_on("Late", "Fir").id).year == 1959
     } }
 }

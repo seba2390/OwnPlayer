@@ -139,6 +139,8 @@ pub struct Online {
     pub running: bool = false
     /// An order the pass has yet to follow: the look-ups already under way finish first.
     pub leaving: Option<ownplayer.online.worker.Order> = .None
+    /// How many passes have albums whose first years are still being looked up, which goes unseen.
+    pub dating: u64 = 0
     /// Whether the worker is still ending a pass that was stopped. The next one starts when it is done.
     pub stopping: bool = false
     /// Artists without a biography that a deeper search may help. Asked about after a pass.
@@ -499,7 +501,10 @@ fn App.do_online(mut a: App, move step: OnlineStep) needs { sql.Db, std.sys.Cloc
 priv fn App.stop_pass(mut a: App) {
     if !a.online.running { return }
     // One that hasn't gone to the worker yet never will.
-    if a.online.start.is_empty() { a.online.orders = [.Stop]; a.online.stopping = true } else { a.online.start = [] }
+    if a.online.start.is_empty() { a.online.orders = [.Stop]; a.online.stopping = true } else {
+        for p in a.online.start { if !p.dates.is_empty() { a.online.dating = a.online.dating.saturating_sub(1) } }
+        a.online.start = []
+    }
     a.online.running = false
     a.online.leaving = .None
     a.online.doing = []
@@ -579,7 +584,14 @@ fn App.fill(mut a: App, what: Fill) needs { sql.Db, std.sys.Clock } fails { sql.
     p.keys = a.online.keys.clone()
     a.online.steps = [StepLine { step: s.0, total: s.1 } for s in p.steps()]
     a.online.told = false
-    if a.online.steps.is_empty() { a.online.wanted = false; a.filter(); return }
+    if !p.dates.is_empty() { a.online.dating += 1 }
+    if a.online.steps.is_empty() {
+        a.online.wanted = false
+        // Years are looked up without a word.
+        if !p.dates.is_empty() { a.online.start.push(p) }
+        a.filter()
+        return
+    }
     a.online.running = true
     a.online.doing = []
     a.online.leaving = .None
@@ -643,7 +655,12 @@ priv fn App.plan(a: App, want: [bool; 7], now: u64) -> ownplayer.online.worker.P
         if SOURCES[i] is .Facts { gaps = want[i] }
         if SOURCES[i] is .Fixes { check = want[i] }
     }
-    if gaps || check { p.facts = a.albums_to_date(gaps, check, now)? }
+    if gaps || check {
+        for j in a.albums_to_date(gaps, check, now)? {
+            if !j.songs.is_empty() { p.dates.push(j.clone()) }
+            if !j.ids.is_empty() { p.facts.push(j.clone()) }
+        }
+    }
     p
 }
 
@@ -715,10 +732,14 @@ fn App.hear_online(mut a: App, move item: ownplayer.online.worker.Found) needs {
     if a.online.running && !a.online.stopping && has_found(item) is .Some(which) { for i in 0..a.online.steps.len() { if a.online.steps[i].step == which { a.online.steps[i].found += 1 } } }
     match move item {
         .Lyrics { id, words, own, partly } => a.hear_lyrics(id, words, own, partly, now)?
-        .Facts { key, ids, facts, years, checked } => {
-            if checked && a.online.is_on(.Fixes) { ownplayer.online.store.miss("first", key, now)? }
+        .Facts { key, ids, facts } => a.hear_facts(key, ids, facts, now)?
+        .Dated { key, years } => {
+            if a.online.is_on(.Fixes) { ownplayer.online.store.miss("first", key, now)? }
             a.right_years(years)?
-            if !ids.is_empty() { a.hear_facts(key, ids, facts, now)? }
+        }
+        .DatesEnded { right } => {
+            a.online.dating = a.online.dating.saturating_sub(1)
+            if right { a.lay_over(); a.filter() }
         }
         .Fixed { id, fixes } => match fixes {
             .Found { it } => {
@@ -838,7 +859,7 @@ priv fn App.hear_facts(mut a: App, key: str, ids: [str], facts: ownplayer.online
             }
             ownplayer.online.store.save_gaps(found)?
             // An album that only gave half of it isn't asked about at every start.
-            if it.genre.is_empty() || it.year == 0 { ownplayer.online.store.miss("facts", key, now)? }
+            if it.genre.is_empty() || it.year == 0 { if it.partly { ownplayer.online.store.miss_partly("facts", key, now)? } else { ownplayer.online.store.miss("facts", key, now)? } }
         }
         .Nothing => ownplayer.online.store.miss("facts", key, now)?
         .Unasked => {}
@@ -943,8 +964,7 @@ fn App.ask_again(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error }
 priv fn has_found(item: ownplayer.online.worker.Found) -> Option<ownplayer.online.worker.Step> {
     match item {
         .Lyrics { words, .. } => if words is .Found { .. } { .Some(.Lyrics) } else { .None }
-        // An album whose years only had to be checked was found.
-        .Facts { ids, facts, checked, .. } => if facts is .Found { .. } || (ids.is_empty() && checked) { .Some(.Facts) } else { .None }
+        .Facts { facts, .. } => if facts is .Found { .. } { .Some(.Facts) } else { .None }
         .Fixed { fixes, .. } => if fixes is .Found { .. } { .Some(.Fixes) } else { .None }
         .Cover { cover, .. } => if cover is .Found { .. } { .Some(.Covers) } else { .None }
         .Photo { photo, .. } => if photo is .Found { .. } { .Some(.Photos) } else { .None }

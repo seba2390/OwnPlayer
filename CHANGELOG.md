@@ -6,6 +6,18 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
+### Security
+
+- Sizes in miniaudio, the sound library OwnPlayer comes with, are worked out with room to spare, so
+  they can't overflow. GitHub's code scanning pointed them out.
+
+### Changed
+
+- Releases are tagged, built and published by GitHub once their pull request is merged, and builds
+  that got no machine start again by themselves.
+
 ## [0.7.0] - 2026-12-29
 
 ### Added

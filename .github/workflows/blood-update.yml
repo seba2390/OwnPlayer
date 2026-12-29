@@ -22,7 +22,7 @@ jobs:
     permissions:
       contents: write # pushes the branch
       pull-requests: write # opens the pull request
-      actions: write # starts CI on it
+      actions: write # starts CI and the size check on it
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,3 +102,4 @@ jobs:
           echo "Opened $url" | tee -a "$GITHUB_STEP_SUMMARY"
           # What GITHUB_TOKEN does starts no other workflow by itself, except when it asks for one.
           gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
+          gh workflow run size.yml --repo "$GITHUB_REPOSITORY" --ref "$branch" -f pr="${url##*/}"

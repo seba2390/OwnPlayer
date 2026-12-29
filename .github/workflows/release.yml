@@ -1,7 +1,9 @@
 name: Release
 
-# Push a tag like `v0.2.0` to build the apps, publish a GitHub release and update the Homebrew
-# cask. Running it by hand builds the downloads without publishing them.
+# A tag like `v0.2.0` builds the apps, publishes a GitHub release and updates the Homebrew cask.
+# tag-release.yml makes the tag when a release is merged into main. Running this by hand on a branch
+# builds the downloads without publishing them; on a tag it publishes.
+# The builds restore the cache that CI saves on main (see actions/setup) and save nothing.
 on:
   push:
     tags: ["v*"]
@@ -11,9 +13,29 @@ permissions:
   contents: read
 
 jobs:
+  watchdog:
+    # retry.yml re-runs the jobs GitHub found no runner for. It is started once, on the first
+    # attempt, and watches the later ones too; if it can't start, the release goes on.
+    name: Start the runner watchdog
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ github.event.repository.default_branch }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh workflow run retry.yml --ref "$REF" -f run_id="$RUN_ID" ||
+            echo "::warning::No watchdog: a job that gets no machine has to be started again by hand."
+
   build:
     name: Build (${{ matrix.os }})
     strategy:
+      fail-fast: false # one that got no runner must not stop the other
       matrix:
         include:
           - os: ubuntu-24.04

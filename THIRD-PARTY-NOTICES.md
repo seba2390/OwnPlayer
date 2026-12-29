@@ -6,7 +6,7 @@ option. It includes the work of others, under their own licences:
 | Work | Where | Licence |
 |---|---|---|
 | [Blood](https://github.com/anomalyco/blood) standard library and packages, © 2026 Anomaly | Compiled into the app | MIT; its own third-party notices ship with it |
-| [miniaudio](https://miniaud.io) 0.11.23, © 2025 David Reid | `vendor/miniaudio/`, compiled into the app | Public domain or MIT-0; text at the end of `miniaudio.h` |
+| [miniaudio](https://miniaud.io) 0.11.23, © 2025 David Reid | `vendor/miniaudio/`, compiled into the app; a few multiplications are widened to 64 bits for code scanning | Public domain or MIT-0; text at the end of `miniaudio.h` |
 | [CLMR](https://github.com/Spijkervet/CLMR) music model, © Janne Spijkervet | `assets/clmr-mtt-v1.onnx`, converted to ONNX | Apache-2.0, in `assets/CLMR-LICENSE.txt` |
 | [ONNX Runtime](https://onnxruntime.ai) 1.23.2 C headers, © Microsoft Corporation | `vendor/onnxruntime/`, compiled into the app | MIT, in `vendor/onnxruntime/LICENSE` |
 | [wgpu-native](https://github.com/gfx-rs/wgpu-native) 29.0.0.0 and the crates in it | Linux packages only | MIT or Apache-2.0, and others listed in `package/licenses/wgpu-native.txt` |

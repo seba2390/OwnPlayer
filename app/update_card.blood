@@ -32,8 +32,8 @@ fn update_card(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             rule_line(mut v, "rule_2", t)
         }
         status(a.update, ready, t, mut v)
+        if a.update.is_working() || a.update.is_over() { return }
         v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, gap: 10.0, justify: .Center }) { mut v =>
-            if a.update.is_working() || a.update.is_over() { return }
             let failed = a.update.state is .Failed { .. }
             pill(mut v, "later", t.tr("Later"), .None, false, 42.0, t, .Update { step: .Later })
             let does = if failed { t.tr("Try again") } else if ready { t.tr("Download and install") } else { t.tr("Download") }

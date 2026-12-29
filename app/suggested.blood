@@ -77,6 +77,9 @@ fn App.open_suggestions(mut a: App) needs { sql.Db } fails { sql.Error } {
 /// Whether suggestions are made. Someone who wanted nothing looked up online doesn't get any unasked.
 pub fn App.suggests(a: App) -> bool { a.suggested.on ?? (a.online.chosen && a.online.on != [false; 7]) }
 
+/// Whether a new list is being made right now, which the page says under its title.
+fn App.is_suggesting(a: App) -> bool { a.suggested.making is .Some(_) && a.suggests() }
+
 /// As if the listener never chose. What was refused stays so.
 fn App.forget_suggestions_choice(mut a: App) needs { sql.Db } fails { sql.Error } {
     ownplayer.store.forget_setting(SUGGESTIONS)?

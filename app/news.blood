@@ -100,6 +100,9 @@ pub fn NewsView.take_jobs(mut n: NewsView) -> Vec<ownplayer.online.news.Job> { s
 /// Without a choice of its own, news goes with the rest of what is looked up.
 fn App.has_news_on(a: App) -> bool { a.news.switched ?? (a.online.chosen && a.online.on != [false; 7]) }
 
+/// Whether the sources are being asked right now, which the page says under its title.
+fn App.is_asking_news(a: App) -> bool { a.news.checking && a.has_news_on() }
+
 fn App.open_news(mut a: App) needs { sql.Db } fails { sql.Error } {
     a.news.switched = match ownplayer.store.setting(NEWS_ON)? { .Some(s) => .Some(s == "on"), .None => .None }
     a.news.seen = std.num.parse_u64(ownplayer.store.setting(NEWS_SEEN)? ?? "") ?? 0

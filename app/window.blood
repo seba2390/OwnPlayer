@@ -108,11 +108,14 @@ priv fn notice(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
 }
 
 /// A page's title, the line under it, and what `extra` puts at its right.
-fn title_row(mut v: ui.View<Msg>, title: str, under: str, t: ownplayer.themes.Theme, extra: |mut ui.View<Msg>| -> ()) {
+fn title_row(mut v: ui.View<Msg>, title: str, under: str, t: ownplayer.themes.Theme, extra: |mut ui.View<Msg>| -> ()) { working_title_row(mut v, title, under, false, t, extra) }
+
+/// The same, where the line under the title may say what is being `worked` on right now.
+fn working_title_row(mut v: ui.View<Msg>, title: str, under: str, worked: bool, t: ownplayer.themes.Theme, extra: |mut ui.View<Msg>| -> ()) {
     v.row("title_row", ui.Box { h: .Fixed { pt: TITLE_H }, gap: 10.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 18.0 }, align: .Center }) { mut v =>
         v.col("titles", ui.Box { w: .Fill, h: .Hug }) { mut v =>
             words(mut v, "title", title, .Fill, 32.0, ui.FACE_BOLD, t.text)
-            words(mut v, "under", under, .Fill, 14.0, ui.FACE_REGULAR, t.soft)
+            under_title(mut v, under, worked, t)
         }
         extra(mut v)
     }

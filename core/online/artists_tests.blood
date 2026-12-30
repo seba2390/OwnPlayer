@@ -36,5 +36,5 @@ test "a name leads to who goes by it" {
 }
 
 test "aliases are written the way names are compared, since they are compared as they are" {
-    assert has_clean_aliases()
+    for e in ALIASES { for s in [e.0.clone(), e.1.clone()] { assert std.text.lower(s) == id_of(s) } }
 }

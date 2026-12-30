@@ -5,6 +5,7 @@ namespace ownplayer.system
 
 extern service Native {
     fn is_dark() -> i32 = "op_system_dark"
+    fn ahead(at: i64) -> i64 = "op_system_ahead"
     fn write_language(mut into: [u8]) -> u64 = "op_system_language"
 }
 
@@ -25,6 +26,7 @@ pub layer System.Computer: System needs { Native, std.sys.Env, std.sys.Process }
         let out: Option<std.sys.Output> = try std.sys.Process.run(cmd)
         match out { .Some(o) => is_dark_scheme(o.stdout), .None => .None }
     }
+    fn ahead(at: i64) -> i64 { Native.ahead(at) }
     fn pair() -> bool {
         let words: Vec<str> = if std.os.target() is .MacOs { ["open", "x-apple.systempreferences:com.apple.BluetoothSettings"] } else { ["sh", "-c", BLUETOOTH_PAGES] }
         let cmd = std.sys.argv_command(words)

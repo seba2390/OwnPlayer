@@ -104,6 +104,8 @@ pub fn App.measure_scrolls(mut a: App, mut w: ui.Scene<Msg>) -> bool {
             .Rows => a.rows().to_f32() * a.row_h()
             .FormRows => a.online.form.rows.len().to_f32() * ROW_H
         }
+        // The button on the window's edge stands where the bar would begin.
+        if !it.front && a.agent.enabled && box.x + box.w + it.off > a.w - TAB_W - BAR_REACH { it.under = std.num.max(it.under, std.num.min(tab_foot() - box.y, box.h / 2.0)) }
         if long > box.h + 1.0 { bars.push(ScrollBar { of: it, box, long, at }) }
     }
     if gone { a.scrolls.noted.set(all) }

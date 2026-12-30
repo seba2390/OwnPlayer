@@ -10,14 +10,27 @@ pub struct Agent {
     reused: Map<i64, u64> = Map.new()
     pub expanded: bool = false
     pub mode: AgentMode = .Ambient
-    pub task: str = ""
-    pub pulse: u64 = 0
+    /// What was done, the newest last.
+    pub tasks: Vec<AgentTask> = []
+    /// Whether the pill is open.
+    pub steps: bool = false
+    /// Whether the panel leaves out what can't be taken back.
+    pub only_changes: bool = false
+    /// Something was changed since the panel was last open.
+    pub unseen: bool = false
+    /// How long the pill goes on telling what was done, and whether the pointer keeps it there.
+    linger: u64 = 0
+    held: std.cell.Cell<bool> = std.cell.Cell.new(false)
+    pub marks: Vec<Marks> = []
+    bar_held: std.cell.Cell<bool> = std.cell.Cell.new(false)
+    /// The number that was given out last, to a task or a deed.
+    next: u64 = 0
     highlight: u64 = 0
+    /// When the last tick was, in milliseconds.
+    ticked: u64 = 0
     /// Milliseconds since the last request.
     quiet: u64 = 0
     touched: Set<str> = Set.new()
-    pub undo: UndoAgent = .None
-    pub history: Vec<str> = []
 }
 
 @derive(std.Json)
@@ -58,6 +71,7 @@ fn App.read_agent(a: App, q: Request) -> Result<AgentReply, str> {
     let last = q.offset.saturating_add(q.limit)
     let lines: Vec<str> = []
     let more = false
+    let about = Deed {}
     match q.tool {
         "list_songs" => {
             let count = 0u64
@@ -69,10 +83,12 @@ fn App.read_agent(a: App, q: Request) -> Result<AgentReply, str> {
                 count += 1
             }
             if !places.is_empty() { lines.push(a.song_lines(places)) }
+            about = Deed { detail: listed(q), ..a.about(places, count) }
+            if !q.artist.is_empty() && a.artists.find_index({ g => g.title == q.artist }) is .Some(i) { about.artist = a.artists[i].key.clone() }
         }
         "get_song" => {
             let .Some(i) = a.place_of(q.id) else { return .Err("Unknown song") }
-            return q.reply(a.song_text(i))
+            return .Ok(AgentReply { text: a.song_text(i), deed: .Some(a.about_song(i, activity(q))) })
         }
         "search_library" => {
             let f = ownplayer.search.find(a.tracks, a.artists, a.albums, q.query)
@@ -81,6 +97,8 @@ fn App.read_agent(a: App, q: Request) -> Result<AgentReply, str> {
             for i in f.artists { lines.push(one_line(a.artists[i].title)) }
             if !f.albums.is_empty() { lines.push(ALBUMS.clone()) }
             for i in f.albums { lines.push(one_line(a.albums[i].title)) }
+            about = Deed { detail: ownplayer.track.shorten(one_line(q.query), 60), ..a.about(f.songs, f.songs.len()) }
+            if !f.artists.is_empty() { about.artist = a.artists[f.artists[0]].key.clone() }
             if f.songs.len() == 200 || f.artists.len() == 60 || f.albums.len() == 60 { lines.push(MORE_MATCHES.clone()) }
         }
         "list_playlists" => {
@@ -94,18 +112,46 @@ fn App.read_agent(a: App, q: Request) -> Result<AgentReply, str> {
             if p.smart is .Some(rules) { lines.push(rules_text(rules)) }
             for line in a.entry_lines(p, q.offset, last) { lines.push(line.clone()) }
             more = last < p.songs.len()
+            about = a.about_list(p)
         }
         _ => return .Err("Unknown tool")
     }
     if more { lines.push(more_from(last)) }
-    q.reply(listing(lines))
+    .Ok(AgentReply { text: listing(lines), deed: .Some(Deed { event: activity(q), ..about }) })
 }
 
-/// Keep the outcome the listener sees separate from the text sent to the client.
-struct AgentReply { text: str, event: str }
+/// Keep the outcome the listener sees separate from the text sent to the client. Without a deed nothing shows.
+struct AgentReply { text: str, deed: Option<Deed> = .None }
 
-fn Request.reply(q: Request, move text: str) -> Result<AgentReply, str> {
-    .Ok(AgentReply { text, event: activity(q) })
+/// What a request for songs asked for, such as "Jazz, 1965".
+priv fn listed(q: Request) -> str {
+    let parts: Vec<str> = [one_line(s) for s in [q.artist.clone(), q.album.clone(), q.genre.clone()] if !s.is_empty()]
+    if q.year > 0 { parts.push("${q.year}") }
+    ownplayer.track.shorten(std.text.join(parts, ", "), 60)
+}
+
+/// The first of these songs, of `total` there are. One of each album will do, as they show by their covers.
+fn App.about(a: App, places: [u64], total: u64) -> Deed {
+    let d = Deed { total }
+    let albums: Vec<u64> = []
+    for i in places {
+        if d.songs.len() >= SONGS_KEPT { break }
+        let own = i >= a.on_album.len() || a.tracks[i].album == ownplayer.track.UNKNOWN_ALBUM
+        if !own && albums.contains(a.on_album[i]) { continue }
+        if !own { albums.push(a.on_album[i]) }
+        d.songs.push(a.tracks[i].id.clone())
+    }
+    d
+}
+
+fn App.about_song(a: App, i: u64, event: str) -> Deed {
+    Deed { event: event.clone(), detail: "${a.tracks[i].title} · ${a.tracks[i].artist}", ..a.about([i], 1) }
+}
+
+fn App.about_list(a: App, p: ownplayer.playlists.Playlist) -> Deed {
+    let places: Vec<u64> = []
+    for id in p.songs { if a.place_of(id) is .Some(i) { places.push(i) } }
+    Deed { detail: p.name.clone(), ..a.about(places, p.songs.len()) }
 }
 
 /// A task is a single short line of client text.
@@ -124,11 +170,13 @@ pub fn App.agent_request(
     let .Ok(q) = try std.json.decode<Request>(line) else { return std.json.encode(AgentError { error: a.theme.tr("Malformed request") }) }
     if !a.agent.enabled { return std.json.encode(AgentError { error: a.theme.tr("Agent Mode disabled") }) }
     a.agent.quiet = 0
+    a.now = seconds()
     a.whole_ids(mut q)
     let result = match q.tool {
         "begin_task" | "update_task" | "end_task" => {
-            a.agent.task = if q.tool == "end_task" { "" } else { task_label(q.label ?? "") }
-            q.reply("OK")
+            let label = task_label(q.label ?? "")
+            if q.tool == "begin_task" { a.agent.begin(label, a.now) } else if q.tool == "update_task" { a.agent.update(label, a.now) } else { a.agent.finish(a.now) }
+            Result<AgentReply, str>.Ok(AgentReply { text: "OK" })
         }
         "create_playlist" | "edit_playlist" =>
             (try a.write_playlist(q)).ok() ?? Result<AgentReply, str>.Err("Playlist could not be saved")
@@ -137,7 +185,7 @@ pub fn App.agent_request(
         _ => a.read_agent(q)
     }
     match move result {
-        .Ok(reply) => { a.agent.note(reply.event); std.json.encode(AgentText { text: reply.text }) }
-        .Err(error) => { a.agent.note("Request declined"); std.json.encode(AgentError { error: a.theme.tr(error) }) }
+        .Ok(reply) => { if move reply.deed is .Some(d) { a.agent.note(move d, a.now) }; std.json.encode(AgentText { text: reply.text }) }
+        .Err(error) => { a.agent.note(Deed { event: "Request declined", detail: a.theme.tr(error) }, a.now); std.json.encode(AgentError { error: a.theme.tr(error) }) }
     }
 }

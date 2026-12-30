@@ -1,0 +1,277 @@
+/// Taking back what the agent did, and the marks on a playlist that it changed.
+namespace ownplayer.app
+
+/// How long the bar under a changed playlist stays, in milliseconds.
+const BAR_MS: u64 = 7_000
+
+/// A song that was taken out of a playlist, and the one it stood after, or "" for the first.
+pub struct Gone { pub song: str, pub after: str }
+
+/// What the agent did to a playlist that the listener hasn't seen yet. It shows the first time they go there.
+pub struct Marks {
+    pub list: i64
+    /// Whether the agent made the playlist. Then every song in it is new, and none is marked.
+    pub created: bool = false
+    pub added: Set<str> = Set.new()
+    pub gone: Vec<Gone> = []
+    /// The deeds from this one on belong to it.
+    pub since: u64 = 0
+    /// Whether the listener is there now, and how long the bar stays.
+    pub shown: bool = false
+    pub left_ms: u64 = 0
+}
+
+/// A song that was taken out, shown between the others: the line it is on, and its place in the library.
+@derive(Copy)
+pub struct Ghost { pub line: u64, pub song: u64 }
+
+fn Marks.is_empty(m: Marks) -> bool { !m.created && m.added.is_empty() && m.gone.is_empty() }
+
+priv fn place_in(songs: [str], song: str) -> Option<u64> {
+    for i in 0..songs.len() { if songs[i] == song { return .Some(i) } }
+    .None
+}
+
+/// The songs that are in `these` and not in `those`.
+fn beyond(these: [str], those: [str]) -> Vec<str> {
+    let known: Set<str> = Set.new()
+    for s in those { let _ = known.insert(s.clone()) }
+    [s.clone() for s in these if !known.contains(s)]
+}
+
+/// Goes from `before` to `after`. What comes back or goes again leaves no mark.
+fn Marks.change(mut m: Marks, before: [str], after: [str]) {
+    for s in beyond(after, before) {
+        let n = m.gone.len()
+        m.gone.retain(|x: Gone| -> bool { x.song != s })
+        if m.gone.len() == n && !m.created { let _ = m.added.insert(s.clone()) }
+    }
+    for s in beyond(before, after) {
+        if m.added.contains(s) { let _ = m.added.remove(s); continue }
+        if m.created { continue }
+        let at = place_in(before, s) ?? 0
+        m.gone.push(Gone { song: s.clone(), after: if at == 0 { "" } else { before[at - 1].clone() } })
+    }
+}
+
+/// Puts `song` back after `after`, or at the end when that has gone too.
+fn put_back(mut songs: Vec<str>, song: str, after: str) {
+    let at = if after.is_empty() { 0 } else if place_in(songs, after) is .Some(i) { i + 1 } else { songs.len() }
+    let _ = (try songs.insert(at, song.clone())).ok()
+}
+
+fn Agent.marks_of(g: Agent, list: i64) -> Option<u64> { g.marks.find_index({ m => m.list == list }) }
+
+/// Marks what the agent changed, for the next time the listener sees the playlist, or now when it is `open`.
+fn Agent.mark(mut g: Agent, id: i64, before: Option<ownplayer.playlists.Playlist>, after: [str], open: bool) {
+    let i = g.marks_of(id) ?? g.marks.len()
+    if i == g.marks.len() { g.marks.push(Marks { list: id, created: before is .None, since: g.next + 1 }) }
+    if before is .Some(p) { g.marks[i].change(p.songs, after) }
+    g.marks[i].shown = open
+    g.marks[i].left_ms = BAR_MS
+    if g.marks[i].is_empty() { let _ = (try g.marks.remove(i)).ok() }
+}
+
+/// Follows a change that isn't the agent's. It leaves no marks of its own.
+fn Agent.follow_list(mut g: Agent, p: ownplayer.playlists.Playlist) {
+    let .Some(i) = g.marks_of(p.id) else { return }
+    let lost: Vec<str> = [s.clone() for s in g.marks[i].added.items_view() if !p.songs.contains(s)]
+    for s in lost { let _ = g.marks[i].added.remove(s) }
+    g.marks[i].gone.retain(|x: Gone| -> bool { !p.songs.contains(x.song) })
+    if g.marks[i].is_empty() { let _ = (try g.marks.remove(i)).ok() }
+}
+
+/// The listener goes to a page. Marks show on the first visit, and are gone once it is over.
+fn Agent.visit(mut g: Agent, to: Place) {
+    if g.marks.is_empty() { return }
+    let open = if to.page is .Playlist { to.open.clone() } else { "" }
+    g.marks.retain(|m: Marks| -> bool { !m.shown || "${m.list}" == open })
+    for i in 0..g.marks.len() {
+        if "${g.marks[i].list}" == open && !g.marks[i].shown { g.marks[i].shown = true; g.marks[i].left_ms = BAR_MS }
+    }
+}
+
+/// The marks to show on the open page.
+fn App.marks(a: App) -> Option<u64> {
+    if !a.agent.enabled || a.agent.mode is .Silent || !(a.at.page is .Playlist) { return .None }
+    a.agent.marks.find_index({ m => m.shown && "${m.list}" == a.at.open })
+}
+
+/// Whether the song on a row of the open page is one that the agent added.
+fn App.is_new(a: App, song: str) -> bool { if a.marks() is .Some(i) { a.agent.marks[i].added.contains(song) } else { false } }
+
+/// Runs the time of the bar down, but not while the pointer is on it.
+fn App.tend_marks(mut a: App, ms: u64) {
+    let .Some(i) = a.marks() else { return }
+    if !a.agent.bar_held.get() { a.agent.marks[i].left_ms = a.agent.marks[i].left_ms.saturating_sub(ms) }
+}
+
+/// The songs that were taken out of the open playlist, on the lines where they stood.
+fn App.find_ghosts(a: App) -> Vec<Ghost> {
+    let out: Vec<Ghost> = []
+    let .Some(m) = a.marks() else { return out }
+    if !a.query.is_empty() || a.agent.marks[m].gone.is_empty() { return out }
+    let lines: Vec<(str, bool)> = [(a.tracks[i].id.clone(), false) for i in a.shown]
+    for x in a.agent.marks[m].gone {
+        if a.place_of(x.song) is .None { continue }
+        let at = if x.after.is_empty() { 0 } else if lines.find_index({ l => l.0 == x.after }) is .Some(i) { i + 1 } else { lines.len() }
+        let _ = (try lines.insert(at, (x.song.clone(), true))).ok()
+    }
+    for i in 0..lines.len() { if lines[i].1 && a.place_of(lines[i].0) is .Some(song) { out.push(Ghost { line: i, song }) } }
+    out
+}
+
+/// The line that a row stands on, with the ghosts above it.
+fn App.line_of(a: App, row: u64) -> u64 {
+    let line = row
+    for g in a.ghosts { if g.line <= line { line += 1 } }
+    line
+}
+
+/// Whether the agent added the song to a playlist that hasn't been looked at since.
+fn Agent.added(g: Agent, song: str) -> bool {
+    if !g.enabled || g.mode is .Silent { return false }
+    for m in g.marks { if m.added.contains(song) { return true } }
+    false
+}
+
+fn Agent.has_additions(g: Agent) -> bool {
+    if !g.enabled || g.mode is .Silent { return false }
+    for m in g.marks { if !m.added.is_empty() { return true } }
+    false
+}
+
+fn App.on_agent(mut a: App, move step: AgentStep) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    match move step {
+        .Panel => {
+            a.agent.expanded = !a.agent.expanded
+            if a.agent.expanded { a.agent.unseen = false; a.agent.steps = false }
+        }
+        .Mode { mode } => { a.agent.mode = mode; a.filter() }
+        .Steps { on } => {
+            a.agent.steps = on
+            // Both would tell the same.
+            if on { a.agent.expanded = false }
+            if a.agent.linger > 0 { a.agent.linger = if on { DONE_OPEN_MS } else { DONE_MS } }
+        }
+        .Changes { only } => a.agent.only_changes = only
+        .Undo { deed } => a.undo_all([deed])?
+        .UndoTask { task } => for k in a.agent.tasks { if k.id == task { let ids = [d.id for d in k.deeds]; a.undo_all(ids)?; break } }
+        .UndoMarks => if a.marks() is .Some(i) {
+            let (list, since) = (a.agent.marks[i].list, a.agent.marks[i].since)
+            let ids: Vec<u64> = []
+            for k in a.agent.tasks { for d in k.deeds { if d.id >= since && d.undo is .List { id, .. } && id == list { ids.push(d.id) } } }
+            a.undo_all(ids)?
+        }
+        .Keep => if a.marks() is .Some(i) { let _ = (try a.agent.marks.remove(i)).ok(); a.filter() }
+        .TakeOut { song } => a.change_one(song, false)?
+        .PutBack { song } => a.change_one(song, true)?
+    }
+}
+
+/// Takes one song out of the open playlist, or puts it back where it was.
+priv fn App.change_one(mut a: App, song: str, back: bool) needs { sql.Db } fails { sql.Error } {
+    let (.Some(m), .Some(p)) = (a.marks(), a.playlist()) else { return }
+    if back {
+        let .Some(i) = a.agent.marks[m].gone.find_index({ x => x.song == song }) else { return }
+        put_back(mut p.songs, song, a.agent.marks[m].gone[i].after)
+    } else { p.songs.retain(|s: str| -> bool { s != song }) }
+    a.keep_list(p)?
+}
+
+/// Saves a playlist that was changed by hand or by an undo, and follows it with the marks.
+priv fn App.keep_list(mut a: App, p: ownplayer.playlists.Playlist) needs { sql.Db } fails { sql.Error } {
+    let .Some(at) = a.lists.all.find_index({ x => x.id == p.id }) else { return }
+    ownplayer.playlists.save_list(p, .Update)?
+    a.lists.all[at] = p.clone()
+    a.agent.follow_list(p)
+    a.glance.stale = true
+    a.filter()
+}
+
+/// Takes these back, the last one first, and says so when one can't be.
+fn App.undo_all(mut a: App, deeds: [u64]) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let failed = false
+    for k in 0..deeds.len() { if !a.undo_deed(deeds[deeds.len() - 1 - k])? { failed = true } }
+    if failed { a.say_briefly(a.theme.tr("Could not undo. Check for newer edits or an open editor.")) }
+}
+
+/// Takes one change back. False when what it changed is no longer as it was left. What can't be undone, or is already,
+/// counts as done.
+fn App.undo_deed(mut a: App, deed: u64) -> bool needs { sql.Db } fails { sql.Error } {
+    for k in 0..a.agent.tasks.len() {
+        let .Some(d) = a.agent.tasks[k].deeds.find_index({ d => d.id == deed }) else { continue }
+        if !a.agent.tasks[k].deeds[d].can_undo() { return true }
+        if a.is_filling() || !(a.editor.what is .Nothing) || !(a.lists.popup is .None) { return false }
+        let undo = a.agent.tasks[k].deeds[d].undo.clone()
+        // Whether nobody else has changed the playlist.
+        let clean = if undo is .List { id, .. } && a.lists.all.find_index({ p => p.id == id }) is .Some(i) { a.is_as_left(a.lists.all[i]) } else { false }
+        if !a.take_back(undo)? { return false }
+        if clean && undo is .List { id, before: .Some(before), after, .. } && a.lists.all.find_index({ p => p.id == id }) is .Some(i) {
+            // The playlist is as the agent left it once more, one step earlier.
+            a.agent.tasks[k].deeds[d].undo = .List { id, revision: a.revision(a.lists.all[i]), before: .Some(before.clone()), after: after.clone() }
+        }
+        a.agent.tasks[k].deeds[d].undone = true
+        a.agent.touched = Set.new()
+        a.agent.highlight = 0
+        return true
+    }
+    true
+}
+
+/// Whether a playlist is just as the agent left it, at any time.
+priv fn App.is_as_left(a: App, p: ownplayer.playlists.Playlist) -> bool {
+    let now = a.revision(p)
+    for k in a.agent.tasks { for d in k.deeds { if d.undo is .List { id, revision, .. } && id == p.id && revision == now { return true } } }
+    false
+}
+
+priv fn App.take_back(mut a: App, undo: UndoAgent) -> bool needs { sql.Db } fails { sql.Error } {
+    match undo {
+        .None => return false
+        .List { id, revision, before, after } => {
+            let .Some(at) = a.lists.all.find_index({ p => p.id == id }) else { return false }
+            let p = a.lists.all[at].clone()
+            let .Some(old) = before.clone() else {
+                // What the listener has put into it isn't thrown away.
+                if !a.is_as_left(p) { return false }
+                ownplayer.playlists.delete(id)?
+                let _ = (try a.lists.all.remove(at)).ok()
+                a.agent.deleted(id)
+                a.glance.stale = true
+                if a.at.page is .Playlist && a.at.open == "$id" { a.enter(.Home, "") }
+                a.filter()
+                return true
+            }
+            if a.revision(p) == revision { a.keep_list(old)?; return true }
+            // Something else changed since. Only what this one did goes back.
+            let kept = p.clone()
+            let came = beyond(after.songs, old.songs)
+            p.songs.retain(|s: str| -> bool { !came.contains(s) })
+            for s in beyond(old.songs, after.songs) {
+                if p.songs.contains(s) { continue }
+                let i = place_in(old.songs, s) ?? 0
+                put_back(mut p.songs, s, if i == 0 { "" } else { old.songs[i - 1] })
+            }
+            if p.name == after.name { p.name = old.name.clone() }
+            if p == kept { return false }
+            a.keep_list(p)?
+        }
+        .Heart { id, on } => {
+            let .Some(i) = a.place_of(id) else { return false }
+            if a.tracks[i].favorite != on { return false }
+            ownplayer.store.set_favorite(id, !on)?
+            a.tracks[i].favorite = !on
+            a.fill_smart()
+            a.filter()
+        }
+        .Details { id, before, after } => {
+            if a.place_of(id) is .None || (try a.online.edits.get(id)).ok() != .Some(after.clone()) { return false }
+            ownplayer.online.store.save_edits(id, before)?
+            if before.values.is_empty() { let _ = a.online.edits.remove(id) } else { let _ = a.online.edits.insert(id.clone(), before.clone()) }
+            a.lay_over()
+            a.check_info()
+        }
+    }
+    true
+}

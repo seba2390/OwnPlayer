@@ -5,6 +5,7 @@
 
 #include <fcntl.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 int32_t op_system_stderr(const uint8_t *path, uint64_t n) {
@@ -17,6 +18,12 @@ int32_t op_system_stderr(const uint8_t *path, uint64_t n) {
     int32_t moved = dup2(fd, STDERR_FILENO) >= 0;
     close(fd);
     return moved;
+}
+
+int64_t op_system_ahead(int64_t at) {
+    time_t when = (time_t)at;
+    struct tm here;
+    return localtime_r(&when, &here) ? (int64_t)here.tm_gmtoff : 0;
 }
 
 #if defined(__APPLE__)

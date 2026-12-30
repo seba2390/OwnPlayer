@@ -103,17 +103,27 @@ fn pass_strip(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     }
 }
 
+priv fn App.folded_says(a: App) -> str {
+    if a.shows_scan() {
+        let (done, total) = a.scanning ?? (0, 0)
+        if total == 0 { a.theme.tr("Looking for music") } else { "${done * 100 / total}%" }
+    } else if a.online.running { "${(ownplayer.online.pace.part(a.online.legs()) * 100.0).to_u64()}%" } else { a.theme.tr("Done") }
+}
+
+/// How wide the button is that brings the card back.
+fn App.unfold_w(a: App, mut v: ui.View<Msg>) -> f32 { std.f32.ceil(v.measure_text(a.folded_says(), face(13.0, ui.FACE_SEMIBOLD))) + 70.0 }
+
 /// The card folded away: how far things are, in a small button that brings it back.
 priv fn folded(a: App, side: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let busy = a.shows_scan() || a.online.running
-    let said = if a.shows_scan() {
-        let (done, total) = a.scanning ?? (0, 0)
-        if total == 0 { t.tr("Looking for music") } else { "${done * 100 / total}%" }
-    } else if a.online.running { "${(ownplayer.online.pace.part(a.online.legs()) * 100.0).to_u64()}%" } else { t.tr("Done") }
+    let said = a.folded_says()
+    // The agent's pill stands beside it, both together in the middle.
+    let other = a.pill_w(mut v)
+    let shift = if other > 0.0 { other + PILL_GAP } else { 0.0 }
+    let right = if a.agent.expanded && a.agent.enabled { SIDE_PANEL_W } else { 0.0 }
     // At the foot of the line at the top, as a Mac's title bar takes the clicks above.
-    v.col("strip", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets { left: side, top: head_h() - UNFOLD_H - 5.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        let wide = std.f32.ceil(v.measure_text(said, face(13.0, ui.FACE_SEMIBOLD))) + 70.0
-        fold_button(mut v, "unfold", wide, UNFOLD_H, "${t.tr("Show progress")}. $said", false, t) { mut v =>
+    v.col("strip", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets { left: side + shift, top: head_h() - UNFOLD_H - 5.0, right, bottom: 0.0 } }) { mut v =>
+        fold_button(mut v, "unfold", a.unfold_w(mut v), UNFOLD_H, "${t.tr("Show progress")}. $said", false, t) { mut v =>
             if busy { spinner(mut v, "busy", 16.0, t) } else { icon(mut v, "mark", .Check, 16.0, ownplayer.themes.ink(t.accent_text)) }
             words(mut v, "said", said, .Hug, 13.0, ui.FACE_SEMIBOLD, t.text)
             icon(mut v, "arrow", .Down, 14.0, ownplayer.themes.ink(t.text))
@@ -121,7 +131,7 @@ priv fn folded(a: App, side: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>
     }
     if !busy || !v.hover_within(v.scope_id().child("strip").child("unfold").child("press")) { return }
     let (title, more) = if a.shows_scan() { (t.tr("Reading your music"), a.read_so_far()) } else if a.now_step() is .Some(i) { (t.tr(a.online.steps[i].step.doing()), said_of(a.online.steps[i], a.runs(i), t)) } else { (t.tr("Finishing"), "") }
-    hint(mut v, title, more, (side + a.w) / 2.0, head_h() + 1.0, a.w - STRIP_OFF, t)
+    hint(mut v, title, more, (side + shift + a.w - right) / 2.0, head_h() + 1.0, a.w - STRIP_OFF, t)
 }
 
 /// A small pill that folds the card away, or brings it back.
@@ -285,7 +295,7 @@ fn spinner(mut v: ui.View<Msg>, key: str, size: f32, t: ownplayer.themes.Theme) 
 }
 
 /// A round button with a symbol. `hints` says what it does.
-priv fn round_button(mut v: ui.View<Msg>, key: str, label: str, which: Icon, t: ownplayer.themes.Theme, move msg: Msg) {
+fn round_button(mut v: ui.View<Msg>, key: str, label: str, which: Icon, t: ownplayer.themes.Theme, move msg: Msg) {
     v.stack(key, ui.Box { w: .Fixed { pt: ROUND }, h: .Fixed { pt: ROUND } }) { mut v =>
         let st = feel(mut v, "press", t, ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.page)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), font: unseen() })
         v.button_box("press", label, .Fill, .Fill, st, move msg)

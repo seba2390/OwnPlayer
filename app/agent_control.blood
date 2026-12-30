@@ -9,13 +9,15 @@ fn App.control_agent(
     let .Some(i) = a.place_of(q.id) else { return .Err("Unknown song") }
     if q.tool == "similar_songs" {
         a.map.wanted = true
-        if a.map.graph.find(q.id) is .None { return .Ok(AgentReply { text: MAP_PENDING.clone(), event: "Preparing sound map" }) }
+        if a.map.graph.find(q.id) is .None { return .Ok(AgentReply { text: MAP_PENDING.clone(), deed: .Some(a.about_song(i, "Preparing sound map")) }) }
         if a.can_follow_agent() { a.on_map(.Visit { id: q.id.clone() }, decode)? }
         let near = a.neighbors(q.id)
         let ids = a.short_ids([n.track for n in near])
         let lines: Vec<str> = []
         for k in 0..near.len() { lines.push("${song_line(ids[k], a.tracks[near[k].track])} | ${near[k].percent}% | ${near[k].reasons}") }
-        return q.reply(listing(lines))
+        let near_by: Vec<u64> = [i]
+        for n in near { near_by.push(n.track) }
+        return .Ok(AgentReply { text: listing(lines), deed: .Some(Deed { event: activity(q), detail: a.theme.put("Near {1}", [a.tracks[i].title.clone()]), ..a.about(near_by, near_by.len()) }) })
     }
     if q.tool == "find_duplicates" {
         let artist = std.text.lower(a.tracks[i].artist.trim())
@@ -28,10 +30,11 @@ fn App.control_agent(
                 if places.len() == 100 { break }
             }
         }
-        return q.reply(if places.is_empty() { NOTHING.clone() } else { a.song_lines(places) })
+        return .Ok(AgentReply { text: if places.is_empty() { NOTHING.clone() } else { a.song_lines(places) }, deed: .Some(a.about_song(i, activity(q))) })
     }
     if !a.agent.library { return .Err("Enable --allow-library in OwnPlayer") }
     let undo: UndoAgent = .None
+    let detail = ""
     if q.tool == "set_favorite" {
         let .Some(on) = q.favorite else { return .Err("Missing favorite value") }
         if on != a.tracks[i].favorite {
@@ -53,16 +56,19 @@ fn App.control_agent(
             let _ = a.online.edits.insert(q.id.clone(), edits)
             a.lay_over()
             a.check_info()
+            detail = "${a.theme.tr(field.label())}: ${ownplayer.track.shorten(one_line(value), 40)}"
         }
     } else { return .Err("Unknown action") }
     let changed = !(undo is .None)
     if changed {
         let touched: Set<str> = Set.new()
         let _ = touched.insert(q.id.clone())
-        a.agent.saved(move undo, move touched)
+        a.agent.light(move touched)
     }
     let .Some(k) = a.place_of(q.id) else { return .Err("Song unavailable") }
-    .Ok(AgentReply { text: a.song_text(k), event: if changed { activity(q) } else { "No changes" } })
+    let deed = Deed { undo: move undo, ..a.about_song(k, if changed { activity(q) } else { "No changes" }) }
+    if !detail.is_empty() { deed.detail = "${a.tracks[k].title} · $detail" }
+    .Ok(AgentReply { text: a.song_text(k), deed: .Some(deed) })
 }
 
 priv fn App.agent_playback(
@@ -102,7 +108,8 @@ priv fn App.agent_playback(
         if is_louder(msg) && !(a.preview.state is .Nothing) { a.end_preview(msg is .Seek { .. })? }
         a.act(move msg, decode, scan, news)?
     }
-    q.reply(a.playback_text())
+    let deed = if a.playing_id() is .Some(id) && a.place_of(id) is .Some(i) { a.about_song(i, activity(q)) } else { Deed { event: activity(q) } }
+    .Ok(AgentReply { text: a.playback_text(), deed: .Some(deed) })
 }
 
 /// Queues a playlist's songs in order and starts the first. Songs that left the library are passed over.
@@ -114,5 +121,5 @@ priv fn App.agent_play_playlist(mut a: App, q: Request, decode: std.sync.Channel
     if songs.is_empty() { return .Err("No songs to play in this playlist") }
     if !(a.preview.state is .Nothing) { a.end_preview(false)? }
     a.play_songs(songs, 0, false, decode)?
-    q.reply("${a.playback_text()}\n${queued_text(a.lists.all[at], songs.len())}")
+    .Ok(AgentReply { text: "${a.playback_text()}\n${queued_text(a.lists.all[at], songs.len())}", deed: .Some(Deed { event: activity(q), ..a.about_list(a.lists.all[at]) }) })
 }

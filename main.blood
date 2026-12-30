@@ -142,6 +142,7 @@ fn window(o: Options, home: str, cache: str, person: str) -> u8 needs {
     // Another version to compare with, for trying the update out.
     if std.sys.Env.var("OWNPLAYER_PRETEND_VERSION") is .Some(version) { app.update.mine = version }
     let _ = app.sit_on(ownplayer.system.System.language(), ownplayer.system.System.dark())
+    app.zone_s = ownplayer.system.System.ahead(std.sys.Clock.wall().ns / 1_000_000_000)
     if o.measure { return measure(mut app, o.folder, began) }
     app.earlier = earlier_databases()
     if o.bring_in { return bring_in(mut app) }
@@ -445,6 +446,7 @@ fn run(
         if app.watches_system() && std.sys.Clock.now().saturating_sub(asked) > ownplayer.system.ask_every_ns() {
             asked = std.sys.Clock.now()
             if app.sit_on(ownplayer.system.System.language(), ownplayer.system.System.dark()) { r.invalidate(.Main) }
+            app.zone_s = ownplayer.system.System.ahead(std.sys.Clock.wall().ns / 1_000_000_000)
         }
         if ownplayer.pinch.Pinch.take() is .Some(p) { if app.pinch(p) { r.invalidate(.Main) } }
         let hung = false

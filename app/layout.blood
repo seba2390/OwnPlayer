@@ -74,4 +74,4 @@ fn App.tile_w(a: App) -> f32 {
 fn App.row_h(a: App) -> f32 { if a.at.is_shelf() && a.tiles { a.tile_w() + TILE_TEXT } else { ROW_H } }
 
 /// How many rows the list has. A row of covers counts once.
-fn App.rows(a: App) -> u64 { (a.count() + a.across() - 1) / a.across() }
+fn App.rows(a: App) -> u64 { (a.count() + a.across() - 1) / a.across() + a.ghosts.len() }

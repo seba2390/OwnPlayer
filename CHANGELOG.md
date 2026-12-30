@@ -6,12 +6,22 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-30
+
 ### Added
 
 - An assistant can start a playlist with the new MCP tool `play_playlist`.
+- While an assistant works, a see-through pill at the top of the window says what it is doing. It opens
+  into the latest steps, with "Undo all".
+- A button on the right edge of the window opens everything the assistant did, task by task, with album
+  covers and artist photos and an undo for each change.
+- The first time you open a playlist after an assistant changed it, new songs are marked and removed ones
+  are crossed out, each with a button to take it out or put it back. A bar undoes or keeps all of it and
+  goes away by itself.
 
 ### Changed
 
+- Agent Mode is no longer in the side panel at the left. Its modes and permissions are in the new panel.
 - OwnPlayer answers an assistant in short lines of text instead of JSON, without empty fields and
   repeated IDs, so a list of songs takes far fewer tokens.
 - When an assistant starts a song, the reply says that it is starting instead of `"playing": false`,

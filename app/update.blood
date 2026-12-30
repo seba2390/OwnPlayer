@@ -35,11 +35,9 @@ fn App.act(
     news: std.sync.Channel<ownplayer.worker.News>,
 ) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } fails { sql.Error, ownplayer.output.Error } {
     match move msg {
-        .AgentPanel => a.agent.expanded = !a.agent.expanded
-        .AgentMode { mode } => a.agent.mode = mode
-        .AgentUndo => if !a.undo_agent()? { a.say_briefly(a.theme.tr("Could not undo. Check for newer edits or an open editor.")) }
+        .Agent { step } => a.on_agent(move step)?
         .Tick => {
-            if a.agent.enabled { a.agent.tick(a.tempo().to_u64()) }
+            if a.agent.enabled { let ms = a.since_tick(); a.agent.tick(ms, seconds()); a.tend_marks(ms) }
             while move news.try_recv() is .Ok(item) { a.hear(move item, decode)? }
             if a.player.pump() {
                 if a.player.trouble is .Some(why) { a.jot(.Warn, "sound", "a song broke off"); a.say(a.theme.put("The song broke off: {1}", ["$why"])) }
@@ -302,6 +300,14 @@ priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.
     }
 }
 
+/// Milliseconds since the last tick. A slow computer has fewer of them than it was asked for.
+priv fn App.since_tick(mut a: App) -> u64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now() / 1_000_000
+    let past = if a.agent.ticked == 0 { 0 } else { now.saturating_sub(a.agent.ticked) }
+    a.agent.ticked = now
+    std.num.clamp(past, a.tempo().to_u64(), 1_000)
+}
+
 /// Now, in seconds since 1970.
 fn seconds() -> u64 needs { std.sys.Clock } { std.num.max(std.sys.Clock.wall().ns, 0).to_u64() / 1_000_000_000 }
 
@@ -363,7 +369,7 @@ priv fn App.move_selection(mut a: App, by: i64) {
     }
     a.selected = .Some(to.to_u64())
     let row = ui.engine.units(a.row_h())
-    let top = row * (to / across)
+    let top = row * (if a.ghosts.is_empty() { to / across } else { a.line_of(to.to_u64()).to_i64() })
     let view = ui.engine.units(a.list_h())
     if top < a.list.offset() { let _ = a.list.scroll_to(top) }
     if top + row > a.list.offset() + view { let _ = a.list.scroll_to(top + row - view) }
@@ -390,6 +396,7 @@ priv fn App.move_to(mut a: App, to: Place) {
 priv fn App.land(mut a: App, to: Place) {
     a.at = Place { page: to.page, open: to.open.clone() }
     a.query = to.query.clone()
+    a.agent.visit(a.at)
     a.settle()
     a.filter()
     let _ = a.list.scroll_to(to.scroll)

@@ -1,0 +1,207 @@
+/// The panel at the right with everything the agent did, and the button on the window's edge that opens it.
+namespace ownplayer.app
+
+const SIDE_PANEL_W: f32 = 396.0
+const TAB_W: f32 = 26.0
+const TAB_H: f32 = 52.0
+const TAB_GAP: f32 = 10.0
+
+/// Where the button on the edge ends. A scroll bar beside it begins there.
+fn tab_foot() -> f32 { head_h() + TAB_GAP + TAB_H }
+
+fn agent_side(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let g: view Agent = a.agent
+    if !g.enabled { return }
+    let open = if g.expanded { 1.0f32 } else { 0.0 }
+    let s = if t.calm { open } else { v.spring("agent_open", open, motion.SWIFT) }
+    let out = SIDE_PANEL_W * s
+    if s > 0.01 {
+        v.col("activity", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: a.w - out, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let look = glass(t, 0.0, true)
+            let st = v.style(ui.Style { pad: ui.Insets { left: 20.0, top: if corner_w() > 0.0 { 22.0 } else { 14.0 }, right: 20.0, bottom: 14.0 }, shadow_dy: 0.0, ..look })
+            v.col("panel", ui.Box { w: .Fixed { pt: SIDE_PANEL_W }, h: .Fixed { pt: a.h - BAR_H }, gap: 12.0, style: st }) { mut v => panel(a, t, mut v) }
+            v.on_input(|move _ev: ui.InputEvent| -> ui.Reply<Msg> { .Pass })
+        }
+    }
+    edge_tab(a, a.w - out - TAB_W + 1.0, t, mut v)
+}
+
+/// The button on the edge of the window. It rides on the panel while that is open.
+priv fn edge_tab(a: App, x: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let g: view Agent = a.agent
+    let busy = !(g.mode is .Silent) && g.live() is .Some(_)
+    v.col("agent_tab", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: x, top: head_h() + TAB_GAP, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let over = lit(mut v, "tab")
+        let look = glass(t, 0.0, true)
+        let st = v.style(ui.Style {
+            radii: .Some(ui.CornerRadii { tl: 13.0, tr: 0.0, bl: 13.0, br: 0.0 }), shadow_blur: 12.0, shadow_dy: 2.0
+            border: .Some(ui.Color.mix_srgb(ownplayer.themes.ink(t.line), ownplayer.themes.ink(t.accent), 0.6 * over)), ..look
+        })
+        v.stack("tab", ui.Box { w: .Fixed { pt: TAB_W }, h: .Fixed { pt: TAB_H }, style: st }) { mut v =>
+            let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: unseen() })
+            v.button_box("press", if g.expanded { t.tr("Close") } else { t.tr("Agent activity") }, .Fill, .Fill, clear, .Agent { step: .Panel })
+            v.col("face", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
+                v.decorative()
+                if g.expanded { icon(mut v, "mark", .Forward, 14.0, ownplayer.themes.ink(t.text)) } else {
+                    icon(mut v, "mark", .Sparkle, 16.0, ownplayer.themes.ink(if busy || g.unseen || over > 0.5 { t.accent_text } else { t.soft }))
+                    if g.unseen && !(g.mode is .Silent) {
+                        let dot = v.style(ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.accent)) })
+                        v.rect("news", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot })
+                    }
+                }
+            }
+        }
+        if !g.expanded && v.hover_within(v.scope_id().child("tab")) {
+            let wide = hint_w(mut v, t.tr("Agent activity"), "")
+            let above = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: x - wide - 6.0, top: head_h() + TAB_GAP + 11.0, right: 0.0, bottom: 0.0 } })
+            v.col("hint", ui.Box { w: .Fill, h: .Hug, style: above }) { mut v => v.decorative(); hint_box(mut v, t.tr("Agent activity"), "", wide, t) }
+        }
+    }
+}
+
+priv fn mode_name(mode: AgentMode) -> str { match mode { .Ambient => "Ambient", .Follow => "Follow", .Silent => "Silent" } }
+
+/// Two or three choices that fill the width between them.
+priv fn switch(mut v: ui.View<Msg>, key: str, t: ownplayer.themes.Theme, body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.over_srgb(ownplayer.themes.ink(t.bar), ownplayer.themes.ink(t.text), 0.06)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line).with_alpha(0.7)), pad: ui.Insets.all(2.0) })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 2.0, align: .Center, style: st }) { mut v => body(mut v) }
+}
+
+priv fn part_of(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: ownplayer.themes.Theme, step: AgentStep) {
+    let st = feel(mut v, key, t, ui.Style { corners: .Capsule, bg: .Some(if on { ownplayer.themes.ink(t.selected) } else { ui.Color.clear() }) })
+    v.row(key, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(.Agent { step: step.clone() })
+        v.describe(if on { ui.SELECTED } else { 0 }, "")
+        words(mut v, "label", label, .Hug, 13.0, if on { ui.FACE_BOLD } else { ui.FACE_MEDIUM }, if on { t.accent_text } else { t.soft })
+    }
+}
+
+priv fn panel(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let g: view Agent = a.agent
+    if a.lists.popup is .None && a.menu is .None { v.key(.Escape, ui.Mods {}, .Agent { step: .Panel }) }
+    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 10.0, align: .Center }) { mut v =>
+        section(mut v, "title", t.tr("Agent activity"), t)
+        icon_button(mut v, "close", t.tr("Close"), .Close, 17.0, t.text, t, .Agent { step: .Panel })
+    }
+    switch(mut v, "which", t) { mut v =>
+        part_of(mut v, "changes", t.tr("Changes"), g.only_changes, t, .Changes { only: true })
+        part_of(mut v, "everything", t.tr("Everything"), !g.only_changes, t, .Changes { only: false })
+    }
+    scroller(a, mut v, "tasks", ui.Box { w: .Fill, h: .Fill, gap: 18.0 }, 4.0, true) { mut v =>
+        let any = false
+        for i in 0..g.tasks.len() {
+            let k: view AgentTask = g.tasks[g.tasks.len() - 1 - i]
+            if g.only_changes && k.deeds.find_index({ d => !(d.undo is .None) || d.undone }) is .None { continue }
+            any = true
+            task(a, k, t, mut v)
+        }
+        if !any { paragraph(mut v, "nothing", if g.only_changes { t.tr("The agent hasn't changed anything.") } else { t.tr("What an agent does with your music shows up here.") }, SIDE_PANEL_W - 40.0, 14.0, ui.FACE_REGULAR, t.soft) }
+    }
+    let line = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.line)) })
+    v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+    switch(mut v, "modes", t) { mut v =>
+        for mode in [AgentMode.Ambient, AgentMode.Follow, AgentMode.Silent] { part_of(mut v, mode_name(mode), t.tr(mode_name(mode)), g.mode == mode, t, .Mode { mode }) }
+    }
+    paragraph(mut v, "about", match g.mode { .Ambient => t.tr("Shows what the agent does, and stays on your page."), .Follow => t.tr("Goes along to the playlists the agent changes."), .Silent => t.tr("Shows nothing outside this panel.") }, SIDE_PANEL_W - 40.0, 12.5, ui.FACE_REGULAR, t.soft)
+    v.row("grants", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, gap: 16.0, align: .Center }) { mut v =>
+        grant(mut v, "lists", t.tr("Playlists"), g.playlists, t)
+        grant(mut v, "playback", t.tr("Playback"), g.playback, t)
+        grant(mut v, "library", t.tr("Library"), g.library, t)
+    }
+}
+
+/// Whether the agent may change something.
+priv fn grant(mut v: ui.View<Msg>, key: str, name: str, may: bool, t: ownplayer.themes.Theme) {
+    v.row(key, ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        icon(mut v, "mark", if may { .Check } else { .Shield }, 13.0, ownplayer.themes.ink(if may { t.accent_text } else { t.soft }))
+        words(mut v, "name", if may { name.clone() } else { t.put("{1}, read only", [name.clone()]) }, .Hug, 12.5, ui.FACE_MEDIUM, if may { t.text } else { t.soft })
+    }
+}
+
+/// "14:05", by the clock on the wall.
+fn App.wall_time(a: App, at: u64) -> str {
+    let minutes = std.num.max(at.to_i64() + a.zone_s, 0) / 60
+    let (h, m) = (minutes / 60 % 24, minutes % 60)
+    "${if h < 10 { "0" } else { "" }}$h:${if m < 10 { "0" } else { "" }}$m"
+}
+
+priv fn task(a: App, k: AgentTask, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let busy = k.ended is .None
+    let st = v.style(if busy { ui.Style { radius: 16.0, bg: .Some(ownplayer.themes.ink(t.page).with_alpha(0.6)), pad: ui.Insets.all(13.0) } } else { ui.Style {} })
+    let room = SIDE_PANEL_W - 40.0 - if busy { 26.0 } else { 0.0 }
+    v.col_ix(k.id, ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: st }) { mut v =>
+        v.row("task", ui.Box { w: .Fill, h: .Fixed { pt: if busy { 44.0 } else { 32.0 } }, gap: 12.0, align: .Center }) { mut v =>
+            if busy { agent_sign(mut v, "mark", true, 32.0, t) }
+            v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                words(mut v, "name", k.name(t), .Fill, 14.5, ui.FACE_BOLD, t.text)
+                if busy { words(mut v, "status", if k.status.is_empty() { t.tr("Working") } else { k.status.clone() }, .Fill, 12.5, ui.FACE_REGULAR, t.soft) }
+            }
+            if !busy { words(mut v, "time", a.wall_time(k.began), .Hug, 12.5, ui.FACE_REGULAR, t.soft) }
+        }
+        v.spacer("under", .Fill, .Fixed { pt: 6.0 })
+        // The newest is at the top, so the line ends at the first.
+        let first: u64 = 0
+        for d in k.deeds { if first == 0 && (!a.agent.only_changes || !(d.undo is .None) || d.undone) { first = d.id } }
+        for i in 0..k.deeds.len() {
+            let d: view Deed = k.deeds[k.deeds.len() - 1 - i]
+            if a.agent.only_changes && d.undo is .None && !d.undone { continue }
+            deed(a, d, room, d.id == first, t, mut v)
+        }
+        if k.undoable() > 1 { v.row("actions", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .End, justify: .Center }) { mut v => small_undo(mut v, "undo", t.tr("Undo all"), .UndoTask { task: k.id }, t) } }
+    }
+}
+
+priv fn small_undo(mut v: ui.View<Msg>, key: str, label: str, step: AgentStep, t: ownplayer.themes.Theme) {
+    let st = feel(mut v, key, t, ui.Style { corners: .Capsule, pad: ui.Insets.xy(11.0, 0.0), bg: .Some(ownplayer.themes.ink(t.page)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Agent { step: step.clone() })
+        icon(mut v, "mark", .Restore, 13.0, ownplayer.themes.ink(t.text))
+        words(mut v, "label", label, .Hug, 12.5, ui.FACE_SEMIBOLD, t.text)
+    }
+}
+
+const LEAD: f32 = 36.0
+const ROW_PICTURE: f32 = 34.0
+
+/// One thing that was done. What it is about is shown by covers, or by the artist's photo.
+priv fn deed(a: App, d: Deed, room: f32, last: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let artist: Option<u64> = if d.artist.is_empty() { .None } else { a.artists.find_index({ x => x.key == d.artist }) }
+    let one = d.songs.len() == 1
+    let song: Option<u64> = if one { a.place_of(d.songs[0]) } else { .None }
+    let strip = d.songs.len() > 1
+    let high = 46.0 + if strip { ROW_PICTURE + 10.0 } else { 0.0 }
+    v.row_ix(d.id, ui.Box { w: .Fill, h: .Fixed { pt: high }, gap: 12.0 }) { mut v =>
+        v.col("lead", ui.Box { w: .Fixed { pt: LEAD }, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+            v.decorative()
+            if artist is .None && song is .None { deed_icon(mut v, "icon", d, LEAD, t) } else {
+                v.stack("picture", ui.Box { w: .Fixed { pt: LEAD }, h: .Fixed { pt: LEAD } }) { mut v =>
+                    if artist is .Some(i) { portrait(mut v, "photo", a, a.artists[i], LEAD) } else if song is .Some(i) { cover(mut v, "cover", a, i, LEAD, 8.0) }
+                    // What kind of thing it was, in the corner.
+                    v.row("corner", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: LEAD - 14.0, top: LEAD - 14.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        let ring = v.style(ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.bar)) })
+                        v.stack("mark", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, style: ring }) { mut v => centered_icon(mut v, deed_mark(d), 11.0, if d.can_undo() { t.accent_text } else { t.soft }) }
+                    }
+                }
+            }
+            if !last {
+                let line = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.line)) })
+                v.rect("line", ui.Box { w: .Fixed { pt: 1.5 }, h: .Fill, style: line })
+                v.spacer("end", .Fixed { pt: 1.0 }, .Fixed { pt: 0.0 })
+            }
+        }
+        v.col("what", ui.Box { w: .Fill, h: .Hug, gap: 7.0 }) { mut v =>
+            v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: LEAD }, gap: 10.0, align: .Center }) { mut v =>
+                deed_words(d, t, mut v)
+                if d.can_undo() { small_undo(mut v, "undo", t.tr("Undo"), .Undo { deed: d.id }, t) } else { words(mut v, "time", if d.undone { t.tr("Undone") } else { a.wall_time(d.at) }, .Hug, 12.5, ui.FACE_REGULAR, t.soft) }
+            }
+            if strip {
+                v.row("pictures", ui.Box { w: .Fill, h: .Fixed { pt: ROW_PICTURE }, gap: 9.0, align: .Center }) { mut v =>
+                    let fit = std.num.min(((room - LEAD - 12.0 - 40.0) / (ROW_PICTURE + 6.0)).to_u64(), 6)
+                    covers(a, d, fit, ROW_PICTURE, false, t, mut v)
+                    let shown = std.num.min(d.songs.len(), fit)
+                    if d.total > shown { words(mut v, "more", "+${d.total - shown}", .Hug, 12.5, ui.FACE_SEMIBOLD, t.soft) }
+                }
+            }
+        }
+    }
+}

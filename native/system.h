@@ -14,4 +14,7 @@ uint64_t op_system_language(uint8_t *into, uint64_t room);
 // terminal. Returns 1 when it does.
 int32_t op_system_stderr(const uint8_t *path, uint64_t n);
 
+// How many seconds the computer's clock is ahead of UTC at `at`, in seconds since 1970.
+int64_t op_system_ahead(int64_t at);
+
 #endif

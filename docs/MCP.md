@@ -63,12 +63,23 @@ assistant reads it again.
 
 ## Watching and undoing
 
-Click **Agent Mode** above Add music to see what the assistant did, the latest change and the
-permissions. The modes choose how much you see:
+While an assistant works, a pill at the top of the window says what it is doing, and for a few seconds
+after that what came of it. Click it to see the latest steps.
 
-- **Ambient** marks new songs in playlists and on the sound map, and keeps your page.
+The button on the right edge of the window opens **Agent activity**: everything the assistant did, task
+by task, with the covers and artists it was about, an **Undo** for each change, and the permissions.
+
+The first time you open a playlist after an assistant changed it, songs it added are marked **New** and
+songs it removed are shown crossed out where they were. **Remove** and **Put back** change one song. The
+bar at the bottom undoes or keeps everything, and goes away by itself after a few seconds, which keeps
+the changes. The next time you open the playlist, nothing is marked.
+
+The modes choose how much you see:
+
+- **Ambient** shows all of this, and keeps your page.
 - **Follow** also opens the playlist or the place on the map the assistant works on.
 - **Silent** shows nothing until you open the panel.
 
-**Undo** takes back the latest change if nobody has changed the same thing since. A task label clears
-after two minutes without requests. Closing OwnPlayer ends the session.
+**Undo** leaves your own later edits to a playlist alone. A playlist the assistant made is only deleted
+if nobody else has changed it, and a favorite or a song detail only goes back if it is still as the
+assistant left it. A task ends after two minutes without requests. Closing OwnPlayer ends the session.

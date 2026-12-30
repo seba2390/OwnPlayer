@@ -194,35 +194,60 @@ fn slider(mut v: ui.View<Msg>, key: str, label: str, ratio: f32, step: f32, widt
     }
 }
 
-const FADER_KNOB: f32 = 22.0
+/// The room above and below the handle of a slider that is all the way up or down.
+const FADER_ROOM: f32 = 7.0
 
-/// An upright slider `height` tall for a gain, filled from the bottom. `ratio` runs from 0 at the bottom to 1.
-fn fader(mut v: ui.View<Msg>, key: str, label: str, ratio: f32, gain: f32, height: f32, t: ownplayer.themes.Theme, send: |f32, bool| -> Msg) {
+/// A thin pane on glass, which lets what is behind it through.
+fn pane(t: ownplayer.themes.Theme) -> ui.Color { ownplayer.themes.ink(t.text).with_alpha(if t.dark { 0.03 } else { 0.08 }) }
+
+/// Where the theme sets nothing off by its ground, a pane has a line around it.
+fn pane_edge(t: ownplayer.themes.Theme) -> f32 { if t.bar == t.page { 1.0 } else { 0.0 } }
+
+/// Where in a slider `height` tall the handle for `ratio` is, from the top.
+fn fader_y(ratio: f32, height: f32) -> f32 { FADER_ROOM + (height - FADER_ROOM * 2.0) * (1.0 - ui.clamp01(ratio)) }
+
+/// The ratio that has its handle `y` from the top.
+fn fader_ratio(y: f32, height: f32) -> f32 { 1.0 - ui.clamp01((y - FADER_ROOM) / (height - FADER_ROOM * 2.0)) }
+
+/// An upright pane to drag for a gain, filled from the middle to where the gain is. `value` stands in the half that
+/// stays empty. What is `on` has the theme's colour.
+fn fader(mut v: ui.View<Msg>, key: str, label: str, value: str, gain: f32, width: f32, height: f32, on: bool, t: ownplayer.themes.Theme, send: |f32, bool| -> Msg) {
     let limit = ownplayer.equalizer.MAX_DB
-    let at = ui.clamp01(ratio)
-    let knob_y = std.num.max(height - FADER_KNOB, 1.0) * (1.0 - at)
+    let at = ui.clamp01(gain / limit / 2.0 + 0.5)
     let step = 0.5 / limit / 2.0
-    v.stack(key, ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: height } }) { mut v =>
-        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), font: unseen() })
+    v.stack(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: height } }) { mut v =>
         let owner = v.scope_id().child("grab")
         let g = lit(mut v, "grab")
-        v.button_box("grab", label, .Fill, .Fill, clear, send(at, true))
+        let rest = pane(t)
+        let back = v.style(ui.Style { radius: 15.0, bg: .Some(rest.with_alpha(rest.a * (1.0 + 0.7 * g))), border_w: pane_edge(t), border: .Some(ownplayer.themes.ink(t.line)), font: unseen() })
+        v.button_box("grab", label, .Fill, .Fill, back, send(at, true))
         v.describe_range(gain, -limit, limit, true, true)
         v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
             if ev.kind is .Cancel { return .Some(send(at, true)) }
-            let to = 1.0 - ui.clamp01((ev.y - ev.rect.y - FADER_KNOB / 2.0) / (ev.rect.h - FADER_KNOB))
-            .Some(send(to, ev.kind is .End))
+            .Some(send(fader_ratio(ev.y - ev.rect.y, ev.rect.h), ev.kind is .End))
         })
         v.on_key(.Down, ui.Mods {}, send(ui.clamp01(at - step), true))
         v.on_key(.Up, ui.Mods {}, send(ui.clamp01(at + step), true))
         v.stack("looks", ui.Box.fill()) { mut v =>
             v.decorative()
-            let middle = knob_y + FADER_KNOB / 2.0
-            bar(mut v, "track", 0.0, height, t.selected)
-            bar(mut v, "fill", middle, height - middle, t.accent)
-            v.col("knob_col", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: knob_y, right: 0.0, bottom: 0.0 } }) { mut v =>
-                let knob = v.style(ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.accent)), border_w: 4.0, border: .Some(ownplayer.themes.ink(t.bar)), focus_for: owner, scale: if t.calm { 1.0 } else { 1.0 + 0.15 * g } })
-                v.col("knob", ui.Box { w: .Fixed { pt: FADER_KNOB }, h: .Fixed { pt: FADER_KNOB }, style: knob }) { mut _v => }
+            let middle = height / 2.0
+            let y = fader_y(at, height)
+            let tone = ownplayer.themes.ink(if on { t.accent } else { t.soft })
+            // What is turned down is paler than what is turned up.
+            let full = if gain < 0.0 { tone.with_alpha(0.45) } else { tone }
+            let fill = v.style(ui.Style { bg: .Some(full) })
+            v.col("fill_col", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: std.num.min(y, middle), right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.rect("fill", ui.Box { w: .Fill, h: .Fixed { pt: std.f32.abs(y - middle) }, style: fill })
+            }
+            let zero = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.soft).with_alpha(0.35)) })
+            v.col("zero_col", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: middle - 0.5, right: 0.0, bottom: 0.0 } }) { mut v => v.rect("zero", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: zero }) }
+            v.col("knob_col", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: y - 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let knob = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.text)), focus_for: owner })
+                v.rect("knob", ui.Box { w: .Fixed { pt: 20.0 + if t.calm { 0.0 } else { 6.0 * g } }, h: .Fixed { pt: 4.0 }, style: knob })
+            }
+            v.col("value_col", ui.Box { w: .Fill, h: .Fill, justify: if gain > 0.0 { .End } else { .Start }, pad: ui.Insets.xy(0.0, 11.0) }) { mut v =>
+                let st = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_BOLD, .Center), color: .Some(ownplayer.themes.ink(t.text)) })
+                v.text_box("value", value, .Fill, .Fixed { pt: 18.0 }, st)
             }
         }
     }
@@ -245,14 +270,6 @@ fn toggle(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: ownplayer.them
             let knob = v.style(ui.Style { corners: .Circle, bg: .Some(ink_between(t.soft, t.on_accent, s)) })
             v.rect("knob", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, style: knob })
         }
-    }
-}
-
-/// A thin upright line, `top` down from the top of the stack it is in.
-priv fn bar(mut v: ui.View<Msg>, key: str, top: f32, height: f32, rgb: u32) {
-    v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
-        let st = v.style(ui.Style { corners: .Capsule, bg: .Some(ownplayer.themes.ink(rgb)) })
-        v.col("line", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: height }, style: st }) { mut _v => }
     }
 }
 

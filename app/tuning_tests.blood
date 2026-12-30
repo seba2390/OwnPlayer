@@ -4,6 +4,24 @@ test "sliders move in half decibels and read as signed gains" {
     assert gain_at(0.0) == -12.0 && gain_at(1.0) == 12.0 && gain_at(0.5) == 0.0
     assert gain_at(place_of(3.5)) == 3.5 && gain_at(0.51) == 0.0
     assert [signed(g) for g in [4.5f32, 0.0, -0.5, -12.0]] == ["+4.5", "0.0", "-0.5", "-12.0"]
+    assert [short(g) for g in [4.5f32, 6.0, 0.0, -10.0]] == ["+4.5", "+6", "0", "-10"]
+}
+
+test "a slider's handle is where the pointer let it go, all the way to both ends" {
+    for h in [FADER_H, FADER_LOW_H] {
+        assert fader_ratio(0.0, h) == 1.0 && fader_ratio(h, h) == 0.0
+        for g in [-12.0f32, -4.5, 0.0, 6.0, 12.0] { assert gain_at(fader_ratio(fader_y(place_of(g), h), h)) == g }
+    }
+}
+
+test "a profile's picture keeps every gain inside it" {
+    let gains: [f32; 10] = [12.0, 5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -12.0]
+    assert shape_at(gains, 0).y == 2.0 && shape_at(gains, 9).y == SHAPE_H - 2.0 && shape_at(gains, 4).y == SHAPE_H / 2.0
+    assert shape_at([0.0; 10], 9).x == SHAPE_W - 1.5
+}
+
+test "six profiles stand on a line" {
+    assert [lines_for(n) for n in [6u64, 7, 12, 13, 30]] == [1u64, 2, 2, 3, 5]
 }
 
 test "a tuned sound reaches the player at once and is back after a restart" {

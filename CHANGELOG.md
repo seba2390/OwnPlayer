@@ -6,6 +6,11 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The equalizer is a pane of glass with the page blurred behind it on a Mac. Its sliders are wide and fill
+  from the middle, up or down, and each profile shows a small picture of its sound.
+
 ## [0.10.0] - 2026-12-30
 
 ### Added

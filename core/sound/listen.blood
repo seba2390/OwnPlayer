@@ -55,5 +55,7 @@ priv fn hear(id: str, path: str, duration_ms: u64, finer: bool, tags: [str]) -> 
 /// The words for a song that the finer model hears first. It is no worse a neighbour without them.
 priv fn heard_in(path: str, duration_ms: u64) -> Vec<str> needs { std.sys.Fs, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder } {
     let model = ownplayer.embedder.Embedder.model()
-    try { ownplayer.embedder.Embedder.embed(ownplayer.clips.read(path, model.rate, model.samples, duration_ms)?)?.tags } catch { _ => [] }
+    try { ownplayer.embedder.Embedder.embed(ownplayer.clips.read(path, model.rate, model.samples, duration_ms)?)?.tags } catch {
+        ownplayer.media.Error.Unreadable { .. } | ownplayer.media.Error.Unsupported { .. } | ownplayer.embedder.Unavailable { .. } => []
+    }
 }

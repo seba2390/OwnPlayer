@@ -8,6 +8,8 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ### Added
 
+- Songs in a playlist can be dragged up and down to change their order. The others make room, the list
+  rolls on at its ends, and Escape puts the song back.
 - A magnifying glass in the search fields of the side panel and of "Artist news".
 - Pointing at a release on an artist's page that isn't in the library shows the symbol for opening in the
   browser, on the covers of the discography and in the career timeline.

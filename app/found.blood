@@ -27,7 +27,7 @@ fn found(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             if !f.artists.is_empty() || !f.albums.is_empty() { v.spacer("space_songs", .Fill, .Fixed { pt: 4.0 }) }
             heading(mut v, "songs", t.tr("Songs"), .Songs, t)
             v.col("song_rows", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                for r in 0..std.num.min(a.shown.len(), SONGS_FOUND) { song_row(a, r, t, mut v) }
+                for r in 0..std.num.min(a.shown.len(), SONGS_FOUND) { song_row(a, Seat { row: r, name: r }, t, mut v) }
             }
         }
     }

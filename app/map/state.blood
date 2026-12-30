@@ -31,6 +31,10 @@ pub enum MapMsg {
 @derive(Copy)
 priv struct Grip { x: f32, y: f32, from_x: f32, from_y: f32, clicks: u32, moved: bool = false }
 
+/// The view on its way from one place to another. It sets out with the first picture after it was asked for.
+@derive(Copy)
+priv struct Glide { from: ownplayer.camera.Camera, to: ownplayer.camera.Camera, began_ns: Option<u64> = .None }
+
 /// A group's name and where it goes on the map.
 @derive(Copy)
 pub struct Sign { pub x: f32, pub y: f32, pub group: u64 }
@@ -70,6 +74,10 @@ pub struct SoundMap {
     /// follow, the whole card stands for that song.
     tapped: u64 = 0
     grip: Option<Grip> = .None
+    glide: Option<Glide> = .None
+    /// The song the last click was on. The view moves off with that, so a second click is meant for the same song
+    /// wherever it lands.
+    clicked: Option<str> = .None
     /// Whether the listener moved the map, so a new arrangement leaves the view where it is.
     moved: bool = false
     /// Whether anything has asked for the map yet, and whether that includes listening to new songs.

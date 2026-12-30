@@ -24,7 +24,30 @@ fn Rig.work(mut r: Rig) -> Vec<str> needs { sql.Db, std.sys.Clock, std.tasks.Tas
     out
 }
 
-fn Rig.map(mut r: Rig, move msg: MapMsg) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } { r.send(.Map { msg }) }
+fn Rig.map(mut r: Rig, move msg: MapMsg) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
+    r.send(.Map { msg })
+    r.settle()
+}
+
+/// Lets the view arrive where it is going.
+fn Rig.settle(mut r: Rig) {
+    let _ = r.app.glide_map(1)
+    let _ = r.app.glide_map(1 + ZOOM_NS)
+    assert r.app.map.glide is .None
+}
+
+/// Whether the chosen song and all it is linked to are well inside the map.
+fn Rig.shows_links(r: Rig) -> bool {
+    let .Some(node) = r.app.chosen_node() else { return false }
+    let (w, h) = r.app.map_size()
+    let all: Vec<u64> = [node]
+    for (other, _) in r.app.map.links[node] { all.push(other) }
+    for i in all {
+        let (x, y) = r.app.map.camera.show(r.app.map.graph.nodes[i].x, r.app.map.graph.nodes[i].y)
+        if x < SONG_MARGIN - 0.1 || y < SONG_MARGIN - 0.1 || x > w - SONG_MARGIN + 0.1 || y > h - SONG_MARGIN + 0.1 { return false }
+    }
+    true
+}
 
 /// Where a song shows on the map.
 fn Rig.spot(r: Rig, title: str) -> (f32, f32) {
@@ -66,18 +89,60 @@ test "a click chooses, a drag moves the map, and a click beside the songs lets g
         let (x, y) = r.spot("Birch")
         r.map(.Press { x, y, clicks: 1 })
         r.map(.Release)
-        assert r.chosen() == "Birch"
+        assert r.chosen() == "Birch" && r.shows_links()
+        let at = r.spot("Birch").0
         r.map(.Press { x: 1.0, y: 1.0, clicks: 1 })
         r.map(.Drag { x: 31.0, y: 1.0 })
         r.map(.Release)
-        assert r.chosen() == "Birch" && std.f32.abs(r.spot("Birch").0 - x - 30.0) < 0.01
+        assert r.chosen() == "Birch" && std.f32.abs(r.spot("Birch").0 - at - 30.0) < 0.01
         r.map(.Press { x: 1.0, y: 1.0, clicks: 1 })
         r.map(.Release)
         assert r.chosen() == ""
         r.map(.Fit)
+        let (x, y) = r.spot("Birch")
         r.map(.Press { x, y, clicks: 2 })
         r.map(.Release)
         assert r.app.playing_id() == .Some(id_of("Birch")) && r.app.player.queue.ids.len() == 3
+    } }
+}
+
+test "a click brings a song and everything it is linked to into view, and a second click plays that song" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        ownplayer.store.save([song("Song $i", "Ann") for i in 0..400])?
+        let r = rig()?
+        defer r.close()
+        r.spread()
+        let whole = r.app.map.camera.scale
+        for i in [0u64, 57, 210, 399] {
+            r.map(.Fit)
+            // Songs lie close together this far out, so whichever is nearest is chosen.
+            let (x, y) = r.app.map.camera.show(r.app.map.graph.nodes[i].x, r.app.map.graph.nodes[i].y)
+            r.map(.Press { x, y, clicks: 1 })
+            r.map(.Release)
+            assert r.shows_links() && r.app.map.camera.scale > whole * 1.5 && r.app.map.hovered is .None
+        }
+        // The second click comes while the view is moving, when another song is under the pointer.
+        r.map(.Fit)
+        let n: view ownplayer.graph.Node = r.app.map.graph.nodes[399]
+        let (x, y) = r.app.map.camera.show(n.x, n.y)
+        r.send(.Map { msg: .Press { x, y, clicks: 1 } })
+        r.send(.Map { msg: .Release })
+        let picked = r.app.map.chosen.clone()
+        let _ = r.app.glide_map(1)
+        assert r.app.glide_map(1 + ZOOM_NS / 2) && r.app.map.camera.scale > whole
+        r.send(.Map { msg: .Hover { node: .Some(3) } })
+        assert r.app.map.hovered is .None
+        r.send(.Map { msg: .Press { x, y, clicks: 2 } })
+        r.send(.Map { msg: .Release })
+        assert picked is .Some(_) && r.app.playing_id() == picked && r.app.map.chosen == picked
+        r.settle()
+        assert r.shows_links()
+        // Taking hold of the map stops it.
+        r.send(.Map { msg: .Step { farthest: true } })
+        let _ = r.app.glide_map(1)
+        r.send(.Map { msg: .Press { x: 1.0, y: 1.0, clicks: 1 } })
+        assert !r.app.glide_map(1 + ZOOM_NS)
     } }
 }
 
@@ -91,9 +156,7 @@ test "the arrows walk along the links, Enter plays and Escape lets go" {
         let first = r.chosen()
         r.map(.Step { farthest: false })
         assert first != "" && r.chosen() != first
-        let (w, h) = r.app.map_size()
-        let at = r.spot(r.chosen())
-        assert std.f32.abs(at.0 - w / 2.0) < 0.01 && std.f32.abs(at.1 - h / 2.0) < 0.01
+        assert r.shows_links()
         r.map(.PlayChosen)
         assert r.app.playing_id() == r.app.map.chosen
         r.map(.Clear)
@@ -124,7 +187,9 @@ test "visiting a song before the first map waits for it" {
         defer r.close()
         r.map(.Visit { id: id_of("Cedar") })
         let _ = r.work()
-        assert r.chosen() == "Cedar" && std.f32.abs(r.spot("Cedar").0 - r.app.map_size().0 / 2.0) < 0.01
+        assert r.chosen() == "Cedar"
+        r.settle()
+        assert r.shows_links()
     } }
 }
 
@@ -224,10 +289,12 @@ test "the pointer finds the songs where they are drawn: hovering, clicking, scro
         r.point(mut w, .Down { x, y })
         r.point(mut w, .Up { x, y })
         assert r.chosen() == "Birch"
+        r.settle()
+        let there = r.spot("Birch").0
         r.point(mut w, .Down { x, y })
         r.point(mut w, .Move { x: x + 30.0, y })
         r.point(mut w, .Up { x: x + 30.0, y })
-        assert std.f32.abs(r.spot("Birch").0 - at.0 - 30.0) < 0.1
+        assert std.f32.abs(r.spot("Birch").0 - there - 30.0) < 0.1
         // The zoom buttons lie over the map without letting go of the song.
         let (mw, mh) = r.app.map_size()
         let near = r.app.map.camera.scale

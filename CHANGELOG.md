@@ -10,6 +10,11 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 - A magnifying glass in the search fields of the side panel and of "Artist news".
 
+### Changed
+
+- Pressing a song on the sound map zooms in on it and all the songs it is linked to. The same goes for the
+  songs in the card beside the map, the arrow keys and "Now playing".
+
 ## [0.10.0] - 2026-12-30
 
 ### Added

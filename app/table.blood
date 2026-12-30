@@ -105,7 +105,7 @@ priv fn songs(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         let above = 0u64
         for line in 0..at.first { if above < a.ghosts.len() && a.ghosts[above].line == line { above += 1 } }
         for line in at.first..std.num.min(at.end, a.rows()) {
-            if above < a.ghosts.len() && a.ghosts[above].line == line { ghost_row(a, above, t, mut v); above += 1 } else { song_row(a, line - above, t, mut v) }
+            if above < a.ghosts.len() && a.ghosts[above].line == line { ghost_row(a, above, t, mut v); above += 1 } else { song_row(a, a.seat_at(line - above), t, mut v) }
         }
     }
     // An input handler belongs to the container that just closed.
@@ -114,22 +114,32 @@ priv fn songs(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
 
 fn wheel(move ev: ui.InputEvent) -> ui.Reply<Msg> { match ev.kind { .Wheel { dy, precise, .. } => .Send(.Scroll { dy, precise }), _ => .Pass } }
 
-fn song_row(a: App, r: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+fn song_row(a: App, at: Seat, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let r = at.row
     let song: view ownplayer.track.Track = a.tracks[a.shown[r]]
     let (title, artist, album) = widths(a)
+    let carries = a.can_carry()
+    let moving = a.is_carrying()
+    // The song itself is drawn over the page then, and here is only the room for it.
+    let off = if a.carry is .Some(c) { c.lifted && c.row == at.name } else { false }
     let playing = if a.at.page is .Queue { a.player.queue.at == a.places.get_cloned(r) } else { a.playing_id() == .Some(song.id.clone()) }
     let picked = a.selected == .Some(r)
     let changed = a.agent.highlight > 0 && !(a.agent.mode is .Silent) && a.agent.touched.contains(song.id)
     let ink = if playing || changed { t.accent_text } else { t.text }
-    let over = v.hover_within(v.scope_id().index(r))
+    let over = !moving && v.hover_within(v.scope_id().index(at.name))
     let fresh = a.is_new(song.id)
-    let st = feel_row(mut v, r, t, ui.Style {
-        radius: 10.0, pad: ui.Insets.xy(10.0, 0.0)
+    let look = ui.Style {
+        radius: 10.0, pad: ui.Insets { left: if carries { 0.0 } else { 10.0 }, top: 0.0, right: 10.0, bottom: 0.0 }
+        opacity: if off { 0.0 } else { 1.0 }, animate: moving && !off, transition: if moving && !off { .Curve(MAKE_ROOM) } else { .Inherit }
         bg: .Some(if picked || playing { ownplayer.themes.ink(t.selected) } else if fresh { ui.Color.over_srgb(ownplayer.themes.ink(t.page), ownplayer.themes.ink(t.accent), 0.11) } else if changed { ui.Color.from_rgb(t.accent, if t.calm { 0.12 } else { 0.18 * a.agent.highlight.to_f32() / AGENT_MS.to_f32() }) } else { ui.Color.clear() })
-    })
-    v.row_ix(r, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, style: st }) { mut v =>
+    }
+    // The pointer has its hands full while it carries a song.
+    let st = if moving { v.style(look) } else { feel_row(mut v, at.name, t, look) }
+    v.row_ix(at.name, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, style: st }) { mut v =>
         v.on_click(.Pick { row: r })
+        if carries { v.on_drag(|ev: ui.DragEvent| -> Option<Msg> { carry_drag(a, r, ev, || -> Msg { .Pick { row: r } }) }) }
         v.describe(if picked { ui.SELECTED } else { 0 }, if playing { t.tr("Playing") } else { "" })
+        if carries { grip(mut v, over, t) }
         if a.at.page is .Albums {
             // Every cover would be the same, so an album shows its track numbers.
             words(mut v, "number", if song.number == 0 { "" } else { "${song.number}" }, .Fixed { pt: 36.0 }, 14.0, ui.FACE_REGULAR, t.soft)
@@ -146,8 +156,8 @@ fn song_row(a: App, r: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             }
         }
         gap(mut v, "g1")
-        if artist > 0.0 { cell(mut v, "artist", artist - 12.0) { mut v => artist_link_sought(a, mut v, "name", song.artist, sought, artist - 12.0, 14.0, ui.FACE_REGULAR, t.soft, t) }; gap(mut v, "g2") }
-        if album > 0.0 { cell(mut v, "album", album - 12.0) { mut v => link_sought(mut v, "name", song.album, sought, album - 12.0, 14.0, ui.FACE_REGULAR, t.soft, t, a.to_album(a.shown[r])) }; gap(mut v, "g3") }
+        if artist > 0.0 { cell(mut v, "artist", artist - 12.0) { mut v => artist_link_sought(a, mut v, "name", song.artist, sought, artist - 12.0, 14.0, ui.FACE_REGULAR, t.soft, t, if carries { .Some(r) } else { .None }) }; gap(mut v, "g2") }
+        if album > 0.0 { cell(mut v, "album", album - 12.0) { mut v => link_sought(mut v, "name", song.album, sought, album - 12.0, 14.0, ui.FACE_REGULAR, t.soft, t, a.to_album(a.shown[r])); if carries { carry_link(a, r, mut v, .Albums, if a.album_of(a.shown[r]) is .Some(g) { g.key.clone() } else { "" }) } }; gap(mut v, "g3") }
         words(mut v, "time", ownplayer.track.format_duration(song.duration_ms), .Fixed { pt: TIME_W }, 14.0, ui.FACE_REGULAR, t.soft)
         v.row("tools", ui.Box { w: .Fixed { pt: TOOLS_W }, h: .Fill, align: .Center, justify: .End }) { mut v =>
             if fresh && !picked { pill(mut v, "take_out", t.tr("Remove"), .None, false, 30.0, t, .Agent { step: .TakeOut { song: song.id.clone() } }) } else { tools(a, r, song, picked, t, mut v) }

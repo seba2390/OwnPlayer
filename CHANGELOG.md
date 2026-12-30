@@ -6,6 +6,11 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Songs in a playlist can be dragged up and down to change their order. The others make room, the list
+  rolls on at its ends, and Escape puts the song back.
+
 ## [0.10.0] - 2026-12-30
 
 ### Added

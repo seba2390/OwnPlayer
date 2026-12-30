@@ -47,10 +47,14 @@ const LEAST_NAME: f32 = 30.0
 /// A song's artists, each name opening its own page. A guest without a page is only text.
 fn artist_link(a: App, mut v: ui.View<Msg>, key: str, credit: str, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme) { artist_link_sought(a, mut v, key, credit, "", room, pt, weight, rgb, t) }
 
-/// `artist_link` with what a search for `sought` matched marked in it.
-fn artist_link_sought(a: App, mut v: ui.View<Msg>, key: str, credit: str, sought: str, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme) {
+/// `artist_link` with what a search for `sought` matched marked in it. In a `row` that can be dragged, so can the names.
+fn artist_link_sought(a: App, mut v: ui.View<Msg>, key: str, credit: str, sought: str, room: f32, pt: f32, weight: u8, rgb: u32, t: ownplayer.themes.Theme, row: Option<u64> = .None) {
     let pieces = a.people.pieces(credit)
-    if pieces.len() < 2 { link_sought(mut v, key, credit, sought, room, pt, weight, rgb, t, a.to_artist(credit)); return }
+    if pieces.len() < 2 {
+        link_sought(mut v, key, credit, sought, room, pt, weight, rgb, t, a.to_artist(credit))
+        if row is .Some(r) { carry_link(a, r, mut v, .Artists, if a.people.first(credit) is .Some(at) { a.people.all[at].id.clone() } else { "" }) }
+        return
+    }
     let font = face(pt, weight)
     v.row(key, ui.Box { w: .Hug, h: .Hug }) { mut v =>
         let left = room
@@ -66,6 +70,7 @@ fn artist_link_sought(a: App, mut v: ui.View<Msg>, key: str, credit: str, sought
             let w = std.num.min(wide, left)
             if x.who is .Some(at) && a.people.all[at].leads {
                 link_sought(mut v, "name$i", x.text, sought, w, pt, weight, rgb, t, .Open { page: .Artists, key: a.people.all[at].id.clone() })
+                if row is .Some(r) { carry_link(a, r, mut v, .Artists, a.people.all[at].id) }
             } else { sought_words(mut v, "text$i", x.text, ownplayer.search.marks(x.text, sought), w, pt, weight, rgb, t) }
             left -= w
         }

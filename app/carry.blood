@@ -1,0 +1,218 @@
+/// Dragging a song to another place in its playlist. The song is lifted off the list and follows the pointer, the others
+/// make room where it would go, and when it is let go it glides in there.
+namespace ownplayer.app
+
+/// How far the pointer moves before a click becomes a drag.
+const LIFT: f32 = 4.0
+/// How close to an end of the list a song has to be held for the list to roll on, and how fast it does at most, in
+/// points a second.
+const ROLL_EDGE: f32 = 56.0
+const ROLL_SPEED: f32 = 1_100.0
+/// How far a song can be held below the last one.
+const BELOW_LAST: f32 = 14.0
+/// How the others make room, and how a song comes off the list and goes back.
+const MAKE_ROOM: motion.Spring = motion.Spring { duration: 0.2, bounce: 0.0 }
+const PICK_UP: motion.Token = motion.Token { enter: motion.Spring { duration: 0.14, bounce: 0.0 }, exit: motion.Spring { duration: 0.18, bounce: 0.0 } }
+/// By then a song that was let go lies still.
+const LANDED_NS: u64 = 260_000_000
+
+@derive(Copy)
+pub enum CarryStep {
+    /// The pointer went down at `y` on a row whose top is at `top`, both in the window.
+    Take { row: u64, y: f32, top: f32 }
+    To { x: f32, y: f32 }
+    Drop
+    /// Puts it back where it was.
+    Leave
+}
+
+/// A song being dragged, or on its way to its place after that.
+pub struct Carry {
+    pub row: u64
+    song: str
+    /// Where the pointer went down, where it is now, and how far below the row's top it took hold.
+    from_y: f32
+    y: f32
+    grab: f32
+    /// The top of the list in the window.
+    top: f32
+    /// Whether the pointer has moved far enough. Until then it is a click.
+    pub lifted: bool = false
+    /// The row where it was let go, and when.
+    pub landing: Option<(u64, u64)> = .None
+    /// When the list last rolled on.
+    rolled: u64 = 0
+}
+
+/// What a row shows and what it is called. Its name stays the same while it makes room, so that it is seen to move.
+@derive(Copy, Eq)
+struct Seat { row: u64, name: u64 }
+
+/// Whether the songs shown can be put in another order: only in a playlist that doesn't fill itself.
+fn App.can_carry(a: App) -> bool { a.at.page is .Playlist && a.shown.len() > 1 && !a.is_smart() }
+
+/// Whether a song is off the list, held or on its way back.
+fn App.is_carrying(a: App) -> bool { if a.carry is .Some(c) { c.lifted } else { false } }
+
+/// Whether the pointer holds one.
+fn App.holds_song(a: App) -> bool { if a.carry is .Some(c) { c.lifted && c.landing is .None } else { false } }
+
+/// Where the held song's top is in the window: at the pointer, but never outside the list.
+priv fn App.held_y(a: App, c: Carry) -> f32 {
+    let end = c.top + a.rows().to_f32() * ROW_H - ui.engine.points(a.list.offset())
+    let low = std.num.min(c.top + a.list_h() - ROW_H, end - ROW_H + BELOW_LAST)
+    std.num.max(std.num.min(c.y - c.grab, low), c.top)
+}
+
+/// The row where the held song would go now.
+fn App.carry_to(a: App, c: Carry) -> u64 {
+    if c.landing is .Some(l) { return l.0 }
+    if !c.lifted { return c.row }
+    let middle = a.held_y(c) + ROW_H / 2.0 - c.top + ui.engine.points(a.list.offset())
+    let line = std.num.max(middle / ROW_H, 0.0).to_u64()
+    let above = 0u64
+    for g in a.ghosts { if g.line < line { above += 1 } }
+    std.num.min(line.saturating_sub(above), a.shown.len().saturating_sub(1))
+}
+
+/// Which song stands in the place `at`, counted without the ghosts, while one is `from` its row on the way `to` another.
+fn seat(at: u64, from: u64, to: u64) -> u64 {
+    if at == to { from } else if from < to && at >= from && at < to { at + 1 } else if to < from && at > to && at <= from { at - 1 } else { at }
+}
+
+fn App.seat_at(a: App, at: u64) -> Seat {
+    let .Some(c) = a.carry else { return Seat { row: at, name: at } }
+    if !c.lifted { return Seat { row: at, name: at } }
+    let name = seat(at, c.row, a.carry_to(c))
+    // Once let go, the playlist itself has the new order.
+    Seat { row: if c.landing is .None { name } else { at }, name }
+}
+
+fn App.on_carry(mut a: App, step: CarryStep) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    match step {
+        .Take { row, y, top } => {
+            // Rows change their names once a song has landed, and a drag belongs to a name.
+            if a.is_carrying() || !a.can_carry() || row >= a.shown.len() { return }
+            a.carry = .Some(Carry {
+                row, song: a.tracks[a.shown[row]].id.clone(), from_y: y, y, grab: y - top
+                top: top - a.line_of(row).to_f32() * ROW_H + ui.engine.points(a.list.offset())
+            })
+        }
+        .To { x, y } => if a.carry.clone() is .Some(c) && c.landing is .None {
+            let far = std.f32.abs(x) > LIFT || std.f32.abs(y - c.from_y) > LIFT
+            let rolled = if c.lifted { c.rolled } else { std.sys.Clock.now() }
+            a.carry = .Some(Carry { y, lifted: c.lifted || far, rolled, ..c })
+        }
+        .Drop => a.let_go(true)?
+        .Leave => a.let_go(false)?
+    }
+}
+
+priv fn App.let_go(mut a: App, stays: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if !a.holds_song() { if !a.is_carrying() { a.carry = .None }; return }
+    let .Some(c) = a.carry.clone() else { return }
+    let from = c.row
+    let to = if stays { a.carry_to(c) } else { from }
+    a.carry = .Some(Carry { landing: .Some((to, std.sys.Clock.now())), ..c })
+    if from != to { a.arrange_list(.PlaceRow { row: from, to })? } else if stays { a.selected = .Some(to) }
+}
+
+/// Rolls the list on while a song is held at one of its ends, and forgets the song once it has landed or its list is gone.
+fn App.tend_carry(mut a: App) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let by: f32 = 0.0
+    let done = false
+    if a.carry is .Some(c) {
+        if c.landing is .Some(l) { done = now.saturating_sub(l.1) > LANDED_NS }
+        else if !a.can_carry() || c.row >= a.shown.len() || a.tracks[a.shown[c.row]].id != c.song { done = true }
+        else if c.lifted {
+            // Only on the way to that end, so that taking the first or last one in sight rolls nothing.
+            let (up, down) = (c.top + ROLL_EDGE - c.y, c.y - (c.top + a.list_h() - ROLL_EDGE))
+            let deep = if up > 0.0 && c.y < c.from_y { -up } else if down > 0.0 && c.y > c.from_y { down } else { 0.0 }
+            let past = std.num.min(now.saturating_sub(c.rolled).to_f32() / 1_000_000_000.0, 0.05)
+            by = std.num.clamp(deep / ROLL_EDGE, -1.0, 1.0) * ROLL_SPEED * past
+        }
+    }
+    if done { a.carry = .None; return }
+    if a.carry.clone() is .Some(c) { a.carry = .Some(Carry { rolled: now, ..c }) }
+    if by != 0.0 { let _ = a.list.scroll_by(by) }
+}
+
+/// What a drag on row `row`, or on something in the middle of its height, says. Letting go without having moved is a
+/// click, which says `tap`.
+fn carry_drag(a: App, row: u64, ev: ui.DragEvent, tap: || -> Msg) -> Option<Msg> {
+    match ev.kind {
+        .Start => .Some(.Carry { step: .Take { row, y: ev.y, top: ev.rect.y + (ev.rect.h - ROW_H) / 2.0 } })
+        .Move => .Some(.Carry { step: .To { x: ev.x - ev.start_x, y: ev.y } })
+        .End => if !a.holds_song() && std.f32.abs(ev.x - ev.start_x) <= LIFT && std.f32.abs(ev.y - ev.start_y) <= LIFT { .Some(tap()) } else { .Some(.Carry { step: .Drop }) }
+        .Cancel => .Some(.Carry { step: .Leave })
+    }
+}
+
+/// Lets a link in the row `row` be dragged like the row itself. It comes right after the link, which opens `key` on `page`.
+fn carry_link(a: App, row: u64, mut v: ui.View<Msg>, page: Page, key: str) {
+    v.on_drag(|ev: ui.DragEvent| -> Option<Msg> { carry_drag(a, row, ev, || -> Msg { .Open { page, key: key.clone() } }) })
+}
+
+/// Six small dots before a song under the pointer, which say that it can be dragged. They stand in the row's margin.
+fn grip(mut v: ui.View<Msg>, shows: bool, t: ownplayer.themes.Theme) {
+    v.row("grip", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.decorative()
+        if !shows { return }
+        v.canvas_static("dots", ui.Size { w: 8.0, h: 14.0 }) { mut c =>
+            for x in [2.0f32, 6.0] { for y in [2.5f32, 7.0, 11.5] { c.line(ui.canvas.Pt.new(x, y - 0.05), ui.canvas.Pt.new(x, y + 0.05), ui.canvas.StrokeStyle { width: 2.0, ink: ownplayer.themes.ink(t.soft), caps: ui.CAP_ROUND }) } }
+        }
+    }
+}
+
+/// The song off the list, over the page, and the place that is kept for it.
+fn carried(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let .Some(c) = a.carry else { return }
+    let held = c.lifted && c.landing is .None
+    // Asked for from the moment the pointer goes down, so that it starts at nothing.
+    let up = v.spring("carried", if held { 1.0 } else { 0.0 }, PICK_UP)
+    if !c.lifted { return }
+    let to = a.carry_to(c)
+    let row = if held { c.row } else { to }
+    if row >= a.shown.len() || a.tracks[a.shown[row]].id != c.song { return }
+    let place = c.top + a.line_of(to).to_f32() * ROW_H - ui.engine.points(a.list.offset())
+    let y = if held { a.held_y(c) } else { place + (a.held_y(c) - place) * up }
+    let side = 20.0f32
+    v.col("carried", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: SIDE_W + PAD - side, top: c.top, right: 0.0, bottom: 0.0 } }) }) { mut v =>
+        v.decorative()
+        let clip = v.style(ui.Style { clip_children: true })
+        v.stack("list", ui.Box { w: .Fixed { pt: a.table_w() + side * 2.0 }, h: .Fixed { pt: a.list_h() }, style: clip }) { mut v =>
+            if place >= c.top - ROW_H && place < c.top + a.list_h() {
+                put_at(mut v, "place", side, place - c.top) { mut v =>
+                    let st = v.style(ui.Style { radius: 10.0, bg: .Some(ownplayer.themes.ink(t.accent).with_alpha(0.1 * up)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.accent).with_alpha(0.3 * up)) })
+                    v.row("room", ui.Box { w: .Fixed { pt: a.table_w() }, h: .Fixed { pt: ROW_H }, style: st }) { mut _v => }
+                }
+            }
+            put_at(mut v, "song", side, y - c.top) { mut v => carried_song(a, row, up, t, mut v) }
+        }
+    }
+}
+
+priv fn put_at(mut v: ui.View<Msg>, key: str, x: f32, y: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v => body(mut v) }
+}
+
+priv fn carried_song(a: App, row: u64, up: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let i = a.shown[row]
+    let song: view ownplayer.track.Track = a.tracks[i]
+    let (title, artist, album) = widths(a)
+    let ground = ui.Color.over_srgb(ownplayer.themes.ink(t.page), ownplayer.themes.ink(t.selected), 0.55 + 0.45 * (1.0 - up))
+    let st = v.style(ui.Style {
+        radius: 10.0, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(ground), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.accent).with_alpha(0.45 * up))
+        shadow_blur: 22.0 * up, shadow_dy: 7.0 * up, shadow_alpha: (if t.dark { 0.55 } else { 0.24 }) * up, scale: 1.0 + 0.012 * up
+    })
+    v.row("row", ui.Box { w: .Fixed { pt: a.table_w() }, h: .Fixed { pt: ROW_H }, align: .Center, style: st }) { mut v =>
+        cover(mut v, "cover", a, i, 36.0, 6.0)
+        v.spacer("g0", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 })
+        words(mut v, "title", song.title, .Fixed { pt: title - 60.0 }, 14.0, ui.FACE_SEMIBOLD, if a.playing_id() == .Some(song.id.clone()) { t.accent_text } else { t.text })
+        v.spacer("g1", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 })
+        if artist > 0.0 { words(mut v, "artist", song.artist, .Fixed { pt: artist - 12.0 }, 14.0, ui.FACE_REGULAR, t.soft); v.spacer("g2", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 }) }
+        if album > 0.0 { words(mut v, "album", song.album, .Fixed { pt: album - 12.0 }, 14.0, ui.FACE_REGULAR, t.soft); v.spacer("g3", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 }) }
+        words(mut v, "time", ownplayer.track.format_duration(song.duration_ms), .Fixed { pt: TIME_W }, 14.0, ui.FACE_REGULAR, t.soft)
+    }
+}

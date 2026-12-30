@@ -22,6 +22,8 @@ pub enum ListStep {
     /// Takes a row out of the open playlist, or moves it up or down.
     DropRow { row: u64 }
     MoveRow { row: u64, by: i64 }
+    /// Puts a row where the row `to` is, which makes room for it.
+    PlaceRow { row: u64, to: u64 }
 }
 
 /// What the card with the rules does. The choices step through what there is.
@@ -164,6 +166,14 @@ fn App.arrange_list(mut a: App, move step: ListStep) needs { sql.Db } fails { sq
                 ownplayer.playlists.set_songs(a.lists.all[i])?
                 a.selected = .Some(to.to_u64())
             }
+        }
+        .PlaceRow { row, to } => if row != to && a.open_list() is .Some(i) && a.places.get_cloned(row) is .Some(at) && a.places.get_cloned(to) is .Some(goal) {
+            let song = a.lists.all[i].songs[at].clone()
+            let _ = (try a.lists.all[i].songs.remove(at)).ok()
+            // Going down, everything after it has moved up by one, so it lands behind the row that was there.
+            let _ = (try a.lists.all[i].songs.insert(goal, song)).ok()
+            ownplayer.playlists.set_songs(a.lists.all[i])?
+            a.selected = .Some(to)
         }
     }
     if !a.agent.marks.is_empty() { for p in a.lists.all { a.agent.follow_list(p) } }

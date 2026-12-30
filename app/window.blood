@@ -33,6 +33,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         }
         // Only the page itself can be blurred, so nothing else may float over it then.
         if a.shows_update() || a.shows_crash() { crash_card(a, t, mut v); update_card(a, t, mut v); scrollbars(a, true, t, mut v); return }
+        carried(a, t, mut v)
         pass_strip(a, t, mut v)
         marks_bar(a, t, mut v)
         agent_side(a, t, mut v)
@@ -67,6 +68,7 @@ priv fn contents(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
 
 priv fn keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Space, ui.Mods {}, .Toggle)
+    if a.holds_song() { v.key(.Escape, ui.Mods {}, .Carry { step: .Leave }) }
     if a.at.page is .Map { map_keys(mut v) } else {
         v.key(.Up, ui.Mods {}, .Move { by: -1 })
         v.key(.Down, ui.Mods {}, .Move { by: 1 })

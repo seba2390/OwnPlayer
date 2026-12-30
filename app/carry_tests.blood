@@ -1,0 +1,153 @@
+namespace ownplayer.app
+
+test "the others move up or down by one to make room" {
+    assert [seat(i, 1, 3) for i in 0..5] == [0, 2, 3, 1, 4]
+    assert [seat(i, 3, 0) for i in 0..5] == [3, 0, 1, 2, 4]
+    assert [seat(i, 2, 2) for i in 0..5] == [0, 1, 2, 3, 4]
+}
+
+/// A window with a playlist of `n` songs open in it, whose rows are where the pointer is sent.
+priv struct Hand { r: Rig, on: Said, w: ui.Scene<Msg>, shell: ui.FakeShell }
+/// The app while the window has it, and what a click or a drag said, until it is done.
+priv struct Said { app: App = App {}, all: Vec<Msg> = [] }
+priv fn say_it(mut s: Said, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> { s.all.push(move msg); cmds }
+priv fn draw_said(s: Said, mut v: ui.View<Msg>) { draw(s.app, mut v) }
+
+priv fn hand_on(n: u64) -> Hand needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } fails { sql.Error } {
+    ownplayer.store.migrate()?
+    let songs = [song("Song ${100 + i}", "Ann") for i in 0..n]
+    ownplayer.store.save(songs)?
+    let p = ownplayer.playlists.Playlist { id: ownplayer.playlists.create("Road")?, name: "Road", songs: [s.id.clone() for s in songs] }
+    ownplayer.playlists.set_songs(p)?
+    let r = rig()?
+    r.send(.Open { page: .Playlist, key: "${p.id}" })
+    let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+    let d = Hand { r: move r, on: Said {}, w: move w, shell: ui.FakeShell {} }
+    d.look()
+    d
+}
+
+priv fn Hand.look(mut d: Hand) {
+    std.mem.swap(mut d.on.app, mut d.r.app)
+    d.w.invalidate()
+    let _ = d.w.step_with(d.on, mut d.shell, ui.OutlineText {}, draw_said)
+    std.mem.swap(mut d.on.app, mut d.r.app)
+}
+
+priv fn Hand.hand(mut d: Hand, what: ui.Input) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
+    std.mem.swap(mut d.on.app, mut d.r.app)
+    d.w.input_with(mut d.on, what, draw_said, say_it)
+    std.mem.swap(mut d.on.app, mut d.r.app)
+    for m in move std.mem.take(mut d.on.all) { d.r.send(move m) }
+    d.look()
+}
+
+/// The middle of the line `line`, as far as the list is scrolled.
+priv fn Hand.line_y(d: Hand, line: u64) -> f32 {
+    d.r.app.h - BAR_H - d.r.app.list_h() + (line.to_f32() + 0.5) * ROW_H - ui.engine.points(d.r.app.list.offset())
+}
+
+/// The last two digits of the titles, in their order.
+priv fn Hand.order(d: Hand) -> str { std.text.join([s[6..8].clone() for s in d.r.titles()], " ") }
+
+priv fn Hand.close(move d: Hand) { let Hand { r, on: _, w: _, shell: _ } = move d; r.close() }
+
+const X: f32 = 420.0
+
+test "a song is dragged down and up, and its new place is kept" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let d = hand_on(5)?
+        defer d.close()
+        d.hand(.Down { x: X, y: d.line_y(0) })
+        assert !d.r.app.is_carrying()
+        d.hand(.Move { x: X, y: d.line_y(0) + 20.0 })
+        assert d.r.app.is_carrying() && d.r.app.tempo() == 16
+        d.hand(.Move { x: X, y: d.line_y(2) + 5.0 })
+        // Nothing is written down until it is let go.
+        assert d.order() == "00 01 02 03 04" && [d.r.app.seat_at(i).row for i in 0..5] == [1, 2, 0, 3, 4]
+        d.hand(.Up { x: X, y: d.line_y(2) + 5.0 })
+        assert d.order() == "01 02 00 03 04" && d.r.app.selected == .Some(2)
+        assert App.open()?.lists.all[0].songs == d.r.app.lists.all[0].songs
+        std.sys.Clock.sleep(std.time.millis(400))
+        d.r.send(.Tick)
+        assert d.r.app.carry is .None
+        d.look()
+        // Far above the list is its top.
+        d.hand(.Down { x: X, y: d.line_y(4) })
+        d.hand(.Move { x: X, y: 10.0 })
+        d.hand(.Up { x: X, y: 10.0 })
+        assert d.order() == "04 01 02 00 03"
+    } }
+}
+
+test "a click still chooses, a second one plays, and Escape puts a song back" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let d = hand_on(4)?
+        defer d.close()
+        let y = d.line_y(1)
+        d.hand(.Down { x: X, y })
+        d.hand(.Move { x: X + 2.0, y: y + 1.0 })
+        d.hand(.Up { x: X + 2.0, y: y + 1.0 })
+        assert d.r.app.selected == .Some(1) && d.r.app.carry is .None && d.r.app.player.loading is .None
+        d.hand(.Down { x: X, y })
+        d.hand(.Up { x: X, y })
+        assert d.r.app.player.loading is .Some(_)
+        d.hand(.Down { x: X, y })
+        d.hand(.Move { x: X, y: d.line_y(3) })
+        d.r.send(.Carry { step: .Leave })
+        d.look()
+        d.hand(.Up { x: X, y: d.line_y(3) })
+        assert d.order() == "00 01 02 03"
+    } }
+}
+
+test "a name in a row opens its page on a click and carries the song on a drag" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let d = hand_on(4)?
+        defer d.close()
+        let (title, _, _) = widths(d.r.app)
+        let x = SIDE_W + PAD + 10.0 + title + 8.0
+        d.hand(.Down { x, y: d.line_y(0) })
+        d.hand(.Move { x, y: d.line_y(1) })
+        assert d.r.app.is_carrying()
+        d.hand(.Up { x, y: d.line_y(1) })
+        assert d.order() == "01 00 02 03" && d.r.app.at.page is .Playlist
+        std.sys.Clock.sleep(std.time.millis(400))
+        d.r.send(.Tick)
+        d.look()
+        d.hand(.Down { x, y: d.line_y(0) })
+        d.hand(.Up { x, y: d.line_y(0) })
+        assert d.r.app.at.page is .Artists && !d.r.app.at.open.is_empty()
+    } }
+}
+
+test "the list rolls on while a song is held at its end" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let d = hand_on(60)?
+        defer d.close()
+        let low = d.r.app.h - BAR_H - 4.0
+        d.hand(.Down { x: X, y: d.line_y(0) })
+        d.hand(.Move { x: X, y: low })
+        for _ in 0..400 { std.sys.Clock.sleep(std.time.millis(16)); d.r.send(.Tick); d.look() }
+        assert ui.engine.points(d.r.app.list.offset()) >= 60.0 * ROW_H - d.r.app.list_h() - 1.0 && d.w.is_dragging()
+        d.hand(.Up { x: X, y: low })
+        assert d.order().ends_with("58 59 00")
+    } }
+}
+
+test "searched songs land beside those that show, and a playlist that fills itself keeps its order" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let d = hand_on(12)?
+        defer d.close()
+        // As if a search showed only these three.
+        d.r.app.places = [1, 5, 9]
+        d.r.send(.List { step: .PlaceRow { row: 0, to: 2 } })
+        assert d.order() == "00 02 03 04 05 06 07 08 09 01 10 11"
+        d.r.app.places = [1, 5, 9]
+        d.r.send(.List { step: .PlaceRow { row: 2, to: 1 } })
+        assert d.order() == "00 02 03 04 05 01 06 07 08 09 10 11"
+        assert d.r.app.can_carry()
+        d.r.app.lists.all[0].smart = .Some(ownplayer.smart.Smart {})
+        assert !d.r.app.can_carry()
+    } }
+}

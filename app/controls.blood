@@ -273,24 +273,45 @@ fn toggle(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: ownplayer.them
     }
 }
 
-fn field(mut v: ui.View<Msg>, key: str, label: str, value: str, w: ui.Sizing, t: ownplayer.themes.Theme, send: |move str| -> Msg, left: f32 = 14.0) {
+fn field(mut v: ui.View<Msg>, key: str, label: str, value: str, w: ui.Sizing, t: ownplayer.themes.Theme, send: |move str| -> Msg, left: f32 = 14.0, right: f32 = 14.0, align: ui.TextAlign = .Left) {
     let over = lit(mut v, key)
     let st = v.style(ui.Style {
-        font: face(13.0, ui.FACE_REGULAR), color: .Some(ownplayer.themes.ink(if value.is_empty() { t.soft } else { t.text }))
+        font: ui.Font.aligned(13.0, ui.FACE_REGULAR, align), color: .Some(ownplayer.themes.ink(if value.is_empty() { t.soft } else { t.text }))
         caret_ink: .Some(ownplayer.themes.ink(t.accent_text)), bg: .Some(ownplayer.themes.ink(t.page))
-        border_w: 1.0, border: .Some(ink_between(t.line, t.soft, over)), pressed_border: .Some(ownplayer.themes.ink(t.accent)), radius: 19.0, pad: ui.Insets { left, top: 9.0, right: 14.0, bottom: 9.0 }
+        border_w: 1.0, border: .Some(ink_between(t.line, t.soft, over)), pressed_border: .Some(ownplayer.themes.ink(t.accent)), radius: 19.0, pad: ui.Insets { left, top: 9.0, right, bottom: 9.0 }
     })
     v.field(key, label, value, ui.FieldSpec { w, h: .Fixed { pt: 38.0 }, style: st }, send)
 }
 
+const GLASS_W: f32 = 15.0
+/// Between the magnifying glass and the words.
+const GLASS_GAP: f32 = 7.0
+
 /// A `field` to search in, with a magnifying glass at its start. The field itself is `key`'s child "field".
 fn search_field(mut v: ui.View<Msg>, key: str, label: str, value: str, t: ownplayer.themes.Theme, send: |move str| -> Msg) {
     v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: 38.0 } }) { mut v =>
-        field(mut v, "field", label, value, .Fill, t, send, 36.0)
-        v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
-            v.decorative()
-            icon(mut v, "icon", .Search, 15.0, ownplayer.themes.ink(t.soft))
-        }
+        field(mut v, "field", label, value, .Fill, t, send, 14.0 + GLASS_W + GLASS_GAP)
+        magnifier(mut v, .Start, 0.0, 14.0, t)
+    }
+}
+
+/// `search_field` in a box `w` wide with the glass and the words together in its middle. `side` stays free at both ends.
+fn search_field_centred(mut v: ui.View<Msg>, key: str, label: str, value: str, w: f32, side: f32, t: ownplayer.themes.Theme, send: |move str| -> Msg) {
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 38.0 } }) { mut v =>
+        let before = side + GLASS_W + GLASS_GAP
+        field(mut v, "field", label, value, .Fixed { pt: w }, t, send, before, side, .Center)
+        let long = v.measure_text(if value.is_empty() { label } else { value }, face(13.0, ui.FACE_REGULAR))
+        // The glass keeps to the start of the words, wherever that is.
+        magnifier(mut v, .Center, GLASS_GAP + std.num.min(long, w - before - side), side, t)
+    }
+}
+
+/// The glass, with `after` beside it kept for the words.
+priv fn magnifier(mut v: ui.View<Msg>, justify: ui.Justify, after: f32, side: f32, t: ownplayer.themes.Theme) {
+    v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify, pad: ui.Insets.xy(side, 0.0) }) { mut v =>
+        v.decorative()
+        icon(mut v, "icon", .Search, GLASS_W, ownplayer.themes.ink(t.soft))
+        if after > 0.0 { v.spacer("words", .Fixed { pt: after }, .Fixed { pt: 1.0 }) }
     }
 }
 

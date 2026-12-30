@@ -32,9 +32,8 @@ fn Rig.map(mut r: Rig, move msg: MapMsg) needs { sql.Db, std.sys.Clock, ownplaye
 
 /// Lets the view arrive where it is going.
 fn Rig.settle(mut r: Rig) {
-    let _ = r.app.glide_map(1)
-    let _ = r.app.glide_map(1 + ZOOM_NS)
-    assert r.app.map.glide is .None
+    for i in 0..ZOOM_NS / ZOOM_STEP_NS + 2 { let _ = r.app.glide_map(1 + i * ZOOM_STEP_NS) }
+    assert !r.app.map.is_gliding()
 }
 
 /// Whether the chosen song and all it is linked to are well inside the map.
@@ -131,7 +130,7 @@ test "a click brings a song and everything it is linked to into view, and a seco
         r.send(.Map { msg: .Release })
         let picked = r.app.map.chosen.clone()
         let _ = r.app.glide_map(1)
-        assert r.app.glide_map(1 + ZOOM_NS / 2) && r.app.map.camera.scale > whole
+        assert r.app.glide_map(1 + ZOOM_STEP_NS) && r.app.map.camera.scale > whole
         r.send(.Map { msg: .Hover { node: .Some(3) } })
         assert r.app.map.hovered is .None
         r.send(.Map { msg: .Press { x, y, clicks: 2 } })
@@ -144,6 +143,39 @@ test "a click brings a song and everything it is linked to into view, and a seco
         let _ = r.app.glide_map(1)
         r.send(.Map { msg: .Press { x: 1.0, y: 1.0, clicks: 1 } })
         assert !r.app.glide_map(1 + ZOOM_NS)
+    } }
+}
+
+test "a zoom is drawn at every refresh of the screen, and one late picture doesn't make it jump" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        ownplayer.store.save([song("Song $i", "Ann") for i in 0..400])?
+        let r = rig()?
+        defer r.close()
+        r.spread()
+        let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+        let shell = ui.FakeShell {}
+        r.map(.Choose { id: r.app.map.graph.nodes[0].id.clone() })
+        // Until the rest is out of focus, and nothing else moves.
+        let now: u64 = 1_000_000_000
+        for _ in 0..200 {
+            now += 16_000_000
+            w.now_ns = now
+            w.invalidate()
+            let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+        }
+        assert !w.wants_frame_now()
+        r.send(.Map { msg: .Choose { id: r.app.map.graph.nodes[39].id.clone() } })
+        w.invalidate()
+        let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+        assert w.wants_frame_now()
+        let _ = r.app.glide_map(1)
+        let _ = r.app.glide_map(1 + ZOOM_NS * 5)
+        assert r.app.map.is_gliding()
+        r.settle()
+        w.invalidate()
+        let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+        assert !w.wants_frame_now()
     } }
 }
 

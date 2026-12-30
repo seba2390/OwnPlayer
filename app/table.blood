@@ -8,9 +8,12 @@ const TOOLS_W: f32 = 92.0
 /// The three dots after everything else.
 const DOTS_W: f32 = 30.0
 
+/// What stands before the cover in a row. Where songs can be dragged, the six dots that say so go there.
+fn App.row_lead(a: App) -> f32 { if a.can_carry() { GRIP_W } else { 10.0 } }
+
 /// How wide the title, artist and album columns are. A narrow table drops the album.
 fn widths(a: App) -> (f32, f32, f32) {
-    let room = std.num.max(a.table_w() - 20.0 - HEART_W - TIME_W - TOOLS_W - DOTS_W, 120.0)
+    let room = std.num.max(a.table_w() - 10.0 - a.row_lead() - HEART_W - TIME_W - TOOLS_W - DOTS_W, 120.0)
     if a.at.page is .Artists { return (room * 0.6, 0.0, room * 0.4) }
     if a.at.page is .Albums || room < 480.0 { (room * 0.62, room * 0.38, 0.0) } else { (room * 0.44, room * 0.28, room * 0.28) }
 }
@@ -51,7 +54,7 @@ priv fn play_all(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
 
 priv fn columns(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let (title, artist, album) = widths(a)
-    v.row("columns", ui.Box { h: .Fixed { pt: COLUMNS_H }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+    v.row("columns", ui.Box { h: .Fixed { pt: COLUMNS_H }, align: .Center, pad: ui.Insets { left: a.row_lead(), top: 0.0, right: 10.0, bottom: 0.0 } }) { mut v =>
         column(mut v, "title", t.tr("Title"), title, a, t, .Title)
         if artist > 0.0 { column(mut v, "artist", t.tr("Artist"), artist, a, t, .Artist) }
         if album > 0.0 { column(mut v, "album", t.tr("Album"), album, a, t, .Album) }
@@ -160,22 +163,16 @@ fn song_row(a: App, at: Seat, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         if album > 0.0 { cell(mut v, "album", album - 12.0) { mut v => link_sought(mut v, "name", song.album, sought, album - 12.0, 14.0, ui.FACE_REGULAR, t.soft, t, a.to_album(a.shown[r])); if carries { carry_link(a, r, mut v, .Albums, if a.album_of(a.shown[r]) is .Some(g) { g.key.clone() } else { "" }) } }; gap(mut v, "g3") }
         words(mut v, "time", ownplayer.track.format_duration(song.duration_ms), .Fixed { pt: TIME_W }, 14.0, ui.FACE_REGULAR, t.soft)
         v.row("tools", ui.Box { w: .Fixed { pt: TOOLS_W }, h: .Fill, align: .Center, justify: .End }) { mut v =>
-            if fresh && !picked { pill(mut v, "take_out", t.tr("Remove"), .None, false, 30.0, t, .Agent { step: .TakeOut { song: song.id.clone() } }) } else { tools(a, r, song, picked, t, mut v) }
+            if fresh && !picked { pill(mut v, "take_out", t.tr("Remove"), .None, false, 30.0, t, .Agent { step: .TakeOut { song: song.id.clone() } }) } else { tools(a, r, song, t, mut v) }
         }
         tip_button(a, mut v, "heart", if song.favorite { .Unlike } else { .Like }, if song.favorite { .HeartFull } else { .Heart }, 17.0, if song.favorite { t.accent_text } else { t.soft }, t, .Favorite { id: song.id.clone() })
         row_dots(a, mut v, over || picked, t, .Song { id: song.id.clone() })
     }
 }
 
-/// A chosen song of a playlist can be moved or taken out; any other song can go in a playlist or the queue.
-priv fn tools(a: App, r: u64, song: ownplayer.track.Track, picked: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+/// A song can go in a playlist or the queue. On the queue it can only be taken out.
+priv fn tools(a: App, r: u64, song: ownplayer.track.Track, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     if a.at.page is .Queue { tip_button(a, mut v, "drop", .Unqueue, .Close, 15.0, t.soft, t, .Unqueue { row: r }); return }
-    if a.at.page is .Playlist && picked && !a.is_smart() {
-        tip_button(a, mut v, "up", .Up, .Up, 12.0, t.soft, t, .List { step: .MoveRow { row: r, by: -1 } })
-        tip_button(a, mut v, "down", .Down, .Down, 12.0, t.soft, t, .List { step: .MoveRow { row: r, by: 1 } })
-        tip_button(a, mut v, "drop", .Unlist, .Close, 12.0, t.soft, t, .List { step: .DropRow { row: r } })
-        return
-    }
     tip_button(a, mut v, "similar", .Similar, .Map, 16.0, t.soft, t, .Map { msg: .Similar { id: song.id.clone() } })
     tip_button(a, mut v, "list", .List, .AddToList, 16.0, t.soft, t, .List { step: .Offer { song: song.id.clone() } })
     tip_button(a, mut v, "queue", .Queue, .Queue, 16.0, t.soft, t, .Enqueue { id: song.id.clone() })

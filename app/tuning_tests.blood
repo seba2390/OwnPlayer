@@ -48,3 +48,52 @@ test "a tuned sound reaches the player at once and is back after a restart" {
         assert again.presets.selected == "user:kitchen" && again.player.equalizer == r.app.presets.now
     } }
 }
+
+/// Keeps what a press said.
+priv struct Pressed { app: App = App {}, closed: bool = false }
+priv fn draw_pressed(p: Pressed, mut v: ui.View<Msg>) { draw(p.app, mut v) }
+priv fn note_press(mut p: Pressed, move msg: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> { if msg is .Equalize { step } && step is .Show { on } && !on { p.closed = true }; c }
+
+test "a press beside the equalizer closes it, and one inside it doesn't" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.send(.Equalize { step: .Show { on: true } })
+        let shell = ui.FakeShell {}
+        for page in [Page.Songs, .Player] {
+            r.app.go(page, "")
+            let p = Pressed {}
+            std.mem.swap(mut p.app, mut r.app)
+            let w = ui.Scene.open<Msg>(64, p.app.w, p.app.h)
+            let _ = w.step_with(p, mut shell, ui.OutlineText {}, draw_pressed)
+            let .Some(card) = w.rect_of(ui.key("root").child("equalizer").child("card")) else { assert false; return }
+            // Its margin, and the empty room beside its title.
+            for (x, y, closes) in [(card.x + 6.0, card.y + 6.0, false), (card.x + card.w / 2.0, card.y + 30.0, false), (card.x - 20.0, card.y + 40.0, true), (300.0, 300.0, true)] {
+                p.closed = false
+                for ev in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] { w.input_with(mut p, ev, draw_pressed, note_press) }
+                assert p.closed == closes
+            }
+            std.mem.swap(mut p.app, mut r.app)
+        }
+    } }
+}
+
+test "the button back is in line with the cover, as far from the top as from the left" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.go(.Player, "")
+        let shell = ui.FakeShell {}
+        for (wide, high) in [(1280.0f32, 800.0f32), (960.0, 620.0), (1900.0, 1100.0)] {
+            r.send(.Resize { w: wide, h: high })
+            let w = ui.Scene.open<Msg>(64, wide, high)
+            let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+            let page = ui.key("root").child("player")
+            let back = w.rect_of(page.child("top").child("back")) ?? ui.Rect.zero()
+            let cover = w.rect_of(page.child("middle").child("stage")) ?? ui.Rect.zero()
+            let mute = w.rect_of(page.child("top").child("mute")) ?? ui.Rect.zero()
+            assert back.x == EDGE && back.y == EDGE && cover.x == EDGE && back.y + back.h < cover.y
+            assert std.f32.abs(mute.y + mute.h / 2.0 - back.y - back.h / 2.0) < 1.0
+        }
+    } }
+}

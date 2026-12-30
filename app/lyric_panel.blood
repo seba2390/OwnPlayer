@@ -107,7 +107,7 @@ fn lyric_panel(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         v.button_box("away", t.tr("Close"), .Fill, .Fill, clear, .Timing { step: .Show { on: false } })
         v.key(.Escape, ui.Mods {}, .Timing { step: .Show { on: false } })
         let foot = BOTTOM_BAR + (a.h - TOP_BAR - BOTTOM_BAR - a.stage()) / 2.0
-        v.col("place", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: EDGE, bottom: std.num.max(foot, 0.0) + CHIP_H + 10.0 } }) { mut v =>
+        v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: EDGE + a.stage() + BESIDE_GAP, top: 0.0, right: EDGE, bottom: std.num.max(foot, 0.0) + CHIP_H + 10.0 } }) { mut v =>
             let st = v.style(ui.Style {
                 radius: 20.0, bg: .Some(ownplayer.themes.ink(t.page)), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line)), pad: ui.Insets.all(PANEL_PAD)
                 shadow_blur: 34.0, shadow_dy: 12.0, shadow_alpha: 0.28

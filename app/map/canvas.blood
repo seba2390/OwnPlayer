@@ -27,6 +27,7 @@ fn map_canvas(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         strokes(mut v, "near_links", bright, size)
         playing_glow(a, t, mut v, size)
         strokes(mut v, "near_songs", near, size)
+        if a.map.is_gliding() { every_refresh(t, mut v) }
         sleeves(a, f, mut v, w, h)
         group_names(a, f, t, mut v, w, h)
         name_tag(a, t, mut v, w, h)
@@ -51,6 +52,17 @@ fn map_canvas(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             _ => .Pass
         }
     })
+}
+
+/// Has the window draw at every refresh of the screen while this is in it. Otherwise it waits for the next tick, which
+/// is a tenth of a second or more away. A stroke that moves is what asks for that, so there is one too faint to see.
+/// Without any ink it would be left out.
+priv fn every_refresh(t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.canvas("every_refresh", ui.Size { w: 1.0, h: 1.0 }) { mut c, _ =>
+        let at = ui.canvas.Pt.new(0.5, 0.5)
+        c.line(at, at, ui.canvas.StrokeStyle { width: 1.0, ink: ownplayer.themes.ink(t.page).with_alpha(0.001), caps: ui.CAP_ROUND, drift: ui.canvas.Drift.Breathe { period_ns: 1_000_000_000, low: 0.5 } })
+    }
+    v.decorative()
 }
 
 priv fn say_map(move msg: MapMsg) -> ui.Reply<Msg> { .Send(.Map { msg }) }

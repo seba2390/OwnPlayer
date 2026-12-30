@@ -70,7 +70,7 @@ priv fn choose(a: App, song: str, t: ownplayer.themes.Theme, mut v: ui.View<Msg>
             }
         }
     }
-    v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, gap: 10.0, justify: .End }) { mut v =>
+    v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, gap: 10.0, justify: .Center }) { mut v =>
         pill(mut v, "new", t.tr("New playlist"), .Some(.Plus), false, 42.0, t, .List { step: .AskNew { song: song.clone() } })
         pill(mut v, "done", t.tr("Done"), .None, true, 42.0, t, .List { step: .Cancel })
     }

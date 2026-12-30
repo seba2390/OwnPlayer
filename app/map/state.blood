@@ -31,9 +31,10 @@ pub enum MapMsg {
 @derive(Copy)
 priv struct Grip { x: f32, y: f32, from_x: f32, from_y: f32, clicks: u32, moved: bool = false }
 
-/// The view on its way from one place to another. It sets out with the first picture after it was asked for.
+/// The view on its way from one place to another: how long it has been going, and when it was last moved on. It sets
+/// out with the first picture after it was asked for.
 @derive(Copy)
-priv struct Glide { from: ownplayer.camera.Camera, to: ownplayer.camera.Camera, began_ns: Option<u64> = .None }
+priv struct Glide { from: ownplayer.camera.Camera, to: ownplayer.camera.Camera, gone_ns: u64 = 0, seen_ns: Option<u64> = .None }
 
 /// A group's name and where it goes on the map.
 @derive(Copy)
@@ -114,6 +115,9 @@ pub fn SoundMap.is_busy(m: SoundMap) -> bool { !m.hearing.is_empty() || m.arrang
 
 /// Whether the pointer is dragging the map.
 pub fn SoundMap.is_held(m: SoundMap) -> bool { m.grip is .Some(_) }
+
+/// Whether the view is on its way to a song.
+pub fn SoundMap.is_gliding(m: SoundMap) -> bool { m.glide is .Some(_) }
 
 /// Takes the work waiting for the background.
 pub fn SoundMap.take_jobs(mut m: SoundMap) -> Vec<ownplayer.listen.Job> {

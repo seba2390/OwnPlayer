@@ -14,6 +14,8 @@ const SONG_SCALE: f32 = 2.2
 const SONG_MARGIN: f32 = 72.0
 /// How long the view takes to get to a song.
 const ZOOM_NS: u64 = 450_000_000
+/// The most of that in one picture. After one that came late, the view goes on from where it was instead of jumping.
+const ZOOM_STEP_NS: u64 = 34_000_000
 
 fn App.on_map(mut a: App, move msg: MapMsg, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) needs { std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
     a.answer_map(move msg, decode)?
@@ -133,11 +135,11 @@ fn App.go_to(mut a: App, id: str) {
 /// Runs between frames: moves the view on to where it should be at `now`. True when the window has to be drawn again.
 pub fn App.glide_map(mut a: App, now: u64) -> bool {
     let .Some(g) = a.map.glide else { return false }
-    let began = g.began_ns ?? now
-    let part = if a.theme.calm { 1.0 } else { ui.clamp01(now.saturating_sub(began).to_f32() / ZOOM_NS.to_f32()) }
+    let gone = g.gone_ns + std.num.min(now.saturating_sub(g.seen_ns ?? now), ZOOM_STEP_NS)
+    let part = if a.theme.calm { 1.0 } else { ui.clamp01(gone.to_f32() / ZOOM_NS.to_f32()) }
     // Sets out and arrives gently.
     a.map.camera = g.from.toward(g.to, part * part * (3.0 - 2.0 * part))
-    a.map.glide = if part >= 1.0 { .None } else { .Some(Glide { began_ns: .Some(began), ..g }) }
+    a.map.glide = if part >= 1.0 { .None } else { .Some(Glide { gone_ns: gone, seen_ns: .Some(now), ..g }) }
     true
 }
 

@@ -88,7 +88,7 @@ priv fn keys(a: App, mut v: ui.View<Msg>) {
 }
 
 /// Where the search box is, so a shortcut can move the caret there.
-pub fn search_id() -> ui.Id { ui.key("root").child("window").child("main").child("side").child("search") }
+pub fn search_id() -> ui.Id { ui.key("root").child("window").child("main").child("side").child("search").child("field") }
 
 /// Where the typed folder path is.
 pub fn App.folder_id(a: App) -> ui.Id {

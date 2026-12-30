@@ -6,6 +6,10 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A magnifying glass in the search fields of the side panel and of "Artist news".
+
 ## [0.10.0] - 2026-12-30
 
 ### Added

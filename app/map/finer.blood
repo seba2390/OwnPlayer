@@ -96,7 +96,7 @@ fn App.on_finer(mut a: App, step: FinerStep) needs { sql.Db } fails { sql.Error 
         .Hide => a.finer.open = false
         .Get => a.choose_finer()?
         .Cancel => { a.finer.open = false; a.leave_finer()? }
-        .Use { finer } => if finer { a.choose_finer()? } else { a.leave_finer()? }
+        .Use { finer } => if finer != a.finer.on { if finer { a.choose_finer()? } else { a.leave_finer()? } }
         .Remove => if !a.finer.on && a.finer.here { a.finer.ask.push(.Remove) }
     }
 }

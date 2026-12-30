@@ -2,9 +2,9 @@
 /// `{1}` and `{2}` are where values go, and may change places.
 namespace ownplayer.words.danish
 
-pub const TEXTS: [(str, str); 901] = [
+pub const TEXTS: [(str, str); 902] = [
     ("A Chinese streaming service that knows much music from everywhere.", "En kinesisk streamingtjeneste, der kender meget musik fra hele verden.")
-    ("A better sound map", "Et bedre lydkort")
+    ("A better sound map", "Et bedre musikkort")
     ("A few lines about each artist", "Et par linjer om hver kunstner")
     ("A few lines about each artist.", "Et par linjer om hver kunstner.")
     ("A new list couldn't be made now. It is tried again by itself.", "Der kunne ikke laves en ny liste nu. Der prøves igen af sig selv.")
@@ -46,6 +46,7 @@ pub const TEXTS: [(str, str); 901] = [
     ("All songs", "Alle sange")
     ("All {1}", "Alle {1}")
     ("All {1} are heard. It happens on this computer.", "Alle {1} er hørt. Det sker på denne computer.")
+    ("Already downloaded", "Allerede hentet")
     ("Ambient", "Diskret")
     ("Another one, asked when nobody else has times.", "Endnu en, som spørges, når ingen andre har tider.")
     ("Any number of songs", "Alle, der passer")
@@ -655,7 +656,7 @@ pub const TEXTS: [(str, str); 901] = [
     ("The agent hasn't changed anything.", "Agenten har ikke ændret noget.")
     ("The browser could not be opened.", "Browseren kunne ikke åbnes.")
     ("The download broke off", "Downloaden blev afbrudt")
-    ("The download broke off. Check the internet connection and try again.", "Hentningen blev afbrudt. Tjek internetforbindelsen, og prøv igen.")
+    ("The download broke off. Check the internet connection and try again.", "Downloaden blev afbrudt. Tjek internetforbindelsen, og prøv igen.")
     ("The download broke off: {1}", "Hentningen blev afbrudt: {1}")
     ("The earlier library can't be brought in: {1}.", "Det tidligere bibliotek kan ikke hentes: {1}.")
     ("The folder is {1}", "Mappen er {1}")
@@ -672,7 +673,7 @@ pub const TEXTS: [(str, str); 901] = [
     ("The sites that know similar artists don't answer right now. It is tried again by itself.", "De sider, der kender lignende kunstnere, svarer ikke lige nu. Der prøves igen af sig selv.")
     ("The song broke off: {1}", "Sangen blev afbrudt: {1}")
     ("The songs stay in your library.", "Sangene bliver i dit bibliotek.")
-    ("The sound map goes on with the built-in model.", "Lydkortet fortsætter med den indbyggede model.")
+    ("The sound map goes on with the built-in model.", "Musikkortet fortsætter med den indbyggede model.")
     ("The sound output stopped working (code {1}).", "Lydudgangen holdt op med at virke (kode {1}).")
     ("The sources can't be reached right now.", "Kilderne kan ikke nås lige nu.")
     ("The sources can't be reached right now. OwnPlayer tries again in an hour.", "Kilderne kan ikke nås lige nu. OwnPlayer prøver igen om en time.")
@@ -791,7 +792,7 @@ pub const TEXTS: [(str, str); 901] = [
     ("Your music, playlists and favorites stay as they are.", "Din musik, dine playlister og favoritter bliver, som de er.")
     ("Your songs are listened to again", "Dine sange lyttes til igen")
     ("Your songs can't be listened to: {1}", "Dine sange kan ikke høres: {1}")
-    ("Your sound map is ready", "Dit lydkort er klar")
+    ("Your sound map is ready", "Dit musikkort er klar")
     ("about {1}", "cirka {1}")
     ("about {1} left", "cirka {1} tilbage")
     ("and {1} more lines", "og {1} linjer til")

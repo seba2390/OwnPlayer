@@ -27,7 +27,7 @@ priv fn finer_offer(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     rule_line(mut v, "rule", t)
     v.col("points", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v =>
         finer_point(mut v, "closer", .Sparkle, t.tr("Closer matches"), t.tr("Songs that belong together are found far more often than with the built-in model."), t)
-        finer_point(mut v, "once", .Download, t.put("One download of {1}", [t.size(a.finer.size ?? 0)]), t.tr("It runs on this computer, and your music never leaves it."), t)
+        finer_point(mut v, "once", .Download, if a.finer.here { t.tr("Already downloaded") } else { t.put("One download of {1}", [t.size(a.finer.size ?? 0)]) }, t.tr("It runs on this computer, and your music never leaves it."), t)
         finer_point(mut v, "again", .Headphones, t.tr("Your songs are listened to again"), t.tr("You can play music and use OwnPlayer meanwhile."), t)
     }
     rule_line(mut v, "rule_2", t)

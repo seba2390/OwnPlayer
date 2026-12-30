@@ -10,6 +10,16 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 - Songs in a playlist can be dragged up and down to change their order. The others make room, the list
   rolls on at its ends, and Escape puts the song back.
+- A magnifying glass in the search fields of the side panel and of "Artist news".
+- Pointing at a release on an artist's page that isn't in the library shows the symbol for opening in the
+  browser, on the covers of the discography and in the career timeline.
+
+### Changed
+
+- Pressing a song on the sound map zooms in on it and all the songs it is linked to. The same goes for the
+  songs in the card beside the map, the arrow keys and "Now playing".
+- The equalizer is a pane of glass with the page blurred behind it on a Mac. Its sliders are wide and fill
+  from the middle, up or down, and each profile shows a small picture of its sound.
 
 ## [0.10.0] - 2026-12-30
 

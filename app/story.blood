@@ -142,6 +142,9 @@ priv fn App.opens(a: App, r: Record) -> Option<Msg> {
     if r.release.page.is_empty() { .None } else { .Some(.Online { step: .Visit { url: r.release.page.clone() } }) }
 }
 
+/// Whether that click leaves the app.
+priv fn Record.is_on_web(r: Record) -> bool { r.album is .None && !r.release.page.is_empty() }
+
 priv fn record_cover(mut v: ui.View<Msg>, a: App, i: u64, size: f32, radius: f32, over: f32) {
     let r: view Record = a.story.records[i]
     if r.album is .Some(k) { near_cover(mut v, "cover", a, a.albums[k].songs[0], size, radius, over); return }
@@ -154,10 +157,14 @@ priv fn record(a: App, i: u64, w: f32, t: ownplayer.themes.Theme, mut v: ui.View
     let year = r.release.date.split("-")[0].clone()
     let key = r.release.key.clone()
     let over = lit(mut v, key)
+    let whole = v.scope_id().child(key)
     let st = v.style(ui.Style { radius: 12.0, bg: .Some(ui.Color.clear()), pressed_opacity: .Some(HELD) })
     v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 1.0, style: st }) { mut v =>
         if a.opens(r) is .Some(msg) { v.on_click(msg) }
-        record_cover(mut v, a, i, w, 12.0, over)
+        v.stack("art", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: w } }) { mut v =>
+            record_cover(mut v, a, i, w, 12.0, over)
+            if r.is_on_web() { web_page_corner(a, mut v, whole, t) }
+        }
         v.spacer("space", .Fill, .Fixed { pt: 7.0 })
         words(mut v, "name", r.release.title, .Fill, 14.0, ui.FACE_SEMIBOLD, t.text)
         v.row("note", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
@@ -188,6 +195,7 @@ priv fn moment(a: App, p: ownplayer.online.profile.Profile, i: u64, last: bool, 
     let again = i > 0 && a.story.moments[i - 1].event.date.split("-")[0] == year
     let turn = m.record is .None
     let st = if turn { v.style(ui.Style { radius: 10.0 }) } else { feel_row(mut v, i, t, ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()) }) }
+    let whole = v.scope_id().index(i)
     v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: MOMENT_H }, gap: 12.0, align: .Center, style: st }) { mut v =>
         if m.record is .Some(k) { if a.opens(a.story.records[k]) is .Some(msg) { v.on_click(msg) } }
         v.spacer("edge", .Fixed { pt: 0.0 }, .Fixed { pt: 1.0 })
@@ -211,6 +219,7 @@ priv fn moment(a: App, p: ownplayer.online.profile.Profile, i: u64, last: bool, 
             let detail = about_moment(m, p.facts, t)
             if !detail.is_empty() { words(mut v, "detail", detail, .Fill, 13.0, ui.FACE_REGULAR, t.soft) }
         }
+        if m.record is .Some(k) && a.story.records[k].is_on_web() && web_page_mark(a, mut v, "web", whole, 17.0, t) { v.spacer("end", .Fixed { pt: 2.0 }, .Fixed { pt: 1.0 }) }
     }
 }
 

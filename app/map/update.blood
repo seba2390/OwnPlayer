@@ -8,8 +8,12 @@ const BATCH: u64 = 24
 const PACE: u64 = 12
 /// How far the pointer moves before a click becomes a drag.
 const SLIP: f32 = 5.0
-/// How close stepping from song to song brings the map.
-const STEP_SCALE: f32 = 1.35
+/// How close going to a song brings the map, if the songs it is linked to leave it that much room.
+const SONG_SCALE: f32 = 2.2
+/// How far those songs stay from the map's edges: room for a cover, clear of the zoom buttons.
+const SONG_MARGIN: f32 = 72.0
+/// How long the view takes to get to a song.
+const ZOOM_NS: u64 = 450_000_000
 
 fn App.on_map(mut a: App, move msg: MapMsg, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) needs { std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
     a.answer_map(move msg, decode)?
@@ -18,19 +22,30 @@ fn App.on_map(mut a: App, move msg: MapMsg, decode: std.sync.Channel<ownplayer.w
 
 priv fn App.answer_map(mut a: App, move msg: MapMsg, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) needs { std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
     match move msg {
-        .Hover { node } => a.map.hovered = node
-        .Press { x, y, clicks } => a.map.grip = .Some(Grip { x, y, from_x: x, from_y: y, clicks })
+        // Songs that pass under a resting pointer aren't pointed at.
+        .Hover { node } => if a.map.glide is .None { a.map.hovered = node }
+        .Press { x, y, clicks } => {
+            if clicks < 2 { a.map.glide = .None }
+            a.map.grip = .Some(Grip { x, y, from_x: x, from_y: y, clicks })
+        }
         .Drag { x, y } => if a.map.grip is .Some(g) {
             let moved = g.moved || std.f32.abs(x - g.from_x) + std.f32.abs(y - g.from_y) >= SLIP
-            if moved { a.map.camera = a.map.camera.pan(x - g.x, y - g.y); a.keep_in_sight(); a.map.hovered = .None }
+            if moved { a.map.glide = .None; a.map.camera = a.map.camera.pan(x - g.x, y - g.y); a.keep_in_sight(); a.map.hovered = .None }
             a.map.grip = .Some(Grip { x: if moved { x } else { g.x }, y: if moved { y } else { g.y }, moved, ..g })
         }
         .Release => if a.map.grip is .Some(g) {
             a.map.grip = .None
+            let before = std.mem.take(mut a.map.clicked)
             if g.moved { return }
+            if g.clicks >= 2 && before is .Some(id) {
+                if g.clicks == 2 { a.play_from_map(id, decode)? }
+                a.map.clicked = .Some(id.clone())
+                return
+            }
             let .Some(node) = a.map.camera.pick(a.map.graph.nodes, g.x, g.y, a.map.grasp()) else { a.map.chosen = .None; return }
             let id = a.map.graph.nodes[node].id.clone()
-            a.map.chosen = .Some(id.clone())
+            a.map.clicked = .Some(id.clone())
+            a.go_to(id.clone())
             if g.clicks == 2 { a.play_from_map(id, decode)? }
         }
         .Zoom { x, y, by } => a.zoom(x, y, by)
@@ -54,6 +69,7 @@ priv fn App.answer_map(mut a: App, move msg: MapMsg, decode: std.sync.Channel<ow
 
 /// Zooms the map by `by`, holding still what is at (`x`, `y`) on it.
 priv fn App.zoom(mut a: App, x: f32, y: f32, by: f32) {
+    a.map.glide = .None
     a.map.camera = a.map.camera.zoom(x, y, by)
     a.map.hovered = a.map.camera.pick(a.map.graph.nodes, x, y, a.map.grasp())
     a.keep_in_sight()
@@ -94,17 +110,35 @@ fn App.open_map(mut a: App) {
 
 fn App.fit_map(mut a: App) {
     let (w, h) = a.map_size()
+    a.map.glide = .None
     a.map.camera = ownplayer.camera.fit(a.map.graph.nodes, w, h)
     a.map.moved = false
 }
 
-/// Chooses a song and brings it to the middle.
+/// Chooses a song and brings it and all the songs it is linked to into view.
 fn App.go_to(mut a: App, id: str) {
     a.map.chosen = .Some(id.clone())
     let .Some(node) = a.map.graph.find(id) else { a.map.awaited = true; return }
     let (w, h) = a.map_size()
-    a.map.camera = a.map.camera.center(a.map.graph.nodes[node].x, a.map.graph.nodes[node].y, w, h, STEP_SCALE)
+    let near: Vec<ownplayer.graph.Node> = [a.map.graph.nodes[node].clone()]
+    for (other, _) in a.map.links[node] { near.push(a.map.graph.nodes[other].clone()) }
+    // Someone who is closer already stays there, if everything fits.
+    let to = ownplayer.camera.frame(near, w, h, SONG_MARGIN, std.num.max(a.map.camera.scale, SONG_SCALE))
+    a.map.glide = .Some(Glide { from: a.map.camera, to })
+    // Its name would cover some of them, and it is in the card.
+    a.map.hovered = .None
     a.map.moved = true
+}
+
+/// Runs between frames: moves the view on to where it should be at `now`. True when the window has to be drawn again.
+pub fn App.glide_map(mut a: App, now: u64) -> bool {
+    let .Some(g) = a.map.glide else { return false }
+    let began = g.began_ns ?? now
+    let part = if a.theme.calm { 1.0 } else { ui.clamp01(now.saturating_sub(began).to_f32() / ZOOM_NS.to_f32()) }
+    // Sets out and arrives gently.
+    a.map.camera = g.from.toward(g.to, part * part * (3.0 - 2.0 * part))
+    a.map.glide = if part >= 1.0 { .None } else { .Some(Glide { began_ns: .Some(began), ..g }) }
+    true
 }
 
 /// With nothing chosen, stepping starts at the song with the most links.
@@ -203,6 +237,8 @@ fn App.hear_map(mut a: App, move news: ownplayer.listen.News) needs { sql.Db } f
         .Unheard { id } => { a.map.let_go(id); let _ = a.map.unheard.insert(id) }
         .Deaf { why } => { a.map.hearing.clear(); a.map.deaf = .Some(why) }
         .Arranged { stamp: _, graph } => {
+            // On its way to a song, the view sets out again for where that song is now.
+            if a.map.glide is .Some(_) { a.map.glide = .None; a.map.awaited = true }
             let held = a.chosen_on_screen()
             a.map.arranging = false
             a.map.arranged = true

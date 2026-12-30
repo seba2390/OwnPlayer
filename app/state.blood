@@ -53,7 +53,7 @@ pub enum Msg {
     SortAlbums { by: AlbumSort }
     /// Covers side by side, or a plain list.
     Tiles { on: bool }
-    Scroll { dy: f32 }
+    Scroll { dy: f32, precise: bool }
     /// The bar beside `id` is dragged, `y` down from its top.
     Bar { id: ui.Id, y: f32, kind: ui.DragKind }
     /// A click on a row; a second one soon after plays it.
@@ -156,6 +156,7 @@ pub struct App {
     /// On a shelf, indexes into `albums` or `artists`, in the order shown.
     pub cards: Vec<u64> = []
     pub list: ui.VList = rows_of(0, 0.0, ROW_H)
+    pub roll: Roll = Roll {}
     pub scrolls: Scrolls = Scrolls {}
     pub selected: Option<u64> = .None
     pub theme: ownplayer.themes.Theme = ownplayer.themes.find("")

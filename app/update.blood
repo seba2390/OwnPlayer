@@ -97,7 +97,7 @@ fn App.act(
             a.filter()
             let _ = a.list.scroll_to(0)
         }
-        .Scroll { dy } => { let _ = a.list.scroll_by(dy) }
+        .Scroll { dy, precise } => a.roll.turn(mut a.list, dy, precise)
         .Bar { id, y, kind } => a.drag_bar(id, y, kind)
         .Pick { row } => {
             let now = std.sys.Clock.now()

@@ -1,7 +1,7 @@
 namespace ownplayer.online.store
 
 test "what was found and changed comes back, and a scan leaves it alone" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         let song = ownplayer.track.from_file("/m/a.mp3", 1, ownplayer.track.Tags { title: "A" })
         let e = ownplayer.edits.Edits {}
@@ -25,7 +25,7 @@ test "what was found and changed comes back, and a scan leaves it alone" {
 }
 
 test "pictures, biographies and profiles are kept" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         save_picture("artist:low", "https://a", [1, 2, 0, 3], 5)?
         assert picture("artist:low")? == .Some([1u8, 2, 0, 3]) && picture("artist:x")? is .None
@@ -52,7 +52,7 @@ test "pictures, biographies and profiles are kept" {
 }
 
 test "a miss is left alone for a month" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         miss("lyrics", "a", 100)?
         assert missed("lyrics", 100)?.contains("a") && !missed("photo", 100)?.contains("a")

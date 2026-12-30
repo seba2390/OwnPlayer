@@ -20,7 +20,7 @@ fn Rig.spread(mut r: Rig) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioO
 }
 
 test "the song under the pointer, or else the chosen one, and those linked to it are in focus, and nothing else" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         ownplayer.store.save([song("Song $i", "Ann") for i in 0..400])?
         let r = rig()?
@@ -60,7 +60,7 @@ test "the song under the pointer, or else the chosen one, and those linked to it
 }
 
 test "the last song's links stay bright beyond the limit on background links" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         ownplayer.store.save([song("Song $i", "Ann") for i in 0..1_000])?
         let r = rig()?
@@ -127,7 +127,7 @@ test "a cover's color from afar is the mean of its pixels" {
 const MAP_LIMIT: u64 = 16_000_000
 
 test "pointing at songs on a map of 5,000 is drawn in time, near and far" {
-    provide { std.sys.Clock.Live, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         ownplayer.store.save([song("Song $i", "Ann ${i % 300}") for i in 0..5_000])?
         let r = rig()?

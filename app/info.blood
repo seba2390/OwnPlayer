@@ -26,7 +26,7 @@ priv fn gaps(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
                 let at = f.list.shown()
                 a.scrolls.note(Scroller { id: v.scope_id().child("songs"), keeper: .FormRows, off: BAR_BESIDE })
                 v.list("songs", ui.Box { w: .Fill, h: .Fill }, at) { mut v => for r in at.first..std.num.min(at.end, f.rows.len()) { info_row(a, r, f.rows[r], list_w, t, mut v) } }
-                v.on_input(|move ev: ui.InputEvent| -> ui.Reply<Msg> { match ev.kind { .Wheel { dy, .. } => .Send(form_msg(.Wheel { dy })), _ => .Pass } })
+                v.on_input(|move ev: ui.InputEvent| -> ui.Reply<Msg> { match ev.kind { .Wheel { dy, precise, .. } => .Send(form_msg(.Wheel { dy, precise })), _ => .Pass } })
             }
         }
         if form { form_card(a, f.open, t, mut v) }

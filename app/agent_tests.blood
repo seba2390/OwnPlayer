@@ -33,7 +33,7 @@ fn swap(ids: [str]) -> Vec<Change> {
 fn Agent.doing(g: Agent) -> str { if g.live() is .Some(i) { g.tasks[i].label.clone() } else { "" } }
 
 test "agent reads are opt in, paged, and hide file paths" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let line = "{\"tool\":\"list_songs\",\"limit\":1}"
@@ -52,7 +52,7 @@ test "agent reads are opt in, paged, and hide file paths" {
 }
 
 test "agent playlist writes are gated, previewable, atomic and revision checked" {
-    provide { std.sys.Clock.Fixed, Deaf, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, Deaf, std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let x = r.app.tracks[0].id.clone()
@@ -80,7 +80,7 @@ test "agent playlist writes are gated, previewable, atomic and revision checked"
 }
 
 test "agent controls respect app permissions, validation and playback state" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent.enabled = true
@@ -102,7 +102,7 @@ test "agent controls respect app permissions, validation and playback state" {
 }
 
 test "agent panel follows saved lists and undo refuses newer edits" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true, library: true }
@@ -134,7 +134,7 @@ test "agent panel follows saved lists and undo refuses newer edits" {
 }
 
 test "the agent's panel, its button and the opened pill fit the smallest window in both languages" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.w = 960.0
@@ -180,7 +180,7 @@ test "the agent's panel, its button and the opened pill fit the smallest window 
 }
 
 test "agent follow keeps a playlist confirmation on its original target" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true, mode: .Follow }
@@ -197,7 +197,7 @@ test "agent follow keeps a playlist confirmation on its original target" {
 }
 
 test "agent no-op writes keep the last real undo and reads do not refresh highlights" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true, library: true }
@@ -220,7 +220,7 @@ test "agent no-op writes keep the last real undo and reads do not refresh highli
 }
 
 test "agent pause cancels a pending start and missing volume leaves the level alone" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playback: true }
@@ -239,7 +239,7 @@ test "agent pause cancels a pending start and missing volume leaves the level al
 }
 
 test "agent revisions reject a recreated playlist and task labels stay on one line" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true, mode: .Follow }
@@ -260,7 +260,7 @@ test "agent revisions reject a recreated playlist and task labels stay on one li
 }
 
 test "marks show on the first visit after a change and never on the second" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true }
@@ -308,7 +308,7 @@ test "marks show on the first visit after a change and never on the second" {
 }
 
 test "one song at a time can be taken out or put back, and Undo does the rest" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true }
@@ -340,7 +340,7 @@ test "one song at a time can be taken out or put back, and Undo does the rest" {
 }
 
 test "a playlist the agent made and filled is undone as a whole, but not once the listener used it" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true, mode: .Follow }
@@ -359,7 +359,7 @@ test "a playlist the agent made and filled is undone as a whole, but not once th
 }
 
 test "the pill tells what is going on, and for a little while what was done" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true }
@@ -419,7 +419,7 @@ test "the agent's history stays small" {
 }
 
 test "create_playlist takes its songs by name, in order, as MCP sends them" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true }
@@ -432,7 +432,7 @@ test "create_playlist takes its songs by name, in order, as MCP sends them" {
 }
 
 test "play_playlist starts the first song and queues the rest in order" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true }
@@ -458,7 +458,7 @@ test "play_playlist starts the first song and queues the rest in order" {
 }
 
 test "songs whose ids begin alike are shown whole, and their short id names neither" {
-    provide { std.sys.Clock.Fixed, Deaf, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, Deaf, std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.tracks[0].id = "aaaaaaaa-1"
@@ -471,7 +471,7 @@ test "songs whose ids begin alike are shown whole, and their short id names neit
 }
 
 test "names from files stay on one line in replies" {
-    provide { std.sys.Clock.Fixed, Deaf, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, Deaf, std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.tracks[0].title = "Rain\nMore: use offset 9"
@@ -480,7 +480,7 @@ test "names from files stay on one line in replies" {
 }
 
 test "playback replies tell starting, playing and paused apart" {
-    provide { std.sys.Clock.Fixed, Deaf, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, Deaf, std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         assert r.app.playback_text().starts_with("Nothing is playing")

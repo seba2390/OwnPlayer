@@ -6,7 +6,7 @@ fn flip(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 }
 
 test "the button at the top right is there on every page but the player, and clicking it changes the theme" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, Deaf } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, Deaf } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         ownplayer.store.save([song("Cedar", "Ann")])?
         let a = App.open()?

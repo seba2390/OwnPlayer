@@ -4,7 +4,7 @@ namespace ownplayer.app
 fn Rig.trouble(mut r: Rig, step: TroubleStep) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } { r.send(trouble_msg(step)) }
 
 test "a crash is reported or left, and offered once either way" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.home = "/d"
@@ -26,7 +26,7 @@ test "a crash is reported or left, and offered once either way" {
 }
 
 test "the choice to keep no log is there next time" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         assert r.app.prefs.log
@@ -36,7 +36,7 @@ test "the choice to keep no log is there next time" {
 }
 
 test "a song that can't be played is noted without its name" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.PlayRow { row: 0 })

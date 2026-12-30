@@ -15,7 +15,7 @@ fn on_album(mut r: Rig, title: str, album: str, lufs: f64) -> str needs { sql.Db
 }
 
 test "songs are measured once each, after the scan and the waveforms, and an unreadable one isn't asked for again" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.scanning = .Some((1, 2))
@@ -42,7 +42,7 @@ test "songs are measured once each, after the scan and the waveforms, and an unr
 }
 
 test "each song gets its own level, an unmeasured one the usual, and none when it is switched off" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let id = r.app.tracks[0].id.clone()
@@ -66,7 +66,7 @@ test "each song gets its own level, an unmeasured one the usual, and none when i
 }
 
 test "an album put on as a whole keeps its differences, until it is shuffled or mixed with others" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let loud = on_album(mut r, "Loud", "One", -10.0)?

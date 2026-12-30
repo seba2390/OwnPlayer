@@ -112,7 +112,7 @@ priv fn songs(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     v.on_input(|move ev: ui.InputEvent| -> ui.Reply<Msg> { wheel(move ev) })
 }
 
-fn wheel(move ev: ui.InputEvent) -> ui.Reply<Msg> { match ev.kind { .Wheel { dy, .. } => .Send(.Scroll { dy }), _ => .Pass } }
+fn wheel(move ev: ui.InputEvent) -> ui.Reply<Msg> { match ev.kind { .Wheel { dy, precise, .. } => .Send(.Scroll { dy, precise }), _ => .Pass } }
 
 fn song_row(a: App, r: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let song: view ownplayer.track.Track = a.tracks[a.shown[r]]

@@ -26,6 +26,8 @@ All notable changes to OwnPlayer are listed here. The format follows
   repeated IDs, so a list of songs takes far fewer tokens.
 - When an assistant starts a song, the reply says that it is starting instead of `"playing": false`,
   and the tool explains that playing without an ID only resumes the last song.
+- A mouse wheel scrolls pages and song lists smoothly instead of in jumps. A trackpad scrolls as before.
+- Built with Blood 0.0.28.
 
 ## [0.9.0] - 2026-12-29
 

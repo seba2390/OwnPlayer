@@ -6,7 +6,7 @@ Each sits behind a small service, and only `main.blood` names the adapter. To re
 
 | Component | Used for | Service | Adapter | What would replace it |
 |---|---|---|---|---|
-| [miniaudio](https://miniaud.io) 0.11.23, C, vendored | Sound output | `AudioOut` in `core/output.blood` | `adapters/miniaudio.blood`, `native/audio_out.c` | A Blood library over CoreAudio, ALSA and WASAPI. Blood 0.0.25 has none. |
+| [miniaudio](https://miniaud.io) 0.11.23, C, vendored | Sound output | `AudioOut` in `core/output.blood` | `adapters/miniaudio.blood`, `native/audio_out.c` | A Blood library over CoreAudio, ALSA and WASAPI. Blood 0.0.28 has none. |
 | `ffmpeg` and `ffprobe`, separate programs | Tags and samples of MP3, M4A/AAC, Ogg and WMA, and of WAV, FLAC and AIFF variants the Blood decoders turn down | `Foreign` in `core/media.blood` | `adapters/ffmpeg.blood` | Blood decoders, one format at a time. `Foreign.Missing` runs the app without ffmpeg. |
 | `ffmpeg` again | Cutting the stretches the sound map listens to, and reading what is measured for even volume, out of MP3, M4A/AAC, Ogg and WMA | `ForeignClips` in `core/sound/clips.blood` | `adapters/ffmpeg_clips.blood` | The same Blood decoders. `ForeignClips.Missing` runs the app without it, and those songs are compared by tags. |
 | `curl`, a separate program | Lyrics from QQ Music, whose servers speak no TLS newer than 1.2; Blood's TLS speaks only 1.3 | `OldTls` in `core/online/web.blood` | `adapters/curl.blood` | QQ Music or Blood catching up. `OldTls.Missing` runs the app without it, and the other lyrics sources stay. |

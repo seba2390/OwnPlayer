@@ -34,7 +34,7 @@ layer Standing(at: u64): std.sys.Clock {
 }
 
 test "a new list is made when a week begins, not before, and never while it is switched off" {
-    provide { std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed, std.sys.Clock.Fixed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed, std.sys.Clock.Fixed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         ownplayer.store.set_setting("online.chosen", "yes")?
         provide { Standing(MONDAY - 3_600) } {
@@ -74,7 +74,7 @@ test "a new list is made when a week begins, not before, and never while it is s
 }
 
 test "the last week's listening goes along by artist, and a refusal is remembered" {
-    provide { std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed, Standing(MONDAY) } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed, Standing(MONDAY) } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Tick)
@@ -99,7 +99,7 @@ test "the last week's listening goes along by artist, and a refusal is remembere
 }
 
 test "what has come into the library is no suggestion any more" {
-    provide { std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed, Standing(MONDAY) } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed, Standing(MONDAY) } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.suggested.on = .Some(true)
@@ -116,7 +116,7 @@ test "what has come into the library is no suggestion any more" {
 }
 
 test "the page fits its window with a list, without one, and with the menu that says where to get it" {
-    provide { std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed, Standing(MONDAY) } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed, Standing(MONDAY) } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let shell = ui.FakeShell {}

@@ -356,7 +356,6 @@ priv fn look_up_albums(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, new
         halt.tell(news, .Cover { key: j.key.clone(), cover: r })
         halt.over(.Covers, j.key, !bad, news)
     }
-    let _ = std.sync.Mutex.into_inner(move seen)
     let few = ownplayer.online.first.SONGS
     step(.Fixes, (p.checks.len() + few - 1) / few, p.checks.len(), TOGETHER, halt, orders, news) { n =>
         let some = p.checks[n * few..std.num.min((n + 1) * few, p.checks.len())]
@@ -373,6 +372,8 @@ priv fn look_up_albums(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, new
             halt.over(.Fixes, s.id, !bad, news)
         }
     }
+    // Last: Blood 0.0.28 refuses to build the step above after it.
+    let _ = std.sync.Mutex.into_inner(move seen)
 }
 
 /// What is wrong with a song. `doubt` says whether it may be misspelled, if anyone could say.
@@ -458,7 +459,7 @@ const REST_S: [u64; 2] = [15, 65]
 const SILENT: u64 = 3
 
 /// Asks until there is an answer, with a rest in between.
-priv fn patiently<T>(news: std.sync.Channel<ownplayer.worker.News>, mut silent: u64, ask: () -> Option<T>) -> Option<T> needs { std.sys.Clock, ownplayer.online.web.Web } {
+priv fn patiently<T>(news: std.sync.Channel<ownplayer.worker.News>, mut silent: u64, ask: () -> Option<T>) -> Option<T> needs { std.sys.Clock } {
     if silent >= SILENT { return .None }
     for rest in REST_S {
         if ask() is .Some(it) { silent = 0; return .Some(it) }
@@ -472,7 +473,7 @@ priv fn patiently<T>(news: std.sync.Channel<ownplayer.worker.News>, mut silent: 
     last
 }
 
-priv fn look_up_artists(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, ownplayer.online.web.Web } {
+priv fn look_up_artists(p: Pass, halt: Halt, orders: std.sync.Channel<Order>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Clock, std.tasks.Tasks, ownplayer.online.web.Web } {
     let pages: Map<str, ownplayer.online.wikipedia.Page> = Map.new()
     read_pages(.Photos, p.photos, halt, orders, news, mut pages)
     step(.Photos, p.photos.len(), p.photos.len(), TOGETHER, halt, orders, news) { i =>

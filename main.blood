@@ -8,7 +8,7 @@ fn say(line: str) needs { std.sys.Stdio } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks } {
         let .Ok(o) = try parse(std.os.args()) else {
             std.sys.Stdio.eprintln("Unknown or incomplete option.\n$HELP")
             return 2
@@ -42,7 +42,7 @@ pub fn main() -> u8 {
             try {
                 provide { sql.sqlite.Open(std.path.join(data, "library.db"), sql.sqlite.OpenOptions {}), ui.WindowHost, ui.desktop.DesktopSys } {
                     provide { ui.desktop.Host.Live } {
-                        provide { ownplayer.folders.FolderPicker.Dialog, std.sys.Host, http.DnsLookup } {
+                        provide { ownplayer.folders.FolderPicker.Dialog, std.sys.Host, http.DnsLookup, tls.Unaudited } {
                             provide { http.Client.Live } { provide { http.Client.Redirects(http.RedirectConfig {}) } { provide { http.Client.Decompress(ownplayer.online.web.MAX_BYTES) } {
                                 provide { ownplayer.online.web.OldTls.Curl } { provide { ownplayer.online.web.Web.Http } { provide { ownplayer.online.web.Web.Noted } { provide { ownplayer.online.doors.Doors.Kept(data) } { provide { ownplayer.online.web.Web.Paced } {
                                     provide { ownplayer.online.web.Web.Kept(std.path.join(cache, "answers")) } { window(o, data, cache, home)? }
@@ -184,7 +184,7 @@ fn window(o: Options, home: str, cache: str, person: str) -> u8 needs {
         app.covers.loading = true
         let loading = fork { ownplayer.artwork.loader(pictures, made) }
         let painting = fork { ownplayer.artwork.painter(pictures, wanted, made) }
-        // Before the loop: Blood 0.0.25 refuses to build it after.
+        // Before the loop: Blood 0.0.28 refuses to build it after.
         let arranging = fork { ownplayer.listen.worker(arrange, news) }
         let hearing: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for _ in 0..app.map.ears { hearing.push(fork { ownplayer.listen.worker(hear, news) }) }
@@ -358,6 +358,7 @@ fn measure_scrolls(mut app: ownplayer.app.App, mut r: ui.app.Runner<Win, ownplay
     let changed = false
     if move r.take_slot(ix) is .Some(slot) {
         changed = app.measure_scrolls(mut slot.session.scene)
+        if app.roll_lists(slot.session.scene) { changed = true }
         if app.measure_story(mut slot.session.scene) { changed = true }
         if app.measure_pointed(slot.session.scene) { changed = true }
         r.restore_slot(ix, move slot)
@@ -396,7 +397,7 @@ fn run(
     while r.next(mut app
         |a: ownplayer.app.App, mut sh: ui.app.Shell<Win, ownplayer.app.Msg>| {
             sh.window_with(.Main, "OwnPlayer", ui.app.WindowSpec {
-                kind: .Standard { initial_size: ui.app.Size { w: 1280.0, h: 800.0 }, min: .Some(ui.app.Size { w: 960.0, h: 620.0 }) }
+                kind: .Standard { initial_size: ui.Size { w: 1280.0, h: 800.0 }, min: .Some(ui.Size { w: 960.0, h: 620.0 }) }
                 theme: if a.theme.dark { .Dark } else { .Light }
             })
             sh.on_change(|info: ui.WindowInfo| -> ownplayer.app.Msg { .Resize { w: info.w, h: info.h } })

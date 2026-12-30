@@ -40,7 +40,7 @@ layer Plugs: Desk, ownplayer.output.AudioOut {
 }
 
 test "music pauses when its headphones go, and they are used again when they are back" {
-    provide { std.sys.Clock.Live, std.sys.MemFs, Plugs, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.MemFs, Plugs, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Device { step: .Show { on: true } })
@@ -63,7 +63,7 @@ test "music pauses when its headphones go, and they are used again when they are
 }
 
 test "the system may take the music to another device, but not away from headphones that are gone" {
-    provide { std.sys.Clock.Live, std.sys.MemFs, Plugs, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.MemFs, Plugs, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.PlayRow { row: 0 })
@@ -81,7 +81,7 @@ test "the system may take the music to another device, but not away from headpho
 }
 
 test "the menu lays out on every kind of page, and shares its corner with the equalizer" {
-    provide { std.sys.Clock.Live, std.sys.MemFs, Plugs, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Live, std.sys.MemFs, Plugs, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Equalize { step: .Show { on: true } })

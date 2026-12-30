@@ -1,0 +1,41 @@
+namespace ownplayer.app
+
+const FRAME: u64 = 16_000_000
+
+test "a mouse wheel rolls a list there in steps, and turning it on adds to that" {
+    let (list, r) = (rows_of(100, 400.0, ROW_H), Roll {})
+    r.turn(mut list, 100.0, false)
+    assert list.offset() == 0
+    let now: u64 = 1_000
+    let seen: Vec<i64> = [0]
+    while r.step(mut list, 2.0, now, false) {
+        assert list.offset() >= seen[seen.len() - 1]
+        seen.push(list.offset())
+        now += FRAME
+        if seen.len() == 5 { r.turn(mut list, 50.0, false) }
+        assert seen.len() < 60
+    }
+    assert seen.len() > 6 && list.offset() == ui.engine.units(150.0)
+}
+
+test "a list rolls no further than its ends, and with calm it is there at once" {
+    let (list, r) = (rows_of(100, 400.0, ROW_H), Roll {})
+    r.turn(mut list, 1_000_000.0, false)
+    let _ = r.step(mut list, 2.0, FRAME, true)
+    assert list.offset() == ui.engine.units(100.0 * ROW_H - 400.0) && !r.step(mut list, 2.0, FRAME * 2, true)
+    r.turn(mut list, -1_000_000.0, false)
+    let _ = r.step(mut list, 2.0, FRAME * 3, true)
+    assert list.offset() == 0
+}
+
+test "a trackpad and a jump elsewhere end the roll" {
+    let (list, r) = (rows_of(100, 400.0, ROW_H), Roll {})
+    for precise in [true, false] {
+        r.turn(mut list, 300.0, false)
+        for i in 1..5u64 { let _ = r.step(mut list, 2.0, FRAME * i, false) }
+        assert r.ease is .Some(_)
+        if precise { r.turn(mut list, 7.0, true) } else { let _ = list.scroll_to(0) }
+        let at = list.offset()
+        assert !r.step(mut list, 2.0, FRAME * 5, false) && list.offset() == at
+    }
+}

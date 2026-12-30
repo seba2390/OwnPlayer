@@ -5,7 +5,7 @@ priv fn sample(path: str, title: str) -> ownplayer.track.Track {
 }
 
 test "a rescan refreshes tags but keeps plays and favourites" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
         migrate()?
         save([sample("/m/b.mp3", "beta"), sample("/m/a.mp3", "Alpha")])?
         let id = ownplayer.track.stable_id("/m/b.mp3")
@@ -21,7 +21,7 @@ test "a rescan refreshes tags but keeps plays and favourites" {
 }
 
 test "folders and settings survive, and quotes in them are safe" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
         migrate()?
         add_folder("/it's")?
         add_folder("/it's")?

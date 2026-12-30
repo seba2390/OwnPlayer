@@ -25,7 +25,7 @@ test "a long song is written down as it goes" {
 }
 
 test "it is kept by the time it began" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         save(Spell { track_id: "a", at: 100, heard_ms: 15_000 })?
         save(Spell { track_id: "a", at: 100, heard_ms: 30_000 })?

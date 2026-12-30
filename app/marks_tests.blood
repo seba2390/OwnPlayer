@@ -6,7 +6,7 @@ priv fn long_line(a: App, mut v: ui.View<Msg>) { sought_words(mut v, "name", a.q
 priv fn stretch_at(w: ui.Scene<Msg>, i: u64) -> Option<ui.Rect> { w.rect_of(ui.key("name").index(i).child("part")) }
 
 test "marked letters stand side by side with the rest, and a name too long is cut at its end" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         for (name, parts) in [("Old Harbour", 3u64), ("Harb", 1), ("Harbour Lights Go Under and never come back up to Harbour again", 2)] {
@@ -27,7 +27,7 @@ test "marked letters stand side by side with the rest, and a name too long is cu
 }
 
 test "lists are marked by what they are narrowed down by, and the queue isn't" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Search { text: "ann" })
@@ -40,7 +40,7 @@ test "lists are marked by what they are narrowed down by, and the queue isn't" {
 priv fn two_lines(a: App, mut v: ui.View<Msg>) { marked_lines(mut v, "name", a.query, ownplayer.search.marks(a.query, "harb"), 160.0, 44.0, ui.Style { font: face(16.0, ui.FACE_BOLD) }, a.theme) }
 
 test "a name on two lines is parted between words, with the marks on both" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.query = "Harbour lights going under Harbour"

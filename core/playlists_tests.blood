@@ -1,7 +1,7 @@
 namespace ownplayer.playlists
 
 test "playlists keep their order and songs, and names are tidied" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         let a = create("Road")?
         let b = create("Rain")?
@@ -11,7 +11,7 @@ test "playlists keep their order and songs, and names are tidied" {
         delete(b)?
         assert load()?.len() == 1 && create("New")? == 2 && load()?[1].songs.is_empty()
     }
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         let a = create("Calm")?
         let s = ownplayer.smart.Smart { all: false, order: .Newest, most: 25, rules: [ownplayer.smart.Rule { field: .Year, how: .Between, value: "1990-1999" }] }

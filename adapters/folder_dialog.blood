@@ -1,5 +1,5 @@
 /// NOT NATIVE: the system folder dialog through Blood's `ui.desktop`, which is Objective-C on macOS and C++
-/// on Windows. It has no Linux dialog in Blood 0.0.25, so Linux answers `Unsupported`.
+/// on Windows. It has no Linux dialog in Blood 0.0.28, so Linux answers `Unsupported`.
 /// Replace with a folder browser drawn with `ui`.
 namespace ownplayer.folders
 

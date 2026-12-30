@@ -34,7 +34,7 @@ fn Rig.clip_comes(mut r: Rig, of: ownplayer.online.preview.Of) needs { sql.Db, s
 }
 
 test "a preview pauses the song and hands back to it, and counts for nothing" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Hall, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Hall, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.PlayRow { row: 0 })
@@ -55,7 +55,7 @@ test "a preview pauses the song and hands back to it, and counts for nothing" {
 }
 
 test "music that is asked for ends a preview, and one that comes too late is dropped" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Hall, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Hall, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Preview { step: .Play { of: clip() } })
@@ -73,7 +73,7 @@ test "music that is asked for ends a preview, and one that comes too late is dro
 }
 
 test "a preview that can't be had says so for a few seconds, and can be asked for again" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Hall, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Hall, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Preview { step: .Play { of: clip() } })

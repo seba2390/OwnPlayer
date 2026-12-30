@@ -130,7 +130,7 @@ priv fn list_line(a: App, p: ownplayer.playlists.Playlist, t: ownplayer.themes.T
     let songs = a.present(p)
     let st = line_style(key, on, t, mut v)
     v.row(key, ui.Box { h: .Fixed { pt: 42.0 }, gap: 11.0, align: .Center, style: st }) { mut v =>
-        v.on_click(.Open { page: .Playlist, key })
+        v.on_click(.Open { page: .Playlist, key: key.clone() })
         v.describe(if on { ui.SELECTED } else { 0 }, t.number(songs.len()))
         if songs.is_empty() { blank_cover(mut v, "cover", 32.0, 6.0, t) } else { cover(mut v, "cover", a, songs[0], 32.0, 6.0) }
         words(mut v, "name", p.name, .Fill, 14.0, if on { ui.FACE_BOLD } else { ui.FACE_MEDIUM }, if on { t.accent_text } else { t.text })

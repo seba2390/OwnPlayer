@@ -15,7 +15,7 @@ priv fn asked(mut r: Rig) -> (str, str) {
 const M: ownplayer.listener.Model = ownplayer.listener.Model { provider: "test", version: "1", rate: 16_000, step_ms: 20 }
 
 test "the playing song is timed first, and what was found is shown at once" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let words = ownplayer.online.lyrics.Words { plain: "La\nLi", synced: "[00:01.00]La\n[00:02.00]Li" }
@@ -50,7 +50,7 @@ test "the playing song is timed first, and what was found is shown at once" {
 }
 
 test "new words are listened for again, and the same ones aren't" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         ownplayer.online.store.save_lyrics(at("Birch"), ownplayer.online.lyrics.Words { plain: "La" })?
@@ -74,7 +74,7 @@ test "new words are listened for again, and the same ones aren't" {
 }
 
 test "switching it on downloads what is missing, and off stops that" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.open_timing(M, false)?
@@ -96,7 +96,7 @@ test "switching it on downloads what is missing, and off stops that" {
 }
 
 test "the panel moves the words, and says how far the timing of the song is" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         ownplayer.online.store.save_lyrics(at("Aspen"), ownplayer.online.lyrics.Words { plain: "La\nLi" })?

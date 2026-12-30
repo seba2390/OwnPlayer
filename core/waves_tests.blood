@@ -1,7 +1,7 @@
 namespace ownplayer.waves
 
 test "a picture is kept until its song's file changes" {
-    provide { std.sys.Clock.Fixed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         let song = ownplayer.track.from_file("/a.mp3", 5, ownplayer.track.Tags { title: "A", artist: "", duration_ms: 1000 })
         ownplayer.store.save([song.clone()])?

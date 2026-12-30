@@ -129,9 +129,9 @@ test "clearing asks first, and takes only what was downloaded or worked out" {
         r.set(.Ask { what: .Sounds })
         r.set(.Clear)
         assert !r.app.map.listening
-        let _ = r.news.send(.Sound { news: .Heard { id: id.clone(), size: 10, modified_ms: 0.0, sound: ownplayer.embedder.Embedding { vector: [1.0], tags: [] } } })
+        let _ = r.news.send(.Sound { news: .Heard { id: id.clone(), finer: false, size: 10, modified_ms: 0.0, sound: ownplayer.embedder.Embedding { vector: [1.0], tags: [] } } })
         r.send(.Tick)
-        assert r.app.map.heard.is_empty() && ownplayer.features.weight()?.1 == 0
+        assert r.app.map.heard.is_empty() && ownplayer.features.weight(r.app.map.model)?.1 == 0
         // A question goes away with the tab.
         r.set(.Ask { what: .Pictures })
         r.send(.ShowTab { tab: .General })

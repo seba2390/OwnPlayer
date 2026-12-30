@@ -93,6 +93,8 @@ pub enum Msg {
     Setting { step: SettingStep }
     Equalize { step: Tuning }
     List { step: ListStep }
+    /// A song of a playlist is dragged to another place in it.
+    Carry { step: CarryStep }
     Online { step: OnlineStep }
     Story { step: StoryStep }
     Timing { step: TimingStep }
@@ -118,6 +120,8 @@ pub enum Msg {
     Suggest { step: SuggestStep }
     /// Reporting what went wrong, and the log.
     Trouble { step: TroubleStep }
+    /// The larger model for the sound map.
+    Finer { step: FinerStep }
     /// A newer version of the app.
     Update { step: UpdateStep }
 }
@@ -159,6 +163,8 @@ pub struct App {
     pub roll: Roll = Roll {}
     pub scrolls: Scrolls = Scrolls {}
     pub selected: Option<u64> = .None
+    /// The song that is being dragged.
+    pub carry: Option<Carry> = .None
     pub theme: ownplayer.themes.Theme = ownplayer.themes.find("")
     /// Whether the listener asked for dark while the theme goes with the computer, until the computer changes.
     by_hand: Option<bool> = .None
@@ -224,6 +230,7 @@ pub struct App {
     pub ripples: ownplayer.ripples.Field = ownplayer.ripples.Field {}
     pub covers: Covers = Covers {}
     pub map: SoundMap = SoundMap {}
+    pub finer: FinerView = FinerView {}
     pub menu: Option<Menu> = .None
     pub pointed: Pointed = Pointed {}
     pub editor: Editor = Editor {}
@@ -289,7 +296,7 @@ const AWAKE: u64 = 8
 /// Milliseconds until the next look at the player and at finished work. Every look draws the window, so an
 /// idle one hardly looks.
 pub fn App.tempo(a: App) -> i64 {
-    if a.is_starting() || a.update.is_working() || a.covers.is_awaited() || a.is_flowing() || a.is_dancing() || a.is_shimmering() || (a.is_opening() && !a.ripples.is_alone()) { 16 } else if a.is_opening() { 33 } else if a.player.playing || a.preview.state is .Playing { 50 } else if a.awake > 0 || a.is_busy() || a.timing.fetching is .Some(_) || a.covers.is_busy() { 120 } else if a.agent.enabled { 100 } else { 1_000 }
+    if a.is_starting() || a.update.is_working() || a.covers.is_awaited() || a.is_flowing() || a.is_dancing() || a.is_shimmering() || a.is_carrying() || (a.is_opening() && !a.ripples.is_alone()) { 16 } else if a.is_opening() { 33 } else if a.player.playing || a.preview.state is .Playing { 50 } else if a.awake > 0 || a.is_busy() || a.timing.fetching is .Some(_) || a.finer.is_busy() || a.covers.is_busy() { 120 } else if a.agent.enabled { 100 } else { 1_000 }
 }
 
 /// Whether a worker still has something to do.

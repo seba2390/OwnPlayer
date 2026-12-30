@@ -3,42 +3,59 @@
 namespace ownplayer.listen
 
 pub enum Job {
-    Hear { id: str, path: str, duration_ms: u64 }
+    /// `finer` asks for the larger model. `tags` are what was heard in the song before, which it can't tell.
+    Hear { id: str, path: str, duration_ms: u64, finer: bool, tags: Vec<str> }
+    /// Nothing more is to be heard for now.
+    Rest
     /// `stamp` comes back with the finished map.
     Arrange { stamp: u64, songs: Vec<ownplayer.graph.Song> }
 }
 
 pub enum News {
-    Heard { id: str, size: u64, modified_ms: f64, sound: ownplayer.embedder.Embedding }
+    /// `finer` says which model it was.
+    Heard { id: str, finer: bool, size: u64, modified_ms: f64, sound: ownplayer.embedder.Embedding }
     /// This song couldn't be read. The others may be fine.
-    Unheard { id: str }
+    Unheard { id: str, finer: bool }
     /// Nothing can be heard, because the model is missing.
-    Deaf { why: str }
+    Deaf { why: str, finer: bool }
     Arranged { stamp: u64, graph: ownplayer.graph.Graph }
 }
 
 /// Runs until `jobs` closes. The same worker code serves either kind of job, one channel each.
 pub fn worker(jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) needs {
-    std.sys.Fs, std.tasks.Tasks, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder
+    std.sys.Fs, std.tasks.Tasks, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder, ownplayer.embedder.Finer
 } {
     loop {
         let .Ok(job) = try jobs.recv() else { return }
         let done = match job {
-            .Hear { id, path, duration_ms } => hear(id, path, duration_ms)
+            .Hear { id, path, duration_ms, finer, tags } => hear(id, path, duration_ms, finer, tags)
             .Arrange { stamp, songs } => News.Arranged { stamp, graph: ownplayer.graph.build(songs) }
+            .Rest => { ownplayer.embedder.Finer.rest(); continue }
         }
         if news.send(.Sound { news: move done }) is .Err(_) { return }
     }
 }
 
-priv fn hear(id: str, path: str, duration_ms: u64) -> News needs { std.sys.Fs, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder } {
-    let model = ownplayer.embedder.Embedder.model()
+priv fn hear(id: str, path: str, duration_ms: u64, finer: bool, tags: [str]) -> News needs { std.sys.Fs, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder, ownplayer.embedder.Finer } {
+    let model = if finer { ownplayer.embedder.Finer.model() } else { ownplayer.embedder.Embedder.model() }
     try {
         let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
-        let samples = ownplayer.clips.read(path, model.rate, model.samples, duration_ms)?
-        News.Heard { id: id.clone(), size: st.len, modified_ms: st.modified.ns.to_f64() / 1e6, sound: ownplayer.embedder.Embedder.embed(samples)? }
+        let samples = ownplayer.clips.read(path, model.rate, model.samples, duration_ms, finer)?
+        let sound = if finer {
+            let vector = ownplayer.embedder.Finer.embed(samples)?
+            ownplayer.embedder.Embedding { vector, tags: if tags.is_empty() { heard_in(path, duration_ms) } else { tags.to_vec() } }
+        } else { ownplayer.embedder.Embedder.embed(samples)? }
+        News.Heard { id: id.clone(), finer, size: st.len, modified_ms: st.modified.ns.to_f64() / 1e6, sound }
     } catch {
-        std.sys.IoError { .. } | ownplayer.media.Error.Unreadable { .. } | ownplayer.media.Error.Unsupported { .. } => News.Unheard { id: id.clone() }
-        ownplayer.embedder.Unavailable { why } => News.Deaf { why }
+        std.sys.IoError { .. } | ownplayer.media.Error.Unreadable { .. } | ownplayer.media.Error.Unsupported { .. } => News.Unheard { id: id.clone(), finer }
+        ownplayer.embedder.Unavailable { why } => News.Deaf { why, finer }
+    }
+}
+
+/// The words for a song that the finer model hears first. It is no worse a neighbour without them.
+priv fn heard_in(path: str, duration_ms: u64) -> Vec<str> needs { std.sys.Fs, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder } {
+    let model = ownplayer.embedder.Embedder.model()
+    try { ownplayer.embedder.Embedder.embed(ownplayer.clips.read(path, model.rate, model.samples, duration_ms)?)?.tags } catch {
+        ownplayer.media.Error.Unreadable { .. } | ownplayer.media.Error.Unsupported { .. } | ownplayer.embedder.Unavailable { .. } => []
     }
 }

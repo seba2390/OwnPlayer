@@ -1,0 +1,78 @@
+/// The picture of a sound that CLAP looks at: how strong each of 64 pitch bands is, a hundred times a second,
+/// in decibels. The numbers are those of its own feature extractor, or the network would hear something else.
+namespace ownplayer.mel
+
+pub const RATE: u32 = 48_000
+/// What one picture covers: ten seconds.
+pub const SAMPLES: u64 = 480_000
+pub const BANDS: u64 = 64
+pub const FRAMES: u64 = SAMPLES / HOP + 1
+
+const WINDOW: u64 = 1_024
+const HOP: u64 = 480
+const LOWEST_HZ: f64 = 50.0
+const HIGHEST_HZ: f64 = 14_000.0
+/// Below 1,000 Hz the scale is even, and above it goes by the ratio.
+const EVEN_HZ: f64 = 1_000.0
+const HZ_A_MEL: f64 = 200.0 / 3.0
+const MELS_A_FOLD: f64 = 14.545_078_505_785_561
+
+priv fn mel_of(hz: f64) -> f64 { if hz < EVEN_HZ { hz / HZ_A_MEL } else { EVEN_HZ / HZ_A_MEL + std.f64.ln(hz / EVEN_HZ) * MELS_A_FOLD } }
+priv fn hz_of(mel: f64) -> f64 { if mel < EVEN_HZ / HZ_A_MEL { mel * HZ_A_MEL } else { EVEN_HZ * std.f64.exp((mel - EVEN_HZ / HZ_A_MEL) / MELS_A_FOLD) } }
+
+/// Which frequencies a band hears, from `first` on, and how much of each.
+priv struct Band { first: u64, weights: Vec<f32> }
+
+pub struct Bands { priv all: Vec<Band>, priv window: Vec<f32> }
+
+/// Works out the bands once, for any number of pictures.
+pub fn Bands.new() -> Bands {
+    let (low, high) = (mel_of(LOWEST_HZ), mel_of(HIGHEST_HZ))
+    let edges: Vec<f64> = [hz_of(low + (high - low) * i.to_f64() / (BANDS + 1).to_f64()) for i in 0..(BANDS + 2)]
+    let bin = RATE.to_f64() / WINDOW.to_f64()
+    let all: Vec<Band> = []
+    for b in 0..BANDS {
+        let (from, middle, to) = (edges[b], edges[b + 1], edges[b + 2])
+        let band = Band { first: 0, weights: [] }
+        for k in 0..(WINDOW / 2 + 1) {
+            let hz = k.to_f64() * bin
+            let part = std.num.min((hz - from) / (middle - from), (to - hz) / (to - middle))
+            if part <= 0.0 { continue }
+            if band.weights.is_empty() { band.first = k }
+            // Every band counts the same, however wide it is.
+            band.weights.push((part * 2.0 / (to - from)).to_f32())
+        }
+        all.push(move band)
+    }
+    let window: Vec<f32> = [(0.5 - 0.5 * std.f64.cos(2.0 * std.f64.PI * i.to_f64() / WINDOW.to_f64())).to_f32() for i in 0..WINDOW]
+    Bands { all, window }
+}
+
+/// The picture of exactly `SAMPLES` samples: `FRAMES` rows of `BANDS`.
+pub fn Bands.picture(b: Bands, sound: [f32]) -> Vec<f32> requires sound.len() == SAMPLES {
+    let out: Vec<f32> = Vec.with_capacity(FRAMES * BANDS)
+    let re: Vec<f32> = Vec.filled(WINDOW, 0.0)
+    let im: Vec<f32> = Vec.filled(WINDOW, 0.0)
+    let half = (WINDOW / 2).to_i64()
+    let last = SAMPLES.to_i64() - 1
+    for f in 0..FRAMES {
+        for i in 0..WINDOW {
+            // Each row looks to both sides of its moment. Past the ends the sound is mirrored.
+            let at = (f * HOP + i).to_i64() - half
+            if at < 0 { at = -at }
+            if at > last { at = 2 * last - at }
+            re[i] = sound[at.to_u64()] * b.window[i]
+            im[i] = 0.0
+        }
+        audio.fft_radix2_inplace(mut re, mut im, WINDOW)
+        for band in b.all {
+            let sum: f32 = 0.0
+            for k in 0..band.weights.len() {
+                let (x, y) = (re[band.first + k], im[band.first + k])
+                sum += band.weights[k] * (x * x + y * y)
+            }
+            out.push(10.0 * std.f32.log10(std.num.max(sum, 1.0e-10)))
+        }
+    }
+    out
+}

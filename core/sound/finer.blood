@@ -1,0 +1,78 @@
+/// The larger model for the sound map: what is downloaded for it, and the worker that fetches or removes that.
+/// The model is CLAP, which LAION trained on music and speech.
+namespace ownplayer.finer
+
+pub const PROVIDER: str = "clap-laion"
+pub const VERSION: str = "clap-music-speech-512d-v1"
+/// How many numbers it gives for a song.
+pub const WIDTH: u64 = 512
+pub const NETWORK: str = "clap.onnx"
+
+/// Only the half that listens, with its weights in 8 bits. On a library of 808 songs it found the same artists and
+/// genres as the whole model, which is ten times the size.
+const MODEL_URL: str = "https://huggingface.co/Xenova/larger_clap_music_and_speech/resolve/e9fd5ac1dbf3280936a7fc3ec8a020453ff184db/onnx/audio_model_quantized.onnx"
+const MODEL_SHA256: str = "021dd4fb962b4ed20cc3a6730b09e0ccf9f9c49931047032118a3b64828513a6"
+const MODEL_BYTES: u64 = 78_155_433
+
+/// What this kind of computer needs, or None when the model can't run on it.
+pub fn packages(os: std.os.Os, arch: std.os.CpuArch) -> Option<Vec<ownplayer.timing.download.Package>> {
+    let .Some(library) = ownplayer.timing.download.runtime(os, arch) else { return .None }
+    .Some([library, ownplayer.timing.download.Package { url: MODEL_URL, sha256: MODEL_SHA256, bytes: MODEL_BYTES, name: NETWORK }])
+}
+
+pub fn here() -> Option<Vec<ownplayer.timing.download.Package>> { if std.os.host_arch_raw() is .Some(arch) { packages(std.os.target(), arch) } else { .None } }
+
+/// Whether all of it is in `folder`.
+pub fn is_in(folder: str) -> bool needs { std.sys.Fs } {
+    let .Some(all) = here() else { return false }
+    for p in all { if !ownplayer.timing.download.is_here(p, folder) { return false } }
+    true
+}
+
+@derive(Copy, Eq, Show)
+pub enum Job {
+    Fetch
+    /// Gives up the download. What is here of it stays, so it can go on later.
+    Halt
+    Remove
+}
+
+pub enum News {
+    Fetching { done: u64, all: u64 }
+    Ready
+    /// `why` is "" when it was given up.
+    Unfetched { why: str }
+    Removed
+}
+
+/// Runs until `jobs` closes. A new job cuts short the one that is running.
+pub fn worker(folder: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) needs {
+    std.sys.Fs, std.sys.Clock, ownplayer.online.web.Web, ownplayer.timing.download.Unpacker, ownplayer.embedder.Finer
+} {
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        match job {
+            .Halt => {}
+            .Fetch => tell(news, fetch(folder, jobs, news))
+            .Remove => {
+                ownplayer.embedder.Finer.rest()
+                let _ = try std.sys.Fs.remove_tree(folder)
+                tell(news, .Removed)
+            }
+        }
+    }
+}
+
+priv fn tell(news: std.sync.Channel<ownplayer.worker.News>, move item: News) { let _ = news.send(.Finer { news: move item }) }
+
+priv fn fetch(folder: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) -> News needs {
+    std.sys.Fs, std.sys.Clock, ownplayer.online.web.Web, ownplayer.timing.download.Unpacker
+} {
+    let .Some(all) = here() else { return .Unfetched { why: "this kind of computer isn't supported" } }
+    let whole = ownplayer.timing.download.size(all)
+    match try ownplayer.timing.download.fetch(all, folder, |done: u64| -> bool { tell(news, .Fetching { done, all: whole }); !jobs.is_closed() && jobs.len() == 0 }) {
+        .Ok(true) => .Ready
+        .Ok(false) => .Unfetched { why: "" }
+        .Err(e) => .Unfetched { why: e.why.clone() }
+    }
+}

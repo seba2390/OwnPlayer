@@ -16,6 +16,8 @@ pub fn App.on(
     if !(msg is .Tick) { a.covers.soon = true }
     // Whatever else is done, the menu is done with.
     if a.menu is .Some(_) && !(msg is .Tick || msg is .Menu { .. }) { a.menu = .None }
+    // Anything else that is done ends a drag. Rolling the list does not.
+    if a.carry is .Some(_) && !(msg is .Tick || msg is .Carry { .. } || msg is .Scroll { .. } || msg is .Resize { .. }) { a.carry = .None }
     let quiets = is_louder(msg)
     // A jump goes on with the song, and the others say themselves what is to play.
     let goes_on = msg is .Seek { .. } | .Equalize { .. } | .Output { .. } | .Device { .. }
@@ -53,6 +55,7 @@ fn App.act(
             a.now = seconds()
             a.watch_pass(std.sys.Clock.now() / 1_000_000)
             a.watch_outputs()?
+            a.tend_carry()
             a.tend_waves()
             a.tend_loudness()
             if a.map.tapped > 0 && std.sys.Clock.now().saturating_sub(a.map.tapped) > DOUBLE_CLICK_NS { a.map.tapped = 0 }
@@ -175,6 +178,7 @@ fn App.act(
         .RemoveFolder => if a.leaving is .Some(path) { let gone = path.clone(); a.leaving = .None; a.remove_folder(gone)? }
         .Rescan => a.start_scan(scan)
         .List { step } => a.arrange_list(move step)?
+        .Carry { step } => a.on_carry(step)?
         .Equalize { step } => a.tune(move step)?
         .Online { step } => a.do_online(move step)?
         .Story { step } => a.turn_story(step)
@@ -200,6 +204,7 @@ fn App.act(
         .Suggest { step } => a.on_suggestion(move step)?
         .Trouble { step } => a.on_trouble(step)?
         .Update { step } => a.on_update(step)
+        .Finer { step } => a.on_finer(step)?
     }
 }
 
@@ -211,6 +216,7 @@ priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.
         .Suggest { item: found } => a.hear_suggestions(move found)?
         .Sound { news } => a.hear_map(move news)?
         .Timing { news } => a.hear_timing(move news)?
+        .Finer { news } => a.hear_finer(move news)?
         .Update { item } => a.hear_update(move item)
         .Preview { key, got } => a.hear_preview(key, move got)?
         .Decoded { id, tape } => {

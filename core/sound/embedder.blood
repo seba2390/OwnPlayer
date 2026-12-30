@@ -29,3 +29,26 @@ pub layer Embedder.Missing: Embedder {
     fn model() -> Model { Model { provider: "none", version: "none", rate: 1000, samples: 100 } }
     fn embed(_samples: [f32]) -> Embedding fails { Unavailable } { fail Unavailable { why: "there is no model" } }
 }
+
+/// A larger model that the listener may download, which tells songs apart better. It gives no tags, so those stay
+/// `Embedder`'s. Another model needs another layer, named in main.blood.
+pub shareable service Finer {
+    fn model() -> Model
+    /// Loads the model when it is needed. It takes much memory, so `rest` when there is nothing more to hear.
+    fn embed(samples: [f32]) -> Vec<f32> fails { Unavailable }
+    fn rest()
+}
+
+pub layer Finer.Missing: Finer {
+    fn model() -> Model { Model { provider: "none", version: "finer", rate: 1000, samples: 100 } }
+    fn embed(_samples: [f32]) -> Vec<f32> fails { Unavailable } { fail Unavailable { why: "there is no model" } }
+    fn rest() {}
+}
+
+/// `v` made of length one.
+pub fn unit(v: [f32]) -> Vec<f32> {
+    let square: f64 = 0.0
+    for x in v { square += x.to_f64() * x.to_f64() }
+    let length = std.num.max(std.f64.sqrt(square), std.f64.MIN_POSITIVE)
+    [(x.to_f64() / length).to_f32() for x in v]
+}

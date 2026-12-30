@@ -31,6 +31,10 @@ pub enum MapMsg {
 @derive(Copy)
 priv struct Grip { x: f32, y: f32, from_x: f32, from_y: f32, clicks: u32, moved: bool = false }
 
+/// The view on its way from one place to another. It sets out with the first picture after it was asked for.
+@derive(Copy)
+priv struct Glide { from: ownplayer.camera.Camera, to: ownplayer.camera.Camera, began_ns: Option<u64> = .None }
+
 /// A group's name and where it goes on the map.
 @derive(Copy)
 pub struct Sign { pub x: f32, pub y: f32, pub group: u64 }
@@ -63,6 +67,10 @@ pub struct SoundMap {
     /// Whether a map has been arranged at all yet.
     pub arranged: bool = false
     /// Which model is listening. main.blood fills it in.
+    /// Whether that is the finer one, which is downloaded.
+    pub finer: bool = false
+    /// What the built-in model heard, while the finer one hasn't heard as much.
+    before: Map<str, ownplayer.embedder.Embedding> = Map.new()
     pub model: ownplayer.embedder.Model = ownplayer.embedder.Model { provider: "none", version: "none", rate: 1, samples: 1 }
     /// Whether the chosen song is still to be brought to the middle, once it is on the map.
     awaited: bool = false
@@ -70,6 +78,10 @@ pub struct SoundMap {
     /// follow, the whole card stands for that song.
     tapped: u64 = 0
     grip: Option<Grip> = .None
+    glide: Option<Glide> = .None
+    /// The song the last click was on. The view moves off with that, so a second click is meant for the same song
+    /// wherever it lands.
+    clicked: Option<str> = .None
     /// Whether the listener moved the map, so a new arrangement leaves the view where it is.
     moved: bool = false
     /// Whether anything has asked for the map yet, and whether that includes listening to new songs.
@@ -167,8 +179,9 @@ pub fn App.map_status(a: App) -> str {
     let total = a.tracks.len()
     if a.scanning is .Some(_) { return a.theme.tr("The map is arranged once your music folder has been read") }
     if m.deaf is .Some(why) { return a.theme.put("Arranged by tags only, because {1}", ["$why"]) }
+    if a.finer.fetching is .Some(f) { return a.theme.put("Downloading CLAP: {1} of {2}", [a.theme.size(f.0), a.theme.size(f.1)]) }
     if !m.hearing.is_empty() {
-        let left: str = if m.left_s is .Some(s) { "${if s < 60 { a.theme.tr("less than a minute left") } else { a.theme.put("about {1} left", [a.theme.count((s + 59) / 60, "minute")]) }}" } else { "" }
+        let left: str = if m.left_s is .Some(s) { left_said(s, a.theme) } else { "" }
         let heard = a.theme.put("Listening to your music: {1} of {2} songs heard", [a.theme.number(m.heard.len()), a.theme.number(total)])
         return if left.is_empty() { heard } else { "$heard, $left" }
     }

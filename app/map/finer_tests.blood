@@ -1,0 +1,126 @@
+/// Choosing the finer model: the card, the download, hearing the songs again, and the way back.
+namespace ownplayer.app
+
+const BUILT_IN: ownplayer.embedder.Model = ownplayer.embedder.Model { provider: "small", version: "1", rate: 1, samples: 1 }
+const FINE: ownplayer.embedder.Model = ownplayer.embedder.Model { provider: "large", version: "1", rate: 1, samples: 1 }
+
+/// Answers the map's jobs as its workers would, until `most` songs are heard. Returns the songs, and whether each was
+/// asked of the finer model and came with what had been heard before.
+fn Rig.refine(mut r: Rig, most: u64) -> Vec<(bool, u64)> needs { sql.Db, std.sys.Clock, std.tasks.Tasks, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
+    let out: Vec<(bool, u64)> = []
+    for _ in 0..20 {
+        if out.len() == most { break }
+        r.send(.Tick)
+        for job in move r.app.map.take_jobs() {
+            let news = match move job {
+                .Hear { id, finer, tags, .. } => {
+                    out.push((finer, tags.len()))
+                    ownplayer.listen.News.Heard { id, finer, size: 10, modified_ms: 5.0, sound: ownplayer.embedder.Embedding { vector: if finer { [1.0, 0.0, 0.0] } else { [0.6, 0.8] }, tags: ["jazz"] } }
+                }
+                .Rest => continue
+                .Arrange { stamp, songs } => ownplayer.listen.News.Arranged { stamp, graph: ownplayer.graph.build(songs) }
+            }
+            let _ = r.news.send(.Sound { news: move news })
+        }
+    }
+    r.send(.Tick)
+    out
+}
+
+fn Rig.fetched(mut r: Rig, move news: ownplayer.finer.News) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } {
+    let _ = r.news.send(.Finer { news: move news })
+    r.send(.Tick)
+}
+
+/// Has the app take 100 bytes for the size of the download.
+fn Rig.offer(mut r: Rig, here: bool) needs { sql.Db } fails { sql.Error } {
+    r.app.open_finer(BUILT_IN, FINE, here)?
+    r.app.finer.size = .Some(100)
+}
+
+test "the card comes with the first visit to the map, and not again once it is answered" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.offer(false)?
+        assert !r.app.shows_finer()
+        r.send(.Show { page: .Map })
+        r.send(.Tick)
+        assert r.app.shows_finer() && r.app.finer_phase() == .Ask
+        r.send(.Finer { step: .Later })
+        assert !r.app.shows_finer() && r.app.finer.ask.is_empty()
+        r.send(.Show { page: .Home })
+        r.send(.Show { page: .Map })
+        r.send(.Tick)
+        assert !r.app.shows_finer()
+        r.app = App.open()?
+        r.offer(false)?
+        r.send(.Show { page: .Map })
+        r.send(.Tick)
+        assert !r.app.shows_finer()
+    } }
+}
+
+test "a download is followed by hearing every song again, and the old map stays until that is done" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.offer(false)?
+        r.send(.Show { page: .Map })
+        r.send(.Tick)
+        assert r.refine(99) == [(false, 0u64), (false, 0), (false, 0)]
+        r.send(.Finer { step: .Get })
+        assert r.app.finer.ask == [ownplayer.finer.Job.Fetch] && !r.app.map.finer && r.app.finer_phase() == .Fetching { done: 0, all: 100 }
+        r.fetched(.Fetching { done: 40, all: 100 })
+        assert r.app.finer_phase().part() == 0.4 && r.app.is_refining()
+        r.fetched(.Fetching { done: 100, all: 100 })
+        assert r.app.finer_phase() == .Checking
+        r.fetched(.Ready)
+        assert r.app.map.finer && r.app.finer_phase() == .Listening { heard: 0, all: 3 }
+        // What was heard in them before comes along, since the finer model has no words.
+        assert r.refine(1) == [(true, 1u64)]
+        assert r.app.map.graph.nodes.len() == 3 && r.app.map_songs()[0].vector.len() == 2 && r.app.finer_phase() is .Listening { .. }
+        assert r.refine(99).len() == 2
+        assert r.app.finer_phase() == .Done && r.app.map_songs()[0].vector.len() == 3 && r.app.map_songs()[0].tags == ["jazz"]
+        r.send(.Finer { step: .Hide })
+        // The way back takes no listening, and neither does the way there again.
+        r.send(.Finer { step: .Use { finer: false } })
+        assert r.refine(99).is_empty() && !r.app.map.finer && r.app.map_songs()[0].vector.len() == 2
+        r.send(.Finer { step: .Use { finer: true } })
+        assert r.refine(99).is_empty() && r.app.map.finer && r.app.map_songs()[0].vector.len() == 3
+        // The next start goes on with it.
+        r.app = App.open()?
+        r.offer(true)?
+        assert r.app.map.finer && !r.app.shows_finer()
+    } }
+}
+
+test "a download that is given up or breaks off leaves the map as it was" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.offer(false)?
+        r.send(.Finer { step: .Get })
+        r.send(.Finer { step: .Cancel })
+        assert r.app.finer.ask == [ownplayer.finer.Job.Fetch, ownplayer.finer.Job.Halt] && !r.app.finer.is_busy() && !r.app.finer.on
+        r.fetched(.Unfetched { why: "" })
+        assert r.app.finer.trouble is .None
+        r.send(.Finer { step: .Get })
+        r.fetched(.Unfetched { why: "no line" })
+        assert r.app.finer_phase() == .Trouble && !r.app.finer.on && r.app.shows_finer()
+        r.send(.Finer { step: .Get })
+        assert r.app.finer_phase() is .Fetching { .. }
+        r.fetched(.Ready)
+        // A model that doesn't load isn't used.
+        let _ = r.news.send(.Sound { news: .Deaf { why: "broken", finer: true } })
+        r.send(.Tick)
+        assert !r.app.map.finer && r.app.map.deaf is .None && r.app.finer.trouble == .Some("broken")
+    } }
+}
+
+test "the pace of a download tells how long it still takes" {
+    assert pace_of(1_000_000_000, 1_000_000, 89_000_000) is .None && pace_of(2_000_000_000, 0, 1) is .None
+    assert pace_of(2_000_000_000, 1_000_000, 89_000_000) == .Some((500_000u64, 178u64))
+    let t = ownplayer.themes.find("")
+    assert left_said(178, t) == "about 3 minutes left" && left_said(59, t) == "less than a minute left"
+}

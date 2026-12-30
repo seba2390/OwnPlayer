@@ -252,6 +252,7 @@ priv fn App.start_over(mut a: App) needs { sql.Db, ownplayer.output.AudioOut, st
     a.forget_news_choice()?
     a.forget_suggestions_choice()?
     a.forget_timing_choice()?
+    a.forget_finer_choice()?
     a.devices.chosen = ""
     ownplayer.store.set_setting("output", "")?
     ownplayer.output.AudioOut.choose("")
@@ -267,7 +268,7 @@ priv fn App.start_over(mut a: App) needs { sql.Db, ownplayer.output.AudioOut, st
 /// Looks up how much is kept, for the page that shows it.
 fn App.weigh(mut a: App) needs { sql.Db } fails { sql.Error } {
     let (pictures, texts) = ownplayer.online.store.weight()?
-    let (sounds, heard) = ownplayer.features.weight()?
+    let (sounds, heard) = ownplayer.features.weight(a.map.model)?
     a.kept = Kept { pictures, texts, sounds, heard }
 }
 

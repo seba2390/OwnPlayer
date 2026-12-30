@@ -4,7 +4,7 @@ namespace ownplayer.app
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     let t: view ownplayer.themes.Theme = a.theme
     // A card in front takes the keys too.
-    if !a.shows_update() && !a.shows_crash() { keys(a, mut v) }
+    if !a.shows_update() && !a.shows_crash() && !a.shows_finer() { keys(a, mut v) }
     a.pointed.forget()
     v.stack("root", ui.Box.fill()) { mut v =>
         if a.at.page is .Player { player_page(a, t, mut v); scrollbars(a, false, t, mut v); equalizer(a, t, mut v); play_on(a, t, mut v); lyric_panel(a, t, mut v); popup(a, t, mut v); similar_songs(a, t, mut v); crash_card(a, t, mut v); update_card(a, t, mut v); scrollbars(a, true, t, mut v); return }
@@ -32,7 +32,8 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             playback(a, t, mut v)
         }
         // Only the page itself can be blurred, so nothing else may float over it then.
-        if a.shows_update() || a.shows_crash() { crash_card(a, t, mut v); update_card(a, t, mut v); scrollbars(a, true, t, mut v); return }
+        if a.shows_update() || a.shows_crash() || a.shows_finer() { crash_card(a, t, mut v); update_card(a, t, mut v); finer_card(a, t, mut v); scrollbars(a, true, t, mut v); return }
+        carried(a, t, mut v)
         pass_strip(a, t, mut v)
         marks_bar(a, t, mut v)
         agent_side(a, t, mut v)
@@ -67,6 +68,7 @@ priv fn contents(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
 
 priv fn keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Space, ui.Mods {}, .Toggle)
+    if a.holds_song() { v.key(.Escape, ui.Mods {}, .Carry { step: .Leave }) }
     if a.at.page is .Map { map_keys(mut v) } else {
         v.key(.Up, ui.Mods {}, .Move { by: -1 })
         v.key(.Down, ui.Mods {}, .Move { by: 1 })
@@ -88,7 +90,7 @@ priv fn keys(a: App, mut v: ui.View<Msg>) {
 }
 
 /// Where the search box is, so a shortcut can move the caret there.
-pub fn search_id() -> ui.Id { ui.key("root").child("window").child("main").child("side").child("search") }
+pub fn search_id() -> ui.Id { ui.key("root").child("window").child("main").child("side").child("search").child("field") }
 
 /// Where the typed folder path is.
 pub fn App.folder_id(a: App) -> ui.Id {

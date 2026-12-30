@@ -4,6 +4,7 @@ namespace ownplayer.app
 fn map_page(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAD, top: a.top(), right: PAD, bottom: 0.0 } }) { mut v =>
         title_row(mut v, t.tr("Sound map"), a.map_status(), t) { mut v =>
+            if a.is_refining() { pill(mut v, "finer", "CLAP ${percent(a.finer_phase().part())}", .Some(.Download), false, 42.0, t, .Finer { step: .Show }) }
             pill(mut v, "fit", t.tr("Fit map"), .None, false, 42.0, t, .Map { msg: .Fit })
             if a.playing_node() is .Some(_) { pill(mut v, "playing", t.tr("Now playing"), .None, false, 42.0, t, .Map { msg: .GoToPlaying }) }
         }
@@ -120,7 +121,7 @@ priv fn card_help(a: App, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>
 priv fn tags(a: App, song: ownplayer.track.Track, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let all: Vec<str> = []
     let said = ownplayer.graph.split_genre(song.genre)
-    if (try a.map.heard.get(song.id)) is .Ok(e) { for g in e.tags { if all.len() < 3 && !said.contains(g) { all.push(g.clone()) } } }
+    if a.sound_of(song.id) is .Some(e) { for g in e.tags { if all.len() < 3 && !said.contains(g) { all.push(g.clone()) } } }
     if !song.genre.is_empty() { link(mut v, "genre", song.genre, w, 13.0, ui.FACE_SEMIBOLD, t.accent_text, t, to_genre(song.genre)) }
     if all.is_empty() { return }
     paragraph(mut v, "tags", t.tongue.heard(std.text.join(all, " · ")), w, 12.5, ui.FACE_MEDIUM, t.accent_text)

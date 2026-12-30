@@ -128,8 +128,15 @@ priv fn character(a: Song, b: Song) -> str {
 }
 
 priv fn cosine(a: [f32], b: [f32], aa: f64, bb: f64) -> f64 {
+    let n = std.num.min(a.len(), b.len())
+    let sums = std.simd.f32x8.splat(0.0)
+    let i: u64 = 0
+    while i + 8 <= n { sums = std.simd.f32x8.fma(std.simd.f32x8.load_slice(a, i), std.simd.f32x8.load_slice(b, i), sums); i += 8 }
+    let parts: Vec<f32> = Vec.filled(8, 0.0)
+    std.simd.f32x8.store_slice(sums, mut parts, 0)
     let dot: f64 = 0.0
-    for i in 0..std.num.min(a.len(), b.len()) { dot += a[i].to_f64() * b[i].to_f64() }
+    for p in parts { dot += p.to_f64() }
+    while i < n { dot += a[i].to_f64() * b[i].to_f64(); i += 1 }
     let size = std.f64.sqrt(aa * bb)
     if size > 0.0 { dot / size } else { 0.0 }
 }

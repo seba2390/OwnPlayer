@@ -2,22 +2,23 @@
 /// before its checksum fits.
 namespace ownplayer.timing.download
 
-/// One archive, and what is taken out of it.
+/// One archive, and what is taken out of it. Without `files` it is no archive, but the file `name` itself.
 @derive(Eq, Show)
 pub struct Package {
     pub url: str
     pub sha256: str
     pub bytes: u64
     /// Each file's name in the archive and here.
-    pub files: Vec<(str, str)>
+    pub files: Vec<(str, str)> = []
+    pub name: str = ""
 }
 
 const MODEL: str = "sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12"
 const MODELS: str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
 const RUNTIMES: str = "https://github.com/microsoft/onnxruntime/releases/download/v1.23.2"
 
-/// What this kind of computer needs, or None when there is no ONNX Runtime for it here.
-pub fn packages(os: std.os.Os, arch: std.os.CpuArch) -> Option<Vec<Package>> {
+/// The ONNX Runtime for this kind of computer, or None when there is none here.
+pub fn runtime(os: std.os.Os, arch: std.os.CpuArch) -> Option<Package> {
     let (name, end, inner, sha256, bytes) = match (os, arch) {
         (.MacOs, .Aarch64) => ("osx-arm64", "tgz", "libonnxruntime.1.23.2.dylib", "b4d513ab2b26f088c66891dbbc1408166708773d7cc4163de7bdca0e9bbb7856", 9_999_931u64)
         (.Linux, .X86_64) => ("linux-x64", "tgz", "libonnxruntime.so.1.23.2", "1fa4dcaef22f6f7d5cd81b28c2800414350c10116f5fdd46a2160082551c5f9b", 8_309_231u64)
@@ -25,9 +26,15 @@ pub fn packages(os: std.os.Os, arch: std.os.CpuArch) -> Option<Vec<Package>> {
         (.Windows, .X86_64) => ("win-x64", "zip", "onnxruntime.dll", "0b38df9af21834e41e73d602d90db5cb06dbd1ca618948b8f1d66d607ac9f3cd", 78_127_794u64)
         _ => return .None
     }
-    let runtime = "onnxruntime-$name-1.23.2"
+    let folder = "onnxruntime-$name-1.23.2"
+    .Some(Package { url: "$RUNTIMES/$folder.$end", sha256, bytes, files: [("$folder/lib/$inner", ownplayer.listener.LIBRARY)] })
+}
+
+/// What this kind of computer needs to time lyrics.
+pub fn packages(os: std.os.Os, arch: std.os.CpuArch) -> Option<Vec<Package>> {
+    let .Some(library) = runtime(os, arch) else { return .None }
     .Some([
-        Package { url: "$RUNTIMES/$runtime.$end", sha256, bytes, files: [("$runtime/lib/$inner", ownplayer.listener.LIBRARY)] }
+        library
         Package {
             url: "$MODELS/$MODEL.tar.bz2", sha256: "cdcd0559c7c73efed54209a926e321afc914d046c5fdbf3665f00dc78180e5ed", bytes: MODEL_BYTES
             files: [("$MODEL/tokens.txt", ownplayer.listener.TOKENS), ("$MODEL/model.int8.onnx", ownplayer.listener.NETWORK)]
@@ -70,8 +77,7 @@ pub fn fetch(all: [Package], folder: str, tell: |u64| -> bool) -> bool needs { s
             if !is_here(p, folder) {
                 let archive = std.path.join(folder, "${p.sha256[0..12]}.part")
                 if !bring(p.url, p.sha256, p.bytes, archive, PART, |n: u64| -> bool { tell(before + n) })? { return false }
-                unpack(p, archive, folder)?
-                std.sys.Fs.remove(archive)?
+                if p.files.is_empty() { std.sys.Fs.rename(archive, std.path.join(folder, p.name))? } else { unpack(p, archive, folder)?; std.sys.Fs.remove(archive)? }
             }
             before += p.bytes
             if !tell(before) { return false }
@@ -97,7 +103,9 @@ pub fn bring(url: str, sha256: str, bytes: u64, path: str, part: u64, tell: |u64
     }
 }
 
-priv fn is_here(p: Package, folder: str) -> bool needs { std.sys.Fs } {
+/// Whether everything from `p` is in `folder`.
+pub fn is_here(p: Package, folder: str) -> bool needs { std.sys.Fs } {
+    if p.files.is_empty() { return std.sys.Fs.exists(std.path.join(folder, p.name)) ?? false }
     for f in p.files { if !(std.sys.Fs.exists(std.path.join(folder, f.1)) ?? false) { return false } }
     true
 }

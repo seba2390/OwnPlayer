@@ -14,11 +14,13 @@ option. It includes the work of others, under their own licences:
 The downloads carry all of these texts: in `Contents/Resources/licenses` inside `OwnPlayer.app`,
 and in `share/doc/ownplayer` in the Linux packages.
 
-If you turn on the timing of lyrics, OwnPlayer downloads two more works from their makers' releases.
-They are not part of its own downloads:
+If you turn on the timing of lyrics or the larger model for the sound map, OwnPlayer downloads more
+works. They are not part of its own downloads:
 
-- the [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.23.2 library, MIT;
-- Meta's [Omnilingual ASR](https://github.com/facebookresearch/omnilingual-asr) model, Apache-2.0,
+- for both, the [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.23.2 library, MIT;
+- for the sound map, LAION's [CLAP](https://huggingface.co/laion/larger_clap_music_and_speech) model for
+  music and speech, Apache-2.0, as converted by [Xenova](https://huggingface.co/Xenova/larger_clap_music_and_speech);
+- for lyrics, Meta's [Omnilingual ASR](https://github.com/facebookresearch/omnilingual-asr) model, Apache-2.0,
   as converted by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
 
 ffmpeg, curl, tar and sqlite3 are separate programs that OwnPlayer runs if they are installed. It

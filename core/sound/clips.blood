@@ -5,8 +5,10 @@ namespace ownplayer.clips
 /// Where in a song to listen, as parts of its length.
 const PLACES: [f64; 3] = [0.12, 0.48, 0.82]
 
+/// `even` mixes the sides of a song to mono by halves, as is done here. Without it `ForeignClips` may do it louder,
+/// which is how the built-in model has always heard those formats.
 @derive(Eq, Show)
-pub struct Plan { pub rate: u32, pub samples: u64, pub starts: Vec<f64> }
+pub struct Plan { pub rate: u32, pub samples: u64, pub starts: Vec<f64>, pub even: bool = false }
 
 /// Formats with no Blood decoder yet. Returns the stretches one after another, padded with silence.
 pub shareable service ForeignClips {
@@ -29,13 +31,15 @@ pub fn plan(rate: u32, samples: u64, duration_ms: u64) -> Plan {
     Plan { rate, samples, starts: [room * p for p in PLACES] }
 }
 
-pub fn read(path: str, rate: u32, samples: u64, duration_ms: u64) -> Vec<f32> needs { std.sys.Fs, ForeignClips } fails { ownplayer.media.Error } {
+pub fn read(path: str, rate: u32, samples: u64, duration_ms: u64, even: bool = false) -> Vec<f32> needs { std.sys.Fs, ForeignClips } fails { ownplayer.media.Error } {
     let cuts = try { native(path, rate, samples)? } catch { e => fail .Unreadable { detail: "$e" } }
     if move cuts is .Some(out) {
         if out.is_empty() { fail .Unsupported { detail: "there is no sound in it" } }
         return out
     }
-    ForeignClips.read(path, plan(rate, samples, duration_ms))?
+    let p = plan(rate, samples, duration_ms)
+    p.even = even
+    ForeignClips.read(path, p)?
 }
 
 priv fn native(path: str, rate: u32, samples: u64) -> Option<Vec<f32>> needs { std.sys.Fs } fails { std.sys.IoError } {

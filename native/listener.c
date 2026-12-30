@@ -1,3 +1,6 @@
+#ifdef __linux__
+#define _GNU_SOURCE // C17 alone leaves the locks out.
+#endif
 #include "listener.h"
 
 #include <math.h>
@@ -11,6 +14,7 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#include <pthread.h>
 #endif
 #if defined(__GLIBC__)
 #include <malloc.h>
@@ -24,7 +28,29 @@ static const OrtApi *ort;
 static OrtEnv *env;
 static OrtSession *session;
 static OrtMemoryInfo *memory;
-static char why[512];
+// Each thread has its own, since several listen at once.
+static _Thread_local char why[512];
+
+// `door` guards what both models share while one is being opened. Those who run the second model hold `room`
+// together, and whoever opens or closes it holds it alone.
+#ifdef _WIN32
+static SRWLOCK door = SRWLOCK_INIT, room = SRWLOCK_INIT;
+static void lock_door(void) { AcquireSRWLockExclusive(&door); }
+static void unlock_door(void) { ReleaseSRWLockExclusive(&door); }
+static void enter(void) { AcquireSRWLockShared(&room); }
+static void leave(void) { ReleaseSRWLockShared(&room); }
+static void take(void) { AcquireSRWLockExclusive(&room); }
+static void give(void) { ReleaseSRWLockExclusive(&room); }
+#else
+static pthread_mutex_t door = PTHREAD_MUTEX_INITIALIZER;
+static pthread_rwlock_t room = PTHREAD_RWLOCK_INITIALIZER;
+static void lock_door(void) { pthread_mutex_lock(&door); }
+static void unlock_door(void) { pthread_mutex_unlock(&door); }
+static void enter(void) { pthread_rwlock_rdlock(&room); }
+static void leave(void) { pthread_rwlock_unlock(&room); }
+static void take(void) { pthread_rwlock_wrlock(&room); }
+static void give(void) { pthread_rwlock_unlock(&room); }
+#endif
 
 static void say(const char *text) {
     strncpy(why, text ? text : "", sizeof why - 1);
@@ -86,8 +112,9 @@ static int load(const char *library) {
     return ort != NULL;
 }
 
-int32_t op_listen_open(const char *library, size_t library_len, const char *model, size_t model_len, uint32_t threads) {
-    op_listen_close();
+// Opens a model into `into`. Returns 0 or a negative code.
+static int32_t open_model(const char *library, size_t library_len, const char *model, size_t model_len, uint32_t threads, OrtSession **into) {
+    lock_door();
     char *lib = text_of(library, library_len), *file = text_of(model, model_len);
     OrtSessionOptions *options = NULL;
     int32_t code = NO_LIBRARY;
@@ -103,10 +130,10 @@ int32_t op_listen_open(const char *library, size_t library_len, const char *mode
     if (bad(ort->AddSessionConfigEntry(options, "session.intra_op.allow_spinning", "0"))) goto done;
 #ifdef _WIN32
     wchar_t *path = wide(file);
-    int failed = !path || bad(ort->CreateSession(env, path, options, &session));
+    int failed = !path || bad(ort->CreateSession(env, path, options, into));
     free(path);
 #else
-    int failed = bad(ort->CreateSession(env, file, options, &session));
+    int failed = bad(ort->CreateSession(env, file, options, into));
 #endif
     if (!failed) code = 0;
     // Reading the model takes as much again as keeping it.
@@ -115,7 +142,13 @@ done:
     if (options) ort->ReleaseSessionOptions(options);
     free(lib);
     free(file);
+    unlock_door();
     return code;
+}
+
+int32_t op_listen_open(const char *library, size_t library_len, const char *model, size_t model_len, uint32_t threads) {
+    op_listen_close();
+    return open_model(library, library_len, model, model_len, threads, &session);
 }
 
 // Turns one step's raw numbers into logarithms of shares.
@@ -165,5 +198,51 @@ size_t op_listen_why(char *out, size_t cap) {
 void op_listen_close(void) {
     if (session) ort->ReleaseSession(session);
     session = NULL;
+    give_back();
+}
+
+static OrtSession *embedder;
+
+int32_t op_embed_open(const char *library, size_t library_len, const char *model, size_t model_len) {
+    enter();
+    int open = embedder != NULL;
+    leave();
+    if (open) return 0;
+    take();
+    // Another thread may have been first. One thread for each song, as several songs are heard at once.
+    int32_t code = embedder ? 0 : open_model(library, library_len, model, model_len, 1, &embedder);
+    give();
+    return code;
+}
+
+int64_t op_embed_run(const float *picture, size_t count, uint64_t frames, uint64_t bands, float *out, size_t cap) {
+    if (count != frames * bands) { say("the sound's picture has another size"); return FAILED; }
+    enter();
+    OrtValue *in = NULL, *result = NULL;
+    OrtTensorTypeAndShapeInfo *info = NULL;
+    int64_t code = FAILED, shape[4] = {1, 1, (int64_t)frames, (int64_t)bands};
+    const char *in_names[] = {"input_features"}, *out_names[] = {"audio_embeds"};
+    size_t size = 0;
+    float *raw = NULL;
+    if (!embedder) { say("no model is open"); goto done; }
+    if (bad(ort->CreateTensorWithDataAsOrtValue(memory, (void *)picture, count * sizeof(float), shape, 4, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &in))) goto done;
+    if (bad(ort->Run(embedder, NULL, in_names, (const OrtValue *const *)&in, 1, out_names, 1, &result))) goto done;
+    if (bad(ort->GetTensorTypeAndShape(result, &info)) || bad(ort->GetTensorShapeElementCount(info, &size)) || bad(ort->GetTensorMutableData(result, (void **)&raw))) goto done;
+    if (size > cap) { say("no room for the answer"); code = TOO_SMALL; goto done; }
+    memcpy(out, raw, size * sizeof(float));
+    code = (int64_t)size;
+done:
+    if (info) ort->ReleaseTensorTypeAndShapeInfo(info);
+    if (result) ort->ReleaseValue(result);
+    if (in) ort->ReleaseValue(in);
+    leave();
+    return code;
+}
+
+void op_embed_close(void) {
+    take();
+    if (embedder) ort->ReleaseSession(embedder);
+    embedder = NULL;
+    give();
     give_back();
 }

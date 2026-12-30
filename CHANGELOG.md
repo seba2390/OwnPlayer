@@ -6,6 +6,8 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-30
+
 ### Changed
 
 - "Back to library" in the full-screen player stands in the corner, in line with the cover, and the other

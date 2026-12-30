@@ -1,7 +1,7 @@
 /// OwnPlayer in Blood. See README.md, and docs/COMPONENTS.md for the parts that are not native Blood yet.
 Package {
     name: "ownplayer"
-    version: "0.11.0"
+    version: "0.12.0"
     toolchain: "0.0.28"
     entry: "ownplayer.main"
     deps: [

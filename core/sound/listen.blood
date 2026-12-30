@@ -40,7 +40,7 @@ priv fn hear(id: str, path: str, duration_ms: u64, finer: bool, tags: [str]) -> 
     let model = if finer { ownplayer.embedder.Finer.model() } else { ownplayer.embedder.Embedder.model() }
     try {
         let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
-        let samples = ownplayer.clips.read(path, model.rate, model.samples, duration_ms)?
+        let samples = ownplayer.clips.read(path, model.rate, model.samples, duration_ms, finer)?
         let sound = if finer {
             let vector = ownplayer.embedder.Finer.embed(samples)?
             ownplayer.embedder.Embedding { vector, tags: if tags.is_empty() { heard_in(path, duration_ms) } else { tags.to_vec() } }

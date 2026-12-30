@@ -8,3 +8,12 @@ test "ffmpeg is asked for each stretch once, already mixed and resampled" {
     let filter = args[(args.index_of("-filter_complex") ?? 0) + 1].clone()
     assert filter.ends_with("[s0][s1]concat=n=2:v=0:a=1[out]")
 }
+
+test "an even mix of two sides is asked for only by the model that needs it" {
+    let p = Plan { rate: 48000, samples: 480000, starts: [1.5] }
+    let loud = arguments("/m/b.mp3", p)
+    assert !loud[(loud.index_of("-filter_complex") ?? 0) + 1].contains("rematrix")
+    p.even = true
+    let args = arguments("/m/b.mp3", p)
+    assert args[(args.index_of("-filter_complex") ?? 0) + 1].starts_with("[0:a]aresample=rematrix_maxval=1,aformat=")
+}

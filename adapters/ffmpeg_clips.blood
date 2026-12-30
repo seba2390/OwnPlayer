@@ -26,9 +26,11 @@ priv fn arguments(path: str, p: Plan) -> Vec<str> {
     let args: Vec<str> = ["-nostdin", "-v", "error"]
     let filter = ""
     let joined = ""
+    // Its own mix of two sides is 3 dB louder.
+    let mix = if p.even { "aresample=rematrix_maxval=1," } else { "" }
     for i in 0..p.starts.len() {
         for a in ["-ss", "${p.starts[i]}", "-t", "$seconds", "-i", "file:$path"] { args.push(a.clone()) }
-        filter.push("[$i:a]aformat=sample_fmts=flt:sample_rates=${p.rate}:channel_layouts=mono,apad=whole_len=${p.samples},atrim=end_sample=${p.samples},asetpts=N/SR/TB[s$i];")
+        filter.push("[$i:a]${mix}aformat=sample_fmts=flt:sample_rates=${p.rate}:channel_layouts=mono,apad=whole_len=${p.samples},atrim=end_sample=${p.samples},asetpts=N/SR/TB[s$i];")
         joined.push("[s$i]")
     }
     filter.push("${joined}concat=n=${p.starts.len()}:v=0:a=1[out]")

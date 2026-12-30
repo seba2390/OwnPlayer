@@ -23,7 +23,7 @@ const WHOLE: [str; 32] = [
 ]
 
 /// One artist per entry: the name to show, other spellings in files, and other names to look up.
-/// Separate several with "|".
+/// Separate several with "|". All are written as `clean` leaves them.
 const ALIASES: [(str, str, str); 9] = [
     ("Anderson.Paak", "", "Anderson .Paak")
     ("GoldFord", "", "")
@@ -57,14 +57,16 @@ priv fn named(names: [str]) -> Vec<Artist> {
     let out: Vec<Artist> = []
     for raw in names {
         let name = raw.clone()
+        let id = id_of(raw)
         let lookups: Vec<str> = []
         for e in ALIASES {
-            if id_of(e.0) == id_of(raw) || is_one_of(raw, e.1) {
+            let known = std.text.lower(e.0)
+            if known == id || is_one_of(id, e.1) {
                 name = e.0.clone()
+                id = known
                 lookups = e.2.split("|")
             }
         }
-        let id = id_of(name)
         if id.is_empty() || id == "unknown artist" || id == "various artists" || id == "va" { continue }
         let all: Vec<str> = [name.clone()]
         for l in lookups { ownplayer.online.text.add_unique(mut all, l) }
@@ -73,9 +75,16 @@ priv fn named(names: [str]) -> Vec<Artist> {
     out
 }
 
-priv fn is_one_of(name: str, list: str) -> bool {
-    for s in list.split("|") { if !s.is_empty() && id_of(s) == id_of(name) { return true } }
+priv fn is_one_of(id: str, list: str) -> bool {
+    if list.is_empty() { return false }
+    for s in list.split("|") { if std.text.lower(s) == id { return true } }
     false
+}
+
+/// Whether every alias is written the way names are compared.
+fn has_clean_aliases() -> bool {
+    for e in ALIASES { for s in [e.0.clone(), e.1.clone()] { if std.text.lower(s) != id_of(s) { return false } } }
+    true
 }
 
 /// A name as it is shown: joined accents, plain dashes, single spaces, no space before punctuation.

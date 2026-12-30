@@ -6,6 +6,8 @@ pub service System {
     fn language() -> str
     /// Whether it is in dark mode, or nothing where that can't be told.
     fn dark() -> Option<bool>
+    /// Whether nothing of the window can be seen, where that can be told. For the window's own thread only.
+    fn hidden() -> bool
     /// How many seconds its clock is ahead of UTC at `at`, in seconds since 1970.
     fn ahead(at: i64) -> i64
     /// Opens its Bluetooth settings, where headphones are connected. False when there are none to open.
@@ -31,6 +33,7 @@ pub fn is_dark_scheme(said: str) -> Option<bool> {
 pub layer System.Set(lang: str, looks_dark: Option<bool>): System {
     fn language() -> str { lang.clone() }
     fn dark() -> Option<bool> { looks_dark }
+    fn hidden() -> bool { false }
     fn ahead(_at: i64) -> i64 { 0 }
     fn pair() -> bool { false }
 }

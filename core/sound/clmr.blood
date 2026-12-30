@@ -201,13 +201,35 @@ priv fn strongest(x: [f32], channels: u64) -> Vec<f32> {
 /// Runs CLMR on the processor, in Blood. A missing or damaged model file only stops the listening: songs
 /// are then compared by their tags.
 pub layer ownplayer.embedder.Embedder.Clmr(move path: str): ownplayer.embedder.Embedder needs { std.sys.Fs } {
-    let net: Result<Net, ownplayer.embedder.Unavailable> = load(path)
+    let kept: std.sync.Mutex<Kept> = unread()
+    defer drop_kept(move kept)
     fn model() -> ownplayer.embedder.Model {
         ownplayer.embedder.Model { provider: "clmr-mtt", version: "clmr-mtt-50d-v1", rate: RATE, samples: SAMPLES }
     }
     fn embed(samples: [f32]) -> ownplayer.embedder.Embedding fails { ownplayer.embedder.Unavailable } {
-        match net { .Ok(n) => summarize(n, samples)?, .Err(e) => fail e.clone() }
+        // Several songs are heard at once, so nobody waits for more than the reading.
+        let n = std.sync.Mutex.with(kept) { mut k: Kept => read_once(mut k, path) }
+        defer std.sync.Shared.release(move n)
+        let heard = n.with { r => match r { .Ok(net) => try summarize(net, samples), .Err(e) => Result<ownplayer.embedder.Embedding, ownplayer.embedder.Unavailable>.Err(e.clone()) } }
+        match move heard { .Ok(e) => e, .Err(e) => fail e }
     }
+}
+
+/// The network takes ten megabytes and most runs hear no new song, so it is read for the first one.
+priv linear enum Kept { Unread, Read { net: std.sync.Shared<Result<Net, ownplayer.embedder.Unavailable>> } }
+
+priv fn unread() -> std.sync.Mutex<Kept> { std.sync.Mutex.new<Kept>(Kept.Unread) }
+
+priv fn read_once(mut k: Kept, path: str) -> std.sync.Shared<Result<Net, ownplayer.embedder.Unavailable>> needs { std.sys.Fs } {
+    if k is .Read { net } { return net.share() }
+    let net = std.sync.Shared.new<Result<Net, ownplayer.embedder.Unavailable>>(load(path))
+    let mine = net.share()
+    match std.mem.replace(mut k, Kept.Read { net: move net }) { .Unread => {}, .Read { net } => std.sync.Shared.release(move net) }
+    mine
+}
+
+priv fn drop_kept(move kept: std.sync.Mutex<Kept>) {
+    match std.sync.Mutex.into_inner(move kept) { .Read { net } => std.sync.Shared.release(move net), .Unread => {} }
 }
 
 priv fn load(path: str) -> Result<Net, ownplayer.embedder.Unavailable> needs { std.sys.Fs } {

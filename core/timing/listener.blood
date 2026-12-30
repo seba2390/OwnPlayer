@@ -30,6 +30,9 @@ pub shareable service Listener {
     /// One row for each step of time: how sure it is of silence, of each of `letters`, and of the strongest
     /// letter there is, as natural logarithms. A letter the model doesn't know is never heard. " " parts words.
     fn hear(samples: [f32], letters: [str]) -> Vec<f32> fails { Unavailable }
+    /// Whether somebody waits for what is heard. Without it a Mac goes about it slowly, to stay cool. It counts at once,
+    /// also for what is being heard already.
+    fn hurry(on: bool)
     fn close()
 }
 
@@ -44,6 +47,7 @@ pub layer Listener.Missing: Listener {
     fn is_here() -> bool { false }
     fn open() fails { Unavailable } { fail Unavailable { why: "there is no model" } }
     fn hear(_samples: [f32], _letters: [str]) -> Vec<f32> fails { Unavailable } { fail Unavailable { why: "there is no model" } }
+    fn hurry(_on: bool) {}
     fn close() {}
 }
 

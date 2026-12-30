@@ -6,6 +6,18 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Timing lyrics in the background no longer makes a Mac hot. It runs on the efficiency cores with about a fortieth of
+  the power, and at full speed only for the song whose lyrics are on screen. Going through a whole library takes
+  longer that way.
+- A song that plays takes about a quarter of the processor time it did, and timed lyrics a little over half.
+- OwnPlayer does much less while its window is covered or hidden.
+- Jumping to another place in a song takes about 10 ms instead of 55.
+- Starting takes less than half the processor time. The sound map is kept as it was instead of being arranged at every
+  start, so it is there at once.
+- The built-in listening model is only read when a new song has to be heard, which leaves some memory free.
+
 ## [0.12.0] - 2026-12-30
 
 ### Changed

@@ -31,3 +31,21 @@ test "miniaudio keeps time and drops queued sound on a flush" {
         assert AudioOut.played() == 0
     }
 }
+
+test "a flush in the middle of a song skips to what is written next, and the device goes on" {
+    provide { Native, AudioOut.Miniaudio(true), std.sys.Clock.Live } {
+        AudioOut.open(48_000)?
+        defer AudioOut.close()
+        let tone: Vec<f32> = Vec.filled(48_000 * 2, 0.25)
+        AudioOut.set_running(true)?
+        for _n in 0..3 {
+            assert AudioOut.write(tone) == 48_000
+            let give_up = std.sys.Clock.now() + 3_000_000_000
+            while AudioOut.played() < 1_000 && std.sys.Clock.now() < give_up {}
+            assert AudioOut.played() >= 1_000
+            AudioOut.flush()?
+            // Nothing is left to play, so the time stands still until more comes.
+            assert AudioOut.played() == 0
+        }
+    }
+}

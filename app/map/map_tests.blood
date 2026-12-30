@@ -419,3 +419,23 @@ test "a double click on a song beside the map plays it, although the first click
         assert r.chosen() != "Birch" && r.chosen() != "" && r.app.playing_id() == .Some(id_of(r.chosen()))
     } }
 }
+
+test "after a restart the map is there as it was, without being arranged once more" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory, std.tasks.PoolTasks } {
+        let r = rig()?
+        defer r.close()
+        r.app.go(.Map, "")
+        let _ = r.work()
+        assert r.app.map.arranged && !r.app.map.graph.nodes.is_empty()
+        let next = App.open()?
+        next.map.wanted = true
+        next.tend_map()?
+        assert next.map.arranged && next.map.take_jobs().is_empty()
+        assert next.map.graph == r.app.map.graph && next.map.links == r.app.map.links
+        // Another song in the library asks for another map.
+        next.tracks.truncate(1)
+        next.map.changed = true
+        next.tend_map()?
+        assert next.map.take_jobs().len() == 1
+    } }
+}

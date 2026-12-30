@@ -45,3 +45,18 @@ test "a missing or damaged model says why instead of stopping the app" {
         assert load("/empty.onnx") is .Err(_)
     }
 }
+
+test "the model is read for the first song that is heard, once for several at the same time" {
+    provide { std.sys.SystemFs, std.tasks.PoolTasks } {
+        provide { ownplayer.embedder.Embedder.Clmr("assets/clmr-mtt-v1.onnx") } {
+            let samples = tune()
+            let all = std.tasks.par_map([0u64, 1, 2], |_n: u64| -> str { if (try ownplayer.embedder.Embedder.embed(samples)) is .Ok(e) { e.tags[0].clone() } else { "" } })
+            assert all == [LABELS[3].clone(), LABELS[3].clone(), LABELS[3].clone()]
+        }
+        provide { ownplayer.embedder.Embedder.Clmr("/none.onnx") } {
+            for _n in 0..2 { assert (try ownplayer.embedder.Embedder.embed(tune())) is .Err(_) }
+        }
+        // One that nothing asks for is never read.
+        provide { ownplayer.embedder.Embedder.Clmr("/none.onnx") } { assert ownplayer.embedder.Embedder.model().rate == RATE }
+    }
+}

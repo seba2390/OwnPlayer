@@ -14,6 +14,9 @@ const TUNING_LEAD_MS: u64 = 300
 /// brings the rest, so jumping often stays light.
 const START_MS: u64 = 1000
 
+/// How long before the end of a song it has to be looked at closely.
+const CLOSE_MS: u64 = 1_500
+
 /// How much of what was heard is kept for `heard`, in frames.
 const KEPT_FRAMES: u64 = 4096
 
@@ -309,6 +312,12 @@ pub fn Player.start_at(mut p: Player, level: f32) { p.level = level; p.level_now
 
 /// Takes the song that plays to another level, a little with every `pump`.
 pub fn Player.glide_to(mut p: Player, level: f32) { p.level = level }
+
+/// Whether it needs a `pump` many times a second: while the level changes, while the equalizer keeps the device short of
+/// sound, and near the end of a song, so that the next one follows at once.
+pub fn Player.is_pressed(p: Player) -> bool needs { ownplayer.output.AudioOut } {
+    p.playing && (p.tuning || p.level_now != p.level || p.duration_ms().saturating_sub(p.position_ms()) < CLOSE_MS)
+}
 
 priv fn Player.glide(mut p: Player) needs { ownplayer.output.AudioOut } {
     if p.level_now == p.level { return }

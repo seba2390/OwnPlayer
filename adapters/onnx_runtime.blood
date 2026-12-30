@@ -8,6 +8,7 @@ shareable extern service NativeOrt {
     fn open(library: [u8], model: [u8], threads: u32) -> i32 = "op_listen_open"
     fn hear(samples: [f32], letters: [u32], mut out: [f32]) -> i64 = "op_listen_hear"
     fn why(mut out: [u8]) -> u64 = "op_listen_why"
+    fn hurry(on: u32) = "op_listen_hurry"
     fn close() = "op_listen_close"
 }
 
@@ -43,6 +44,7 @@ pub layer Listener.Omnilingual(move folder: str, threads: u32): Listener needs {
         out.truncate(steps.to_u64() * width)
         out
     }
+    fn hurry(on: bool) { NativeOrt.hurry(if on { 1 } else { 0 }) }
     fn close() { NativeOrt.close() }
 }
 

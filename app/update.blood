@@ -47,6 +47,7 @@ fn App.act(
                 a.follow(step, false, decode)?
             }
             a.position_ms = a.player.heard_ms()
+            a.pressed = a.player.is_pressed()
             a.tend_preview()?
             a.hush()
             if a.meter.look(a.playing_id(), a.player.playing, std.sys.Clock.now(), seconds()) is .Some(heard) { ownplayer.listening.save(heard)? }

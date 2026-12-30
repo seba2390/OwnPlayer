@@ -397,7 +397,7 @@ fn run(
     updates: std.sync.Channel<ownplayer.updates.worker.Job>,
     wanted: std.sync.Channel<ownplayer.artwork.Job>,
     made: std.sync.Channel<ownplayer.artwork.Made>,
-) needs { ownplayer.online.doors.Doors, ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.agent.Bridge, ownplayer.pinch.Pinch, ownplayer.system.System, std.tasks.Tasks, std.sys.Process, std.sys.Env, ownplayer.journal.Journal } {
+) needs { ownplayer.online.doors.Doors, ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.agent.Bridge, ownplayer.pinch.Pinch, ownplayer.system.System, ownplayer.listener.Listener, std.tasks.Tasks, std.sys.Process, std.sys.Env, ownplayer.journal.Journal } {
     let room: Vec<u8> = Vec.filled(if app.agent.enabled { 65536 } else { 0 }, 0u8)
     let logs = app.prefs.log
     let purpose = std.sys.Env.var("OWNPLAYER_CRASH_TEST") ?? ""
@@ -405,6 +405,7 @@ fn run(
     defer r.close()
     let asked = std.sys.Clock.now()
     let opened = asked
+    let (seen, hurried) = (false, false)
     while r.next(mut app
         |a: ownplayer.app.App, mut sh: ui.app.Shell<Win, ownplayer.app.Msg>| {
             sh.window_with(.Main, "OwnPlayer", ui.app.WindowSpec {
@@ -443,6 +444,11 @@ fn run(
     ) {
         beat.store(std.sys.Clock.now(), .Relaxed)
         if !purpose.is_empty() && std.sys.Clock.now().saturating_sub(opened) > 3_000_000_000 { crash_on_purpose(purpose) }
+        // Before it is first shown, the window counts as hidden too.
+        let hidden = ownplayer.system.System.hidden()
+        if !hidden { seen = true }
+        if app.hidden != (hidden && seen) { app.hidden = hidden && seen; r.invalidate(.Main) }
+        if hurried != app.waits_for_timing() { hurried = !hurried; ownplayer.listener.Listener.hurry(hurried) }
         app.online.closed = ownplayer.online.doors.Doors.closed()
         app.send_online(quick, passes, orders)
         for job in move app.timing.take_jobs() { let _ = words.send(move job) }

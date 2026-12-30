@@ -180,8 +180,12 @@ fn App.tend_map(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error } 
     if a.map.listening && !a.map.finished && a.map.deaf is .None { a.hear_next() }
     if a.map.stale && !a.map.arranging {
         a.map.stale = false
-        a.map.arranging = true
         a.map.fresh = 0
+        let made_of = a.map_made_of()
+        if made_of == a.map.made_of && a.map.arranged { return }
+        a.map.made_of = move made_of
+        if ownplayer.graph.kept.load(a.map.made_of)? is .Some(graph) { a.show_arranged(move graph); return }
+        a.map.arranging = true
         let songs = a.map_songs()
         a.map.jobs.push(.Arrange { stamp: a.map.stamp, songs: move songs })
     }
@@ -246,24 +250,37 @@ fn App.hear_map(mut a: App, move news: ownplayer.listen.News) needs { sql.Db } f
         .Unheard { id, finer } => if finer == a.map.finer { a.map.let_go(id); let _ = a.map.unheard.insert(id) }
         .Deaf { why, finer } => if finer == a.map.finer { if finer { a.finer_failed(why)? } else { a.map.hearing.clear(); a.map.deaf = .Some(why) } }
         .Arranged { stamp: _, graph } => {
-            // On its way to a song, the view sets out again for where that song is now.
-            if a.map.glide is .Some(_) { a.map.glide = .None; a.map.awaited = true }
-            let held = a.chosen_on_screen()
             a.map.arranging = false
-            a.map.arranged = true
-            a.map.hovered = .None
-            a.map.last = .None
-            a.map.graph = move graph
-            a.map.links = a.map.graph.index_links()
-            a.map.signs = signs(a.map.graph)
-            if !a.map.moved { a.fit_map() } else {
-                // Songs have moved, so the view follows the chosen one.
-                if held is .Some(was) { if a.chosen_on_screen() is .Some(now) { a.map.camera = a.map.camera.pan(was.0 - now.0, was.1 - now.1) } }
-                a.keep_in_sight()
-            }
-            if a.map.awaited && a.map.chosen is .Some(id) { a.map.awaited = false; a.go_to(id.clone()) }
+            ownplayer.graph.kept.save(a.map.made_of, graph)?
+            a.show_arranged(move graph)
         }
     }
+}
+
+/// What an arrangement follows from: the songs, what was heard in them, and how this version arranges.
+priv fn App.map_made_of(a: App) -> str {
+    let heard: u64 = 0
+    let used: view Map<str, ownplayer.embedder.Embedding> = if a.goes_by_before() { a.map.before } else { a.map.heard }
+    for id in used.keys() { heard = heard.wrapping_add(std.hash.xxh64(std.bytes.of_str(id), 0)) }
+    "$VERSION|${a.map.stamp}|${a.map.model.provider}|${a.map.model.version}|${a.goes_by_before()}|$heard"
+}
+
+priv fn App.show_arranged(mut a: App, move graph: ownplayer.graph.Graph) {
+    // On its way to a song, the view sets out again for where that song is now.
+    if a.map.glide is .Some(_) { a.map.glide = .None; a.map.awaited = true }
+    let held = a.chosen_on_screen()
+    a.map.arranged = true
+    a.map.hovered = .None
+    a.map.last = .None
+    a.map.graph = move graph
+    a.map.links = a.map.graph.index_links()
+    a.map.signs = signs(a.map.graph)
+    if !a.map.moved { a.fit_map() } else {
+        // Songs have moved, so the view follows the chosen one.
+        if held is .Some(was) { if a.chosen_on_screen() is .Some(now) { a.map.camera = a.map.camera.pan(was.0 - now.0, was.1 - now.1) } }
+        a.keep_in_sight()
+    }
+    if a.map.awaited && a.map.chosen is .Some(id) { a.map.awaited = false; a.go_to(id.clone()) }
 }
 
 /// Where the chosen song shows on the map.

@@ -119,6 +119,9 @@ fn App.tend_timing(mut a: App) needs { sql.Db } fails { sql.Error } {
     while move (try a.timing.waiting.pop()) is .Ok(id) { if a.is_untimed(id) && a.time_song(id)? { return } }
 }
 
+/// Whether the listener is looking at the very lyrics that are being timed. The others can take their time.
+pub fn App.waits_for_timing(a: App) -> bool { !a.hidden && a.at.page is .Player && !a.next_open && a.playing_id() is .Some(id) && a.timing.busy == .Some(id.clone()) }
+
 /// Every song that lacks times, the favorites and the most played ones last.
 priv fn App.untimed_songs(a: App) -> Vec<str> {
     let all: Vec<(u64, str)> = [((if t.favorite { 1_000_000u64 } else { 0 }) + t.play_count, t.id.clone()) for t in a.tracks if a.is_untimed(t.id)]

@@ -22,14 +22,14 @@ pub struct Menu {
 /// What a symbol does, in a row or in the bar at the bottom.
 @derive(Copy, Eq)
 enum Tip {
-    Similar, List, Queue, Like, Unlike, More, Unqueue, Up, Down, Unlist
+    Similar, List, Queue, Like, Unlike, More, Unqueue
     Previous, Play, Pause, Next, ShuffleOn, ShuffleOff, RepeatOff, RepeatAll, RepeatOne, ShowQueue, Equalizer, Mute, Unmute, Device, Refuse, Web, Page, Owned, Preview, StopPreview, NoPreview
 }
 
 fn Tip.label(p: Tip) -> str {
     match p {
         .Similar => "Similar songs", .List => "Add to a playlist", .Queue => "Add to queue", .Like => "Add to favorites", .Unlike => "Remove from favorites", .More => "More"
-        .Unqueue => "Remove from queue", .Up => "Move up", .Down => "Move down", .Unlist => "Remove from playlist"
+        .Unqueue => "Remove from queue"
         .Previous => "Previous", .Play => "Play", .Pause => "Pause", .Next => "Next", .ShuffleOn => "Shuffle on", .ShuffleOff => "Shuffle off"
         .RepeatOff => "Repeat off", .RepeatAll => "Repeat all", .RepeatOne => "Repeat one", .ShowQueue => "Queue", .Equalizer => "Equalizer"
         .Mute => "Mute", .Unmute => "Unmute", .Device => "Play on", .Refuse => "Not for me"
@@ -154,11 +154,18 @@ fn menu_place(box: ui.Rect, rows: u64, w: f32, h: f32) -> (f32, f32) {
     (left, if below + high > h - EDGE_GAP { std.num.max(box.y - high - 4.0, EDGE_GAP) } else { below })
 }
 
+/// The song's row in the open playlist, if the listener can take it out of there.
+fn App.listed_row(a: App, id: str) -> Option<u64> {
+    if !(a.at.page is .Playlist) || a.is_smart() { return .None }
+    for r in 0..a.shown.len() { if a.tracks[a.shown[r]].id == id { return .Some(r) } }
+    .None
+}
+
 /// The menu by the dots. A click anywhere else closes it.
 fn dots_menu(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let .Some(m) = a.menu else { return }
     let .Some(box) = m.box else { return }
-    let (left, top) = menu_place(box, match m.of { .Sort => ALBUM_SORTS.len(), .NewsSort => NEWS_SORTS.len(), .Pick { .. } => SHOPS.len(), _ => 3 }, a.w, a.h)
+    let (left, top) = menu_place(box, match m.of { .Sort => ALBUM_SORTS.len(), .NewsSort => NEWS_SORTS.len(), .Pick { .. } => SHOPS.len(), .Song { id } => if a.listed_row(id) is .Some(_) { 4 } else { 3 }, .Album { .. } => 3 }, a.w, a.h)
     let whole = v.style(ui.Style { overlay: true })
     v.stack("menu", ui.Box { w: .Fill, h: .Fill, style: whole }) { mut v =>
         let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: unseen() })
@@ -176,6 +183,7 @@ fn dots_menu(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
                         menu_row(mut v, "edit", t.tr("Edit metadata"), .Pencil, t, .Edit { step: .Song { id: id.clone() } })
                         let key = if a.place_of(id) is .Some(i) && a.album_of(i) is .Some(g) { g.key.clone() } else { "" }
                         menu_row(mut v, "album", t.tr("Edit the whole album"), .Disc, t, .Edit { step: .Album { key } })
+                        if a.listed_row(id) is .Some(row) { menu_row(mut v, "drop", t.tr("Remove from playlist"), .Close, t, .List { step: .DropRow { row } }) }
                     }
                     .Album { key } => {
                         menu_row(mut v, "play", t.tr("Play"), .Play, t, .PlayAlbum { key: key.clone(), shuffle: false })

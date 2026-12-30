@@ -1,5 +1,5 @@
 /// The equalizer: a pane of glass over the player, with the listener's profiles as small pictures of their sound and a
-/// wide slider for each band. Everything behind it goes on working.
+/// wide slider for each band. A click anywhere else closes it.
 namespace ownplayer.app
 
 const FADER_H: f32 = 176.0
@@ -31,6 +31,11 @@ const SHAPE_DB: f32 = 7.0
 
 fn equalizer(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     if !a.equalizing { return }
+    let whole = v.style(ui.Style { overlay: true })
+    v.stack("equalizer_away", ui.Box { w: .Fill, h: .Fill, style: whole }) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: unseen() })
+        v.button_box("away", t.tr("Close"), .Fill, .Fill, clear, .Equalize { step: .Show { on: false } })
+    }
     // The full-screen player has its button at the top, the other pages at the bottom.
     let under = a.at.page is .Player
     let place = ui.Insets { left: 0.0, top: if under { TOP_BAR } else { 0.0 }, right: EQ_OFF, bottom: if under { 0.0 } else { BAR_H + EQ_OFF } }

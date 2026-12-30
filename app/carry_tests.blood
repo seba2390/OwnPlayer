@@ -106,7 +106,7 @@ test "a name in a row opens its page on a click and carries the song on a drag" 
         let d = hand_on(4)?
         defer d.close()
         let (title, _, _) = widths(d.r.app)
-        let x = SIDE_W + PAD + 10.0 + title + 8.0
+        let x = SIDE_W + PAD + d.r.app.row_lead() + title + 8.0
         d.hand(.Down { x, y: d.line_y(0) })
         d.hand(.Move { x, y: d.line_y(1) })
         assert d.r.app.is_carrying()
@@ -149,5 +149,29 @@ test "searched songs land beside those that show, and a playlist that fills itse
         assert d.r.app.can_carry()
         d.r.app.lists.all[0].smart = .Some(ownplayer.smart.Smart {})
         assert !d.r.app.can_carry()
+    } }
+}
+
+test "a song is taken out of a playlist from its menu, but not where rules choose the songs" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let d = hand_on(3)?
+        defer d.close()
+        let id = d.r.app.tracks[d.r.app.shown[1]].id.clone()
+        assert d.r.app.listed_row(id) == .Some(1) && d.r.app.listed_row("none") is .None
+        let row = ui.key("root").child("window").child("main").child("content").child("under").child("page").child("body").child("table").child("songs").index(1)
+        // The dots stand with as much room before them as after them.
+        let (line, cover) = (d.w.rect_of(row) ?? ui.Rect.zero(), d.w.rect_of(row.child("cover")) ?? ui.Rect.zero())
+        assert cover.x - line.x == GRIP_W
+        d.r.send(.Menu { step: .Open { of: .Song { id: id.clone() }, from: row.child("more").child("press") } })
+        std.mem.swap(mut d.on.app, mut d.r.app)
+        let _ = d.on.app.measure_pointed(d.w)
+        std.mem.swap(mut d.on.app, mut d.r.app)
+        d.look()
+        let .Some(drop) = d.w.rect_of(ui.key("root").child("menu").child("place").child("card").child("drop")) else { assert false; return }
+        let (x, y) = (drop.x + 30.0, drop.y + drop.h / 2.0)
+        for ev in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] { d.hand(ev) }
+        assert d.order() == "00 02" && App.open()?.lists.all[0].songs.len() == 2
+        d.r.app.lists.all[0].smart = .Some(ownplayer.smart.Smart {})
+        assert d.r.app.listed_row(d.r.app.tracks[d.r.app.shown[0]].id) is .None
     } }
 }

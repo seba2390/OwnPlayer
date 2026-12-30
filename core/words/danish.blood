@@ -2,7 +2,7 @@
 /// `{1}` and `{2}` are where values go, and may change places.
 namespace ownplayer.words.danish
 
-pub const TEXTS: [(str, str); 902] = [
+pub const TEXTS: [(str, str); 900] = [
     ("A Chinese streaming service that knows much music from everywhere.", "En kinesisk streamingtjeneste, der kender meget musik fra hele verden.")
     ("A better sound map", "Et bedre musikkort")
     ("A few lines about each artist", "Et par linjer om hver kunstner")
@@ -358,8 +358,6 @@ pub const TEXTS: [(str, str); 902] = [
     ("More", "Mere")
     ("Most played", "Mest afspillet")
     ("Most played first", "Mest afspillet")
-    ("Move down", "Flyt ned")
-    ("Move up", "Flyt op")
     ("Music folders", "Musikmapper")
     ("Music you don't have, picked by what you listen to", "Musik, du ikke har, valgt ud fra det, du lytter til")
     ("MusicBrainz artist", "MusicBrainz-kunstner")

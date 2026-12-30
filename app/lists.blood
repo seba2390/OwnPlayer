@@ -21,7 +21,6 @@ pub enum ListStep {
     Cancel
     /// Takes a row out of the open playlist, or moves it up or down.
     DropRow { row: u64 }
-    MoveRow { row: u64, by: i64 }
     /// Puts a row where the row `to` is, which makes room for it.
     PlaceRow { row: u64, to: u64 }
 }
@@ -156,16 +155,6 @@ fn App.arrange_list(mut a: App, move step: ListStep) needs { sql.Db } fails { sq
         .DropRow { row } => if a.open_list() is .Some(i) && a.places.get_cloned(row) is .Some(at) {
             let _ = (try a.lists.all[i].songs.remove(at)).ok()
             ownplayer.playlists.set_songs(a.lists.all[i])?
-        }
-        .MoveRow { row, by } => {
-            let to = row.to_i64() + by
-            if to >= 0 && a.open_list() is .Some(i) && a.places.get_cloned(row) is .Some(at) && a.places.get_cloned(to.to_u64()) is .Some(other) {
-                let song = a.lists.all[i].songs[at].clone()
-                a.lists.all[i].songs[at] = a.lists.all[i].songs[other].clone()
-                a.lists.all[i].songs[other] = song
-                ownplayer.playlists.set_songs(a.lists.all[i])?
-                a.selected = .Some(to.to_u64())
-            }
         }
         .PlaceRow { row, to } => if row != to && a.open_list() is .Some(i) && a.places.get_cloned(row) is .Some(at) && a.places.get_cloned(to) is .Some(goal) {
             let song = a.lists.all[i].songs[at].clone()

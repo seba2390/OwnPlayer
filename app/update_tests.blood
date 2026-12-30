@@ -291,7 +291,7 @@ test "a playlist is made for a song, filled, put in order and deleted" {
         r.send(.List { step: .Put { list: r.app.lists.all[0].id } })
         r.send(.Open { page: .Playlist, key: "${r.app.lists.all[0].id}" })
         assert r.titles() == ["Aspen", "Cedar"]
-        r.send(.List { step: .MoveRow { row: 1, by: -1 } })
+        r.send(.List { step: .PlaceRow { row: 1, to: 0 } })
         assert r.titles() == ["Cedar", "Aspen"] && App.open()?.lists.all[0].songs[1] == aspen
         r.send(.List { step: .DropRow { row: 0 } })
         r.send(.List { step: .AskRename })

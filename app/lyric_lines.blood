@@ -12,6 +12,8 @@ const STAND: f32 = 0.3
 /// The height at the foot that is for the button there, and over how much of the edges a line fades.
 const FOOT: f32 = 40.0
 const EDGE_SPACE: f32 = 40.0
+/// As wide as the button there mostly gets.
+const TIMING_W: f32 = 170.0
 /// Room at the left for the patch behind a line's first word, and how far that reaches past the word.
 const INSET: f32 = 10.0
 const PATCH_OVER: f32 = 8.0
@@ -62,7 +64,7 @@ priv fn still(a: App, t: ownplayer.themes.Theme, w: f32, h: f32, mut v: ui.View<
                 }
             }
         }
-        foot(a, t, mut v)
+        foot(a, w, t, mut v)
     }
 }
 
@@ -142,7 +144,7 @@ priv fn flow(a: App, t: ownplayer.themes.Theme, w: f32, h: f32, mut v: ui.View<M
                 }
             }
         }
-        foot(a, t, mut v)
+        foot(a, w, t, mut v)
     }
 }
 
@@ -156,21 +158,23 @@ fn edge_of(top: f32, below: f32, near: f32, sung: bool) -> f32 {
 /// Where the line being sung starts, which is higher up when it is so tall that it wouldn't fit.
 fn stand_of(tall: f32, h: f32) -> f32 { std.num.max(std.num.min(h * STAND, h - FOOT - EDGE_SPACE - tall), 0.0) }
 
-/// Who the words are from, where that is to be said, and the button for their timing.
-priv fn foot(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+/// The button for the timing of the words in the middle, and beside it who they are from, where that is to be said.
+priv fn foot(a: App, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let room = (w - TIMING_W) / 2.0 - 16.0
     v.row("foot", ui.Box { w: .Fill, h: .Fill, gap: 16.0, align: .End }) { mut v =>
-        credits(a, t, mut v)
-        v.space()
+        // As wide on both sides of it, so it is in the middle.
+        v.row("before", ui.Box { w: .Fill, h: .Hug }) { mut v => credit_line(a, 0, room, t, mut v) }
         lyric_button(a, t, mut v)
+        v.row("after", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v => credit_line(a, 1, room, t, mut v) }
     }
 }
 
-priv fn credits(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+/// The site the words are from, or as the second who sent them in there.
+priv fn credit_line(a: App, nth: u64, room: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let .Found { it } = a.online.singing.words else { return }
-    for i in 0..it.credit.len() {
-        let c = it.credit[i].clone()
-        link(mut v, "credit$i", if i == 0 { t.put("Lyrics from {1}", [c.0]) } else { t.put("sent in by {1}", [c.0]) }, 190.0, 13.0, ui.FACE_REGULAR, t.soft, t, .Online { step: .Visit { url: c.1 } })
-    }
+    if nth >= it.credit.len() { return }
+    let c = it.credit[nth].clone()
+    link(mut v, "credit", if nth == 0 { t.put("Lyrics from {1}", [c.0]) } else { t.put("sent in by {1}", [c.0]) }, room, 13.0, ui.FACE_REGULAR, t.soft, t, .Online { step: .Visit { url: c.1 } })
 }
 
 /// 1 for the line at `eye`, down to 0 for one that is a whole line away.

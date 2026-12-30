@@ -1,9 +1,14 @@
 /// The full-screen player: a large cover or the visualizer, the song or its lyrics, and what is next.
 namespace ownplayer.app
 
-const TOP_BAR: f32 = 66.0
-const BOTTOM_BAR: f32 = 150.0
+/// Between the window's edges and what is on the page. The button back is as far from the top as from the left, which
+/// on a Mac is under the window's own buttons.
 const EDGE: f32 = 40.0
+/// The buttons at the top, and the space over and under them.
+const TOP_BAR: f32 = EDGE + 38.0 + 14.0
+const BOTTOM_BAR: f32 = 150.0
+/// Between the cover and what is beside it.
+const BESIDE_GAP: f32 = 48.0
 /// How large the cover gets: up to the first in a common window, and on to the second in a large one.
 const LARGE: f32 = 560.0
 const LARGEST: f32 = 720.0
@@ -12,7 +17,7 @@ const NEXT_ROWS: u64 = 40
 
 /// How wide and high the cover is.
 fn App.stage(a: App) -> f32 {
-    let common = std.num.min(std.num.min(LARGE, a.h - TOP_BAR - BOTTOM_BAR - 16.0), (a.w - EDGE * 2.0 - 48.0) * 0.5)
+    let common = std.num.min(std.num.min(LARGE, a.h - TOP_BAR - BOTTOM_BAR - 16.0), (a.w - EDGE * 2.0 - BESIDE_GAP) * 0.5)
     std.num.max(common, std.num.min(std.num.min(LARGEST, a.h - 300.0), a.w * 0.44))
 }
 
@@ -22,8 +27,8 @@ fn player_page(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     v.col("player", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
         top_bar(a, t, mut v)
         let size = a.stage()
-        let room = a.w - EDGE * 2.0 - 48.0 - size
-        v.row("middle", ui.Box { w: .Fill, h: .Fill, gap: 48.0, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+        let room = a.w - EDGE * 2.0 - BESIDE_GAP - size
+        v.row("middle", ui.Box { w: .Fill, h: .Fill, gap: BESIDE_GAP, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
             let song = if a.playing_id() is .Some(id) { a.place_of(id) } else { Option<u64>.None }
             v.row("stage", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
                 if !(a.dance is .Off) { visualizer(a, size, t, mut v) }
@@ -41,7 +46,7 @@ fn player_page(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
 }
 
 priv fn top_bar(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
-    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: TOP_BAR }, gap: 8.0, align: .Center, pad: ui.Insets { left: std.num.max(EDGE, corner_w() + 10.0), top: 0.0, right: EDGE, bottom: 0.0 } }) { mut v =>
+    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: TOP_BAR }, gap: 8.0, align: .Center, pad: ui.Insets { left: EDGE, top: EDGE - 2.0, right: EDGE, bottom: 12.0 } }) { mut v =>
         pill(mut v, "back", t.tr("Back to library"), .Some(.Back), false, 38.0, t, .Back)
         if a.error is .Some(text) { words(mut v, "error", text, .Fill, 13.5, ui.FACE_MEDIUM, t.error) } else { v.spacer("space", .Fill, .Fixed { pt: 1.0 }) }
         if a.dance is .Off { pill(mut v, "dance", t.tr("Visualizer"), .Some(.Bars), false, 38.0, t, .Dance { style: a.last_dance }) } else {

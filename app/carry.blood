@@ -10,6 +10,8 @@ const ROLL_EDGE: f32 = 56.0
 const ROLL_SPEED: f32 = 1_100.0
 /// How far a song can be held below the last one.
 const BELOW_LAST: f32 = 14.0
+/// The room for the six dots before a song, with as much on both sides of them.
+const GRIP_W: f32 = 28.0
 /// How the others make room, and how a song comes off the list and goes back.
 const MAKE_ROOM: motion.Spring = motion.Spring { duration: 0.2, bounce: 0.0 }
 const PICK_UP: motion.Token = motion.Token { enter: motion.Spring { duration: 0.14, bounce: 0.0 }, exit: motion.Spring { duration: 0.18, bounce: 0.0 } }
@@ -154,9 +156,9 @@ fn carry_link(a: App, row: u64, mut v: ui.View<Msg>, page: Page, key: str) {
     v.on_drag(|ev: ui.DragEvent| -> Option<Msg> { carry_drag(a, row, ev, || -> Msg { .Open { page, key: key.clone() } }) })
 }
 
-/// Six small dots before a song under the pointer, which say that it can be dragged. They stand in the row's margin.
+/// Six small dots before a song under the pointer, which say that it can be dragged. They stand between the row's edge and the cover.
 fn grip(mut v: ui.View<Msg>, shows: bool, t: ownplayer.themes.Theme) {
-    v.row("grip", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+    v.row("grip", ui.Box { w: .Fixed { pt: GRIP_W }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
         v.decorative()
         if !shows { return }
         v.canvas_static("dots", ui.Size { w: 8.0, h: 14.0 }) { mut c =>
@@ -203,7 +205,7 @@ priv fn carried_song(a: App, row: u64, up: f32, t: ownplayer.themes.Theme, mut v
     let (title, artist, album) = widths(a)
     let ground = ui.Color.over_srgb(ownplayer.themes.ink(t.page), ownplayer.themes.ink(t.selected), 0.55 + 0.45 * (1.0 - up))
     let st = v.style(ui.Style {
-        radius: 10.0, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(ground), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.accent).with_alpha(0.45 * up))
+        radius: 10.0, pad: ui.Insets { left: a.row_lead(), top: 0.0, right: 10.0, bottom: 0.0 }, bg: .Some(ground), border_w: 1.0, border: .Some(ownplayer.themes.ink(t.accent).with_alpha(0.45 * up))
         shadow_blur: 22.0 * up, shadow_dy: 7.0 * up, shadow_alpha: (if t.dark { 0.55 } else { 0.24 }) * up, scale: 1.0 + 0.012 * up
     })
     v.row("row", ui.Box { w: .Fixed { pt: a.table_w() }, h: .Fixed { pt: ROW_H }, align: .Center, style: st }) { mut v =>

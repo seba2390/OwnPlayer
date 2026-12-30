@@ -6,6 +6,18 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- "Back to library" in the full-screen player stands in the corner, in line with the cover, and the other
+  buttons at the top are level with it.
+- "Lyrics timing" is in the middle under the lyrics, and its panel opens above it.
+- The glass and the words in the search field of "Artist news" are in its middle, as are the buttons of
+  "Add to a playlist".
+- A chosen song in a playlist no longer has arrows and a cross. Drag it to move it, and take it out with
+  "Remove from playlist" under its three dots.
+- The dots for dragging a song have more room around them.
+- A click outside the equalizer closes it.
+
 ## [0.11.0] - 2026-12-30
 
 ### Added

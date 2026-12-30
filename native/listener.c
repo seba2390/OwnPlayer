@@ -20,6 +20,7 @@
 #include <malloc.h>
 #elif defined(__APPLE__)
 #include <malloc/malloc.h>
+#include <pthread/qos.h>
 #endif
 
 enum { NO_LIBRARY = -1, NO_MODEL = -2, FAILED = -3, TOO_SMALL = -4 };
@@ -112,8 +113,107 @@ static int load(const char *library) {
     return ort != NULL;
 }
 
-// Opens a model into `into`. Returns 0 or a negative code.
-static int32_t open_model(const char *library, size_t library_len, const char *model, size_t model_len, uint32_t threads, OrtSession **into) {
+#if defined(__APPLE__)
+// Going through a library takes hours. On a Mac's efficiency cores that takes a quarter of the energy, and the
+// computer stays cool. The threads of the model that times lyrics therefore belong there, and are lifted to the fast
+// cores for as long as somebody waits for them.
+enum { CREW = 16, STACK = 8 << 20 };
+typedef struct {
+    pthread_t thread;
+    int busy;
+    pthread_override_t lift;
+} Hand;
+typedef struct {
+    OrtThreadWorkerFn work;
+    void *with;
+} Task;
+static pthread_mutex_t crew_door = PTHREAD_MUTEX_INITIALIZER;
+// The last place is for the thread that calls the model, which works along.
+static Hand crew[CREW + 1];
+static int hurried;
+
+// Both with `crew_door` held.
+static void lift(Hand *h) { if (h->busy && !h->lift) h->lift = pthread_override_qos_class_start_np(h->thread, QOS_CLASS_USER_INITIATED, 0); }
+static void lower(Hand *h) {
+    if (h->lift) pthread_override_qos_class_end_np(h->lift);
+    h->lift = NULL;
+}
+
+static void join_crew(Hand *h, pthread_t thread) {
+    h->thread = thread;
+    h->busy = 1;
+    if (hurried) lift(h);
+}
+
+static void leave_crew(Hand *h) {
+    lower(h);
+    h->busy = 0;
+}
+
+static void *work_calmly(void *arg) {
+    const Task task = *(Task *)arg;
+    free(arg);
+    pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0);
+    task.work(task.with);
+    return NULL;
+}
+
+static OrtCustomThreadHandle start_thread(void *unused, OrtThreadWorkerFn work, void *with) {
+    (void)unused;
+    Task *task = malloc(sizeof *task);
+    if (!task) return NULL;
+    *task = (Task){work, with};
+    pthread_attr_t attr;
+    pthread_t thread;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, STACK);
+    const int failed = pthread_create(&thread, &attr, work_calmly, task);
+    pthread_attr_destroy(&attr);
+    if (failed) { free(task); return NULL; }
+    pthread_mutex_lock(&crew_door);
+    for (int i = 0; i < CREW; i++) if (!crew[i].busy) { join_crew(&crew[i], thread); break; }
+    pthread_mutex_unlock(&crew_door);
+    return (OrtCustomThreadHandle)thread;
+}
+
+static void end_thread(OrtCustomThreadHandle handle) {
+    pthread_t thread = (pthread_t)handle;
+    pthread_mutex_lock(&crew_door);
+    for (int i = 0; i < CREW; i++) if (crew[i].busy && pthread_equal(crew[i].thread, thread)) leave_crew(&crew[i]);
+    pthread_mutex_unlock(&crew_door);
+    pthread_join(thread, NULL);
+}
+
+// The calling thread is lent to the model, and gets its own standing back.
+static qos_class_t lend_self(void) {
+    qos_class_t was = QOS_CLASS_UNSPECIFIED;
+    pthread_get_qos_class_np(pthread_self(), &was, NULL);
+    pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0);
+    pthread_mutex_lock(&crew_door);
+    join_crew(&crew[CREW], pthread_self());
+    pthread_mutex_unlock(&crew_door);
+    return was;
+}
+
+static void take_self_back(qos_class_t was) {
+    pthread_mutex_lock(&crew_door);
+    leave_crew(&crew[CREW]);
+    pthread_mutex_unlock(&crew_door);
+    pthread_set_qos_class_self_np(was == QOS_CLASS_UNSPECIFIED ? QOS_CLASS_DEFAULT : was, 0);
+}
+
+void op_listen_hurry(uint32_t on) {
+    pthread_mutex_lock(&crew_door);
+    hurried = on != 0;
+    for (int i = 0; i <= CREW; i++) if (hurried) lift(&crew[i]); else lower(&crew[i]);
+    pthread_mutex_unlock(&crew_door);
+}
+#else
+void op_listen_hurry(uint32_t on) { (void)on; }
+#endif
+
+// Opens a model into `into`. `calm` has it stay out of the way until it is hurried. Returns 0 or a negative code.
+static int32_t open_model(const char *library, size_t library_len, const char *model, size_t model_len, uint32_t threads, int calm, OrtSession **into) {
     lock_door();
     char *lib = text_of(library, library_len), *file = text_of(model, model_len);
     OrtSessionOptions *options = NULL;
@@ -126,6 +226,11 @@ static int32_t open_model(const char *library, size_t library_len, const char *m
     if (bad(ort->SetIntraOpNumThreads(options, (int)threads))) goto done;
     // Otherwise the memory of the largest piece is held until the model is closed.
     if (bad(ort->DisableCpuMemArena(options))) goto done;
+#if defined(__APPLE__)
+    if (calm && (bad(ort->SessionOptionsSetCustomCreateThreadFn(options, start_thread)) || bad(ort->SessionOptionsSetCustomJoinThreadFn(options, end_thread)))) goto done;
+#else
+    (void)calm;
+#endif
     // Threads that wait for work would otherwise spin, and keep a laptop warm.
     if (bad(ort->AddSessionConfigEntry(options, "session.intra_op.allow_spinning", "0"))) goto done;
 #ifdef _WIN32
@@ -148,7 +253,7 @@ done:
 
 int32_t op_listen_open(const char *library, size_t library_len, const char *model, size_t model_len, uint32_t threads) {
     op_listen_close();
-    return open_model(library, library_len, model, model_len, threads, &session);
+    return open_model(library, library_len, model, model_len, threads, 1, &session);
 }
 
 // Turns one step's raw numbers into logarithms of shares.
@@ -170,6 +275,9 @@ int64_t op_listen_hear(const float *samples, size_t count, const uint32_t *lette
     const char *in_names[] = {"x"}, *out_names[] = {"logits"};
     size_t dims = 0;
     float *raw = NULL;
+#if defined(__APPLE__)
+    const qos_class_t was = lend_self();
+#endif
     // ONNX Runtime wants the sound writable but doesn't write to it.
     if (bad(ort->CreateTensorWithDataAsOrtValue(memory, (void *)samples, count * sizeof(float), shape, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &in))) goto done;
     if (bad(ort->Run(session, NULL, in_names, (const OrtValue *const *)&in, 1, out_names, 1, &result))) goto done;
@@ -184,6 +292,9 @@ done:
     if (info) ort->ReleaseTensorTypeAndShapeInfo(info);
     if (result) ort->ReleaseValue(result);
     if (in) ort->ReleaseValue(in);
+#if defined(__APPLE__)
+    take_self_back(was);
+#endif
     give_back();
     return code;
 }
@@ -210,7 +321,7 @@ int32_t op_embed_open(const char *library, size_t library_len, const char *model
     if (open) return 0;
     take();
     // Another thread may have been first. One thread for each song, as several songs are heard at once.
-    int32_t code = embedder ? 0 : open_model(library, library_len, model, model_len, 1, &embedder);
+    int32_t code = embedder ? 0 : open_model(library, library_len, model, model_len, 1, 0, &embedder);
     give();
     return code;
 }

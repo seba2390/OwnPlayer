@@ -93,6 +93,8 @@ pub struct SoundMap {
     stamp: u64 = 0
     stale: bool = false
     arranging: bool = false
+    /// What the last arrangement was made of.
+    made_of: str = ""
     /// Songs heard since the last arrangement, and whether any are left.
     fresh: u64 = 0
     finished: bool = false

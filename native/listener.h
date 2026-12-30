@@ -18,6 +18,9 @@ int32_t op_listen_open(const char *library, size_t library_len, const char *mode
 int64_t op_listen_hear(const float *samples, size_t count, const uint32_t *letters, size_t letter_count, float *out, size_t cap);
 // Copies in what went wrong last, as UTF-8 without a closing zero. Returns its length.
 size_t op_listen_why(char *out, size_t cap);
+// Whether somebody waits for what is heard. On a Mac the model otherwise keeps to the efficiency cores, which is
+// slow and cool. May be called from any thread, also while another one hears.
+void op_listen_hurry(uint32_t on);
 void op_listen_close(void);
 
 // The model that compares songs. Unlike the one above it may be used by several threads at once.

@@ -20,3 +20,15 @@ test "one word at a time has the eye, also between two and for a while after the
     assert [word_at(s, t) for t in [900u64, 1_000, 1_399, 1_400, 1_990, 2_000, 2_900]] == [Option<u64>.None, .Some(0), .Some(0), .Some(1), .Some(1), .Some(2), .Some(2)]
     assert word_at(s, 3_200) == .Some(3)
 }
+
+test "lyrics stay as they are between words, until the next word, the next line or the end of the last one" {
+    let all = steps(ownplayer.online.lyrics.parse("[00:05.00]<00:05.00>Down <00:05.40>the<00:05.60> <00:06.00>river<00:06.60>\n[00:20.00]<00:20.00>Home<00:20.50>"), 30_000)
+    assert [s.words.len() for s in all] == [0u64, 3, 0, 1]
+    assert still_ms(all, 1_000, true) == 50 && still_ms(all, 5_100, true) == 0
+    // Between "the" and "river".
+    let gap = still_ms(all, all[1].words[1].end_ms, true)
+    assert gap > 0 && gap == all[1].words[2].at_ms - all[1].words[1].end_ms
+    assert still_ms(all, 20_600, true) == 401 && still_ms(all, 25_000, true) == std.u64.MAX && still_ms([], 5, true) == std.u64.MAX
+    // Without the words one by one, only lines come and go.
+    assert still_ms(all, 5_100, false) == all[2].at_ms - 250 - 5_100
+}

@@ -239,6 +239,10 @@ pub struct App {
     pub trouble: Trouble = Trouble {}
     pub update: Update = Update {}
     meter: ownplayer.listening.Meter = ownplayer.listening.Meter {}
+    /// Whether nothing of the window can be seen.
+    pub hidden: bool = false
+    /// Whether the player needs a look many times a second, as of the last one.
+    pressed: bool = false
     by_id: Map<str, u64> = Map.new()
     /// For each track, the place of its album in `albums`.
     on_album: Vec<u64> = []
@@ -293,11 +297,29 @@ pub fn App.playing_id(a: App) -> Option<str> { a.player.queue.current() }
 /// How long the window goes on looking for finished work after the last action, in ticks.
 const AWAKE: u64 = 8
 
-/// Milliseconds until the next look at the player and at finished work. Every look draws the window, so an
-/// idle one hardly looks.
+/// Milliseconds until the next look at the player and at finished work. Every look draws the whole window, so there are
+/// no more of them than what is on screen needs: a song that plays only moves its time and a bar of its waveform.
 pub fn App.tempo(a: App) -> i64 {
-    if a.is_starting() || a.update.is_working() || a.covers.is_awaited() || a.is_flowing() || a.is_dancing() || a.is_shimmering() || a.is_carrying() || (a.is_opening() && !a.ripples.is_alone()) { 16 } else if a.is_opening() { 33 } else if a.player.playing || a.preview.state is .Playing { 50 } else if a.awake > 0 || a.is_busy() || a.timing.fetching is .Some(_) || a.finer.is_busy() || a.covers.is_busy() { 120 } else if a.agent.enabled { 100 } else { 1_000 }
+    if a.moves() { return if a.hidden { HIDDEN_MS } else { 16 } }
+    if a.is_flowing() && !a.hidden {
+        let now = a.shown_ms()
+        // Where only some lines have times, there is no telling what comes next.
+        let still = if a.online.singing.steps.is_empty() { 0 } else { ownplayer.online.flow.still_ms(a.online.singing.steps, now, a.prefs.by_word) }
+        return std.num.clamp(still, 16, if a.pressed || a.awake > 0 { 50 } else { PLAYING_MS.to_u64() }).to_i64()
+    }
+    if a.is_opening() && !a.hidden { return 33 }
+    if a.preview.state is .Playing || (a.player.playing && (a.pressed || (a.awake > 0 && !a.hidden))) { return 50 }
+    if a.awake > 0 || a.is_busy() || a.timing.fetching is .Some(_) || a.finer.is_busy() || a.covers.is_busy() { return 120 }
+    if a.agent.enabled { return 100 }
+    if a.player.playing { PLAYING_MS } else { 1_000 }
 }
+
+/// How often a playing song is looked at, and what moves on a window that nobody sees.
+const PLAYING_MS: i64 = 250
+const HIDDEN_MS: i64 = 100
+
+/// Whether something moves that has to be drawn at every refresh of the screen.
+priv fn App.moves(a: App) -> bool { a.is_starting() || a.update.is_working() || a.covers.is_awaited() || (a.is_dancing() && !a.hidden) || a.is_shimmering() || a.is_carrying() || (a.is_opening() && !a.ripples.is_alone()) }
 
 /// Whether a worker still has something to do.
 pub fn App.is_busy(a: App) -> bool { a.scanning is .Some(_) || a.player.loading is .Some(_) || a.map.is_busy() || a.online.is_busy() || !a.story.covering.is_empty() || a.preview.state is .Fetching }

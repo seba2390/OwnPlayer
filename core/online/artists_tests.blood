@@ -34,3 +34,7 @@ test "a name leads to who goes by it" {
     assert artist("Ella Augusta") is .Some(a) && a.id == "ella augusta" && a.lookups == ["Ella Augusta"]
     assert artist("Unknown Artist") is .None && artist("") is .None
 }
+
+test "aliases are written the way names are compared, since they are compared as they are" {
+    for e in ALIASES { for s in [e.0.clone(), e.1.clone()] { assert std.text.lower(s) == id_of(s) } }
+}

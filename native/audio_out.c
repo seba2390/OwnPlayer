@@ -34,7 +34,10 @@ static _Atomic uint32_t moved;
 #if defined(MA_APPLE_DESKTOP)
 static _Atomic uint32_t home;
 #endif
-static _Atomic uint64_t played;
+// Frames ever put into the ring and taken out of it. What was put in before `from` is skipped instead of played.
+static uint64_t written;
+static _Atomic uint64_t taken;
+static _Atomic uint64_t from;
 static _Atomic float mix[4] = {1.0f, 0.0f, 0.0f, 1.0f};
 
 // Runs on the device's thread: no locks, no allocation, no Blood code.
@@ -52,6 +55,16 @@ static void on_audio(ma_device *dev, void *out, const void *in, ma_uint32 frames
     const float rl = atomic_load_explicit(&mix[1], memory_order_relaxed);
     const float lr = atomic_load_explicit(&mix[2], memory_order_relaxed);
     const float rr = atomic_load_explicit(&mix[3], memory_order_relaxed);
+    uint64_t at = atomic_load_explicit(&taken, memory_order_relaxed);
+    const uint64_t start = atomic_load_explicit(&from, memory_order_acquire);
+    while (at < start) {
+        const uint64_t gone = start - at;
+        ma_uint32 n = gone > UINT32_MAX ? UINT32_MAX : (ma_uint32)gone;
+        void *src = NULL;
+        if (ma_pcm_rb_acquire_read(&ring, &n, &src) != MA_SUCCESS || n == 0) break;
+        ma_pcm_rb_commit_read(&ring, n);
+        at += n;
+    }
     ma_uint32 left = frames;
     while (left > 0) {
         ma_uint32 n = left;
@@ -67,7 +80,7 @@ static void on_audio(ma_device *dev, void *out, const void *in, ma_uint32 frames
         dst += 2 * (size_t)n;
         left -= n;
     }
-    atomic_fetch_add_explicit(&played, frames - left, memory_order_release);
+    atomic_store_explicit(&taken, at + (frames - left), memory_order_release);
 }
 
 static void on_notice(const ma_device_notification *notice) {
@@ -247,7 +260,9 @@ int32_t op_audio_open(uint32_t rate, uint32_t silent) {
         ma_context_uninit(&context);
         return -4;
     }
-    atomic_store(&played, 0);
+    written = 0;
+    atomic_store(&taken, 0);
+    atomic_store(&from, 0);
     atomic_store(&stopped, 0);
     is_open = 1;
     is_running = 0;
@@ -268,10 +283,14 @@ uint64_t op_audio_write(const float *samples, size_t count) {
         ma_pcm_rb_commit_write(&ring, n);
         done += n;
     }
+    written += done;
     return done;
 }
 
-uint64_t op_audio_played(void) { return atomic_load_explicit(&played, memory_order_acquire); }
+uint64_t op_audio_played(void) {
+    const uint64_t at = atomic_load_explicit(&taken, memory_order_acquire), start = atomic_load_explicit(&from, memory_order_relaxed);
+    return at > start ? at - start : 0;
+}
 
 #if defined(MA_APPLE_DESKTOP)
 static double delay_now(void) {
@@ -323,11 +342,20 @@ int32_t op_audio_set_running(uint32_t running) {
 
 int32_t op_audio_flush(void) {
     if (!is_open) return -1;
-    // Stopping waits for the callback, so the ring has no reader while it is reset.
+    atomic_store_explicit(&from, written, memory_order_release);
+    if (is_running) {
+        // Stopping the device and starting it again takes about 50 ms, so the callback skips what is left instead, which
+        // it does within a period. Whatever comes next needs the room.
+        for (int turn = 0; turn < 60; turn++) {
+            if (atomic_load_explicit(&taken, memory_order_acquire) >= written) return 0;
+            ma_sleep(1);
+        }
+    }
+    // Nobody reads the ring of a stopped device. One that hangs is stopped first: that waits for the callback.
     const int was_running = is_running;
     if (op_audio_set_running(0) != 0) return -2;
     ma_pcm_rb_reset(&ring);
-    atomic_store(&played, 0);
+    atomic_store(&taken, written);
     return was_running ? op_audio_set_running(1) : 0;
 }
 

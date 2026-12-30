@@ -37,6 +37,14 @@ test "the playing song is timed first, and what was found is shown at once" {
         assert id == at("Aspen") && print == ownplayer.timing.print_of(words)
         say_back(mut r, .Cut { id: at("Cedar") })
         assert r.app.timing.busy == .Some(at("Aspen"))
+        // Only somebody who looks at these very lyrics is in a hurry.
+        assert !r.app.waits_for_timing()
+        r.app.at.page = .Player
+        assert r.app.waits_for_timing()
+        r.app.hidden = true
+        assert !r.app.waits_for_timing()
+        r.app.hidden = false
+        r.app.at.page = .Songs
         say_back(mut r, .Timed { id, print, timed: "[00:01.100]<00:01.100>La<00:01.300>\n[00:02.200]<00:02.200>Li<00:02.400>" })
         let sung = [s.at_ms for s in r.app.online.singing.steps if !s.words.is_empty()]
         // The shift was made for the downloaded times.

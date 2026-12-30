@@ -53,3 +53,24 @@ const LINGER_MS: u64 = 500
 pub fn passed(from_ms: u64, to_ms: u64, now_ms: u64) -> f32 {
     if now_ms >= to_ms { 1.0 } else if now_ms <= from_ms { 0.0 } else { (now_ms - from_ms).to_f32() / (to_ms - from_ms).to_f32() }
 }
+
+/// The dots of a break fill slowly.
+const DOTS_MS: u64 = 50
+
+/// How long what is shown at `now_ms` stays as it is: 0 while colour runs through a word. Without `by_word` only whole
+/// lines change.
+pub fn still_ms(steps: [Step], now_ms: u64, by_word: bool) -> u64 {
+    if steps.is_empty() { return std.u64.MAX }
+    let at = current(steps, now_ms)
+    let s: view Step = steps[at]
+    let next = std.u64.MAX
+    if at + 1 < steps.len() { next = steps[at + 1].at_ms.saturating_sub(LEAD_MS).saturating_sub(now_ms) }
+    if s.words.is_empty() { return if now_ms < s.end_ms { std.num.min(next, DOTS_MS) } else { next } }
+    if !by_word { return next }
+    for w in s.words {
+        if w.at_ms > now_ms { next = std.num.min(next, w.at_ms - now_ms) } else if now_ms < w.end_ms { return 0 }
+    }
+    // The last word is let go of a while after it.
+    let over = s.end_ms + LINGER_MS + 1
+    if over > now_ms { std.num.min(next, over - now_ms) } else { next }
+}

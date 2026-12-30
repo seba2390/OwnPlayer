@@ -56,6 +56,7 @@ ALTER TABLE tracks ADD COLUMN reader INTEGER NOT NULL DEFAULT 0;
         sql.Migration { version: 13, name: "loudness", up: ownplayer.levels.TABLE },
         sql.Migration { version: 14, name: "artist news", up: "${ownplayer.online.ids.SCHEMA}${ownplayer.online.news.SCHEMA}" },
         sql.Migration { version: 15, name: "listening and suggestions", up: "${ownplayer.listening.SCHEMA}${ownplayer.suggest.store.SCHEMA}" },
+        sql.Migration { version: 16, name: "sound map", up: ownplayer.graph.kept.TABLE },
     ]
 }
 

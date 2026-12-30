@@ -17,18 +17,18 @@ pub struct Song {
     pub tags: Vec<str> = []
 }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Node { pub id: str, pub x: f32, pub y: f32, pub group: u64, pub degree: u64 }
 
 /// `a` and `b` are places in `Graph.nodes`, `a` first.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Edge { pub a: u64, pub b: u64, pub similarity: f64, pub reasons: Vec<str> }
 
 /// `Graph.groups[n]` is group `n`. The largest comes first.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Group { pub size: u64, pub label: str }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Graph {
     pub nodes: Vec<Node> = []
     pub edges: Vec<Edge> = []

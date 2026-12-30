@@ -1,0 +1,18 @@
+/// The last arrangement of the sound map, kept because working it out takes a processor about half a second.
+namespace ownplayer.graph.kept
+
+pub const TABLE: str = """
+CREATE TABLE sound_map (id INTEGER PRIMARY KEY CHECK (id = 1), made_of TEXT NOT NULL, graph TEXT NOT NULL);
+"""
+
+/// The arrangement that was made of exactly this.
+pub fn load(made_of: str) -> Option<ownplayer.graph.Graph> needs { sql.Db } fails { sql.Error } {
+    let .Some(text) = sql"SELECT graph FROM sound_map WHERE made_of = $made_of".scalar_opt<str>()? else { return .None }
+    (try std.json.decode<ownplayer.graph.Graph>(text)).ok()
+}
+
+/// Takes the place of the one before it.
+pub fn save(made_of: str, graph: ownplayer.graph.Graph) needs { sql.Db } fails { sql.Error } {
+    let text = std.json.encode(graph)
+    let _ = sql"INSERT INTO sound_map(id, made_of, graph) VALUES(1, $made_of, $text) ON CONFLICT(id) DO UPDATE SET made_of = excluded.made_of, graph = excluded.graph".exec()?
+}

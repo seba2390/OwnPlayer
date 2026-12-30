@@ -28,6 +28,15 @@ int64_t op_system_ahead(int64_t at) {
 
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+
+int32_t op_system_hidden(void) {
+    id app = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
+    if (!app) return 0;
+    const unsigned long state = ((unsigned long (*)(id, SEL))objc_msgSend)(app, sel_registerName("occlusionState"));
+    return (state & (1ul << 1)) == 0; // NSApplicationOcclusionStateVisible
+}
 
 int32_t op_system_dark(void) {
     // The setting is only there in dark mode, also while macOS changes by the time of day.
@@ -54,6 +63,7 @@ uint64_t op_system_language(uint8_t *into, uint64_t room) {
 }
 #else
 int32_t op_system_dark(void) { return 0; }
+int32_t op_system_hidden(void) { return 0; }
 uint64_t op_system_language(uint8_t *into, uint64_t room) {
     (void)into;
     (void)room;

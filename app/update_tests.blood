@@ -438,3 +438,27 @@ test "an idle window slows down, and any action wakes it" {
         assert r.app.glance.favorites == 1
     } }
 }
+
+test "a song that plays has the window drawn a few times a second, and often only when something moves or it ends" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        for _n in 0..20 { r.send(.Tick) }
+        r.app.player.playing = true
+        assert !r.app.player.is_pressed() || r.app.player.duration_ms() < 1_500
+        r.app.pressed = false
+        assert r.app.tempo() == 250
+        r.app.pressed = true
+        assert r.app.tempo() == 50
+        r.app.pressed = false
+        r.app.awake = 1
+        assert r.app.tempo() == 50
+        r.app.awake = 0
+        r.app.at.page = .Player
+        r.app.dance = .Silk
+        assert r.app.tempo() == 16
+        // The visualizer rests while nobody sees it, and what is being loaded still comes soon.
+        r.app.hidden = true
+        assert r.app.tempo() == 250
+    } }
+}

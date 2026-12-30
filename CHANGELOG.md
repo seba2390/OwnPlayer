@@ -18,6 +18,11 @@ All notable changes to OwnPlayer are listed here. The format follows
 - The dots for dragging a song have more room around them.
 - A click outside the equalizer closes it.
 
+### Fixed
+
+- Zooming to a song on the sound map is smooth. It was drawn only about ten times a second for much of the way,
+  most of all when going from one song to the next.
+
 ## [0.11.0] - 2026-12-30
 
 ### Added

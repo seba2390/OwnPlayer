@@ -21,8 +21,11 @@ const DREW_LARGE: u32 = 2
 /// one is scrolled. What is left follows in the next frame.
 const FIRST_NS: u64 = 30_000_000
 const NEXT_NS: u64 = 8_000_000
+/// And while the sound map zooms, which has to be drawn at every refresh of the screen.
+const MOVING_NS: u64 = 3_000_000
 /// Copies unpacked side by side before the clock is looked at again.
 const TOGETHER: u64 = 8
+const TOGETHER_MOVING: u64 = 2
 
 @derive(Copy)
 priv struct Hung { image: ui.ImageId, seen: u64, tone: u32 = 0 }
@@ -262,7 +265,7 @@ pub fn App.hang(mut a: App, mut w: ui.Window, jobs: std.sync.Channel<ownplayer.a
     a.covers.turn += 1
     while move made.try_recv() is .Ok(m) { if m.epoch == a.covers.epoch && a.hang_made(move m, mut w) { changed = true } }
     let fresh = a.look_ahead()
-    if a.put_up(if fresh { FIRST_NS } else { NEXT_NS }, mut w, jobs) { changed = true; a.covers.soon = true }
+    if a.put_up(if fresh { FIRST_NS } else if a.map.is_gliding() { MOVING_NS } else { NEXT_NS }, mut w, jobs) { changed = true; a.covers.soon = true }
     a.covers.hurry = a.covers.soon
     a.covers.soon = false
     a.tend_covers(jobs)
@@ -359,9 +362,10 @@ priv fn App.put_up(mut a: App, time: u64, mut w: ui.Window, jobs: std.sync.Chann
     while move (try asks.pop()) is .Ok(job) { let _ = jobs.send(move job) }
     if ready.is_empty() { return false }
     let from = std.perf.now_ns()
+    let together = if a.map.is_gliding() { TOGETHER_MOVING } else { TOGETHER }
     let at: u64 = 0
     while at < ready.len() && (at == 0 || std.perf.now_ns() - from < time) {
-        let some = ready.view_of()[at..std.num.min(at + TOGETHER, ready.len())]
+        let some = ready.view_of()[at..std.num.min(at + together, ready.len())]
         let copies: Vec<ownplayer.thumbs.Thumb> = []
         for name in some { if move a.covers.held.remove(name) is .Some(h) { copies.push(move h.thumb) } }
         let pictures = std.tasks.par_map(copies.view_of(), |t: ownplayer.thumbs.Thumb| -> Option<image.Image> { ownplayer.thumbs.unpack(t) })
@@ -375,7 +379,7 @@ priv fn App.put_up(mut a: App, time: u64, mut w: ui.Window, jobs: std.sync.Chann
             } else { a.covers.held_bytes -= thumb.data.len() }
             k += 1
         }
-        at += TOGETHER
+        at += together
     }
     true
 }

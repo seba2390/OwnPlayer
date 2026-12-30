@@ -6,6 +6,8 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-30
+
 ### Changed
 
 - Timing lyrics in the background no longer makes a Mac hot. It runs on the efficiency cores with about a fortieth of

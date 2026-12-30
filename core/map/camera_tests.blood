@@ -20,6 +20,17 @@ test "zooming holds still what is under the pointer, and stops at its limits" {
     assert c.zoom(0.0, 0.0, 1000.0).scale == MAX_SCALE && c.zoom(0.0, 0.0, 0.0001).scale == MIN_SCALE
 }
 
+test "on the way from one view to another every place moves in a straight line, and the end is exact" {
+    let (from, to) = (Camera { x: 10.0, y: 20.0, scale: 0.5 }, Camera { x: -300.0, y: 90.0, scale: 2.0 })
+    assert from.toward(to, 0.0) == from && from.toward(to, 1.0) == to
+    let half = from.toward(to, 0.5)
+    assert std.f32.abs(half.scale - 1.0) < 0.001
+    let ((ax, ay), (bx, by), (x, y)) = (from.show(70.0, 30.0), to.show(70.0, 30.0), half.show(70.0, 30.0))
+    assert std.f32.abs((x - ax) * (by - ay) - (y - ay) * (bx - ax)) < 0.1
+    // Views at the same distance are crossed evenly.
+    assert from.toward(Camera { x: 30.0, ..from }, 0.5) == Camera { x: 20.0, ..from }
+}
+
 test "the nearest song within reach is picked" {
     let c = Camera {}
     assert c.pick(nodes(), 104.0, 5.0, 13.0) == .Some(1) && c.pick(nodes(), 150.0, 0.0, 13.0) is .None

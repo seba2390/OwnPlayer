@@ -23,7 +23,7 @@ pub struct Menu {
 @derive(Copy, Eq)
 enum Tip {
     Similar, List, Queue, Like, Unlike, More, Unqueue, Up, Down, Unlist
-    Previous, Play, Pause, Next, ShuffleOn, ShuffleOff, RepeatOff, RepeatAll, RepeatOne, ShowQueue, Equalizer, Mute, Unmute, Device, Refuse, Web, Owned, Preview, StopPreview, NoPreview
+    Previous, Play, Pause, Next, ShuffleOn, ShuffleOff, RepeatOff, RepeatAll, RepeatOne, ShowQueue, Equalizer, Mute, Unmute, Device, Refuse, Web, Page, Owned, Preview, StopPreview, NoPreview
 }
 
 fn Tip.label(p: Tip) -> str {
@@ -33,7 +33,7 @@ fn Tip.label(p: Tip) -> str {
         .Previous => "Previous", .Play => "Play", .Pause => "Pause", .Next => "Next", .ShuffleOn => "Shuffle on", .ShuffleOff => "Shuffle off"
         .RepeatOff => "Repeat off", .RepeatAll => "Repeat all", .RepeatOne => "Repeat one", .ShowQueue => "Queue", .Equalizer => "Equalizer"
         .Mute => "Mute", .Unmute => "Unmute", .Device => "Play on", .Refuse => "Not for me"
-        .Web => "Opens in your browser", .Owned => "Opens the album in your library", .Preview => "Play a preview", .StopPreview => "Stop the preview", .NoPreview => "No preview to be had"
+        .Web | .Page => "Opens in your browser", .Owned => "Opens the album in your library", .Preview => "Play a preview", .StopPreview => "Stop the preview", .NoPreview => "No preview to be had"
     }
 }
 
@@ -133,7 +133,7 @@ fn tip(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let wide = hint_w(mut v, title, "")
     let over = box.y - TIP_H - 3.0
     // A symbol further down than the page shows is spoken for at its edge.
-    let top = if over < EDGE_GAP { box.y + box.h + 3.0 } else if on.tip is .Web | .Owned { std.num.min(over, a.h - BAR_H - TIP_H - EDGE_GAP) } else { over }
+    let top = if over < EDGE_GAP { box.y + box.h + 3.0 } else if on.tip is .Web | .Page | .Owned { std.num.min(over, a.h - BAR_H - TIP_H - EDGE_GAP) } else { over }
     let left = std.num.clamp(box.x + box.w / 2.0 - wide / 2.0, EDGE_GAP, std.num.max(a.w - wide - EDGE_GAP, EDGE_GAP))
     let above = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } })
     v.col("tip", ui.Box { w: .Fill, h: .Fill, style: above }) { mut v =>

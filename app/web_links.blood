@@ -20,3 +20,23 @@ fn web_mark(a: App, mut v: ui.View<Msg>, key: str, whole: ui.Id, size: f32, t: o
     if on { a.pointed.noted.set(Noted { id: whole, tip: .Web }) }
     icon(mut v, key, .Web, size, ownplayer.themes.ink(if on { t.accent_text } else { t.soft }))
 }
+
+/// `web_mark` for an item that says nothing of the web until the pointer is on it, and whose page may be on any site: only
+/// then the symbol is there. True while it is.
+fn web_page_mark(a: App, mut v: ui.View<Msg>, key: str, whole: ui.Id, size: f32, t: ownplayer.themes.Theme) -> bool {
+    if !v.hover_within(whole) { return false }
+    a.pointed.noted.set(Noted { id: whole, tip: .Page })
+    icon(mut v, key, .Web, size, ownplayer.themes.ink(t.accent_text))
+    true
+}
+
+/// `web_page_mark` in the corner of a cover, on a ground of its own so that it is seen on any picture.
+fn web_page_corner(a: App, mut v: ui.View<Msg>, whole: ui.Id, t: ownplayer.themes.Theme) {
+    if !v.hover_within(whole) { return }
+    v.row("corner", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(8.0) }) { mut v =>
+        let ground = v.style(ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.page)), shadow_blur: 10.0, shadow_dy: 2.0, shadow_alpha: 0.25 })
+        v.row("ground", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: ground }) { mut v =>
+            let _ = web_page_mark(a, mut v, "web", whole, 17.0, t)
+        }
+    }
+}

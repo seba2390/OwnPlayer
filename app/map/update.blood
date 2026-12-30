@@ -84,7 +84,7 @@ priv fn App.keep_in_sight(mut a: App) {
 
 /// Zooms the map when it is what was pinched. Returns whether it was.
 pub fn App.pinch(mut a: App, p: ownplayer.pinch.Pinched) -> bool {
-    if !(a.at.page is .Map) || a.map.similar_to is .Some(_) || !(a.lists.popup is .None) { return false }
+    if !(a.at.page is .Map) || a.shows_finer() || a.map.similar_to is .Some(_) || !(a.lists.popup is .None) { return false }
     let ((left, top), (w, h)) = (a.map_corner(), a.map_size())
     let (x, y) = (p.x - left, p.y - top)
     if x < 0.0 || y < 0.0 || x > w || y > h { return false }
@@ -160,6 +160,7 @@ fn App.step(mut a: App, farthest: bool) {
 /// Keeps the map up to date. Runs with every tick, and does nothing until something asks for the map.
 fn App.tend_map(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     if !a.map.wanted || a.scanning is .Some(_) { return }
+    if a.at.page is .Map { a.offer_finer() }
     if a.map.changed {
         a.map.changed = false
         let stamp = fingerprint(a.tracks)
@@ -167,6 +168,7 @@ fn App.tend_map(mut a: App) needs { sql.Db, std.sys.Clock } fails { sql.Error } 
             a.map.stamp = stamp
             ownplayer.features.tidy()?
             a.map.heard = ownplayer.features.load(a.map.model)?
+            a.map.before = if a.map.finer { if a.finer.built_in is .Some(m) { ownplayer.features.load(m)? } else { Map.new() } } else { Map.new() }
             a.map.unheard = Set.new()
             a.map.finished = false
             a.map.queued = false
@@ -203,12 +205,15 @@ fn App.hear_next(mut a: App) needs { std.sys.Clock } {
         let .Ok(id) = try a.map.waiting.pop() else { break }
         if a.map.heard.contains(id) || a.map.unheard.contains(id) || a.map.hearing.contains(id) { continue }
         let .Some(i) = a.place_of(id) else { continue }
-        a.map.jobs.push(.Hear { id: id.clone(), path: a.tracks[i].path.clone(), duration_ms: a.tracks[i].duration_ms })
+        let tags: Vec<str> = if (try a.map.before.get(id)) is .Ok(e) { e.tags.clone() } else { [] }
+        a.map.jobs.push(.Hear { id: id.clone(), path: a.tracks[i].path.clone(), duration_ms: a.tracks[i].duration_ms, finer: a.map.finer, tags })
         a.map.hearing.push(id)
     }
     if a.map.hearing.is_empty() {
         a.map.finished = true
         if a.map.fresh > 0 { a.map.stale = true }
+        a.map.before = Map.new()
+        if a.map.finer { a.map.jobs.push(.Rest) }
         return
     }
     let done = a.map.heard.len().saturating_sub(a.map.since_heard)
@@ -223,7 +228,9 @@ priv fn SoundMap.let_go(mut m: SoundMap, id: str) { m.hearing = [other.clone() f
 
 fn App.hear_map(mut a: App, move news: ownplayer.listen.News) needs { sql.Db } fails { sql.Error } {
     match move news {
-        .Heard { id, size, modified_ms, sound } => {
+        .Heard { id, finer, size, modified_ms, sound } => {
+            // It was asked for before the listener chose the other model.
+            if finer != a.map.finer { return }
             // Nobody waits any more for a song that was being heard when it was all cleared.
             if !a.map.hearing.contains(id) { return }
             a.map.let_go(id)
@@ -232,10 +239,10 @@ fn App.hear_map(mut a: App, move news: ownplayer.listen.News) needs { sql.Db } f
             a.kept.sounds += sound.vector.len() * 4
             let _ = a.map.heard.insert(id, move sound)
             a.map.fresh += 1
-            if a.map.fresh >= std.num.max(BATCH, a.map.heard.len() / 4) { a.map.stale = true }
+            if !a.goes_by_before() && a.map.fresh >= std.num.max(BATCH, a.map.heard.len() / 4) { a.map.stale = true }
         }
-        .Unheard { id } => { a.map.let_go(id); let _ = a.map.unheard.insert(id) }
-        .Deaf { why } => { a.map.hearing.clear(); a.map.deaf = .Some(why) }
+        .Unheard { id, finer } => if finer == a.map.finer { a.map.let_go(id); let _ = a.map.unheard.insert(id) }
+        .Deaf { why, finer } => if finer == a.map.finer { if finer { a.finer_failed(why)? } else { a.map.hearing.clear(); a.map.deaf = .Some(why) } }
         .Arranged { stamp: _, graph } => {
             // On its way to a song, the view sets out again for where that song is now.
             if a.map.glide is .Some(_) { a.map.glide = .None; a.map.awaited = true }
@@ -263,6 +270,15 @@ priv fn App.chosen_on_screen(a: App) -> Option<(f32, f32)> {
     .Some(a.map.camera.show(a.map.graph.nodes[n].x, a.map.graph.nodes[n].y))
 }
 
+/// Whether the map still goes by what the built-in model heard. The two can't be mixed, and the finer one has to hear
+/// as many songs first.
+priv fn App.goes_by_before(a: App) -> bool { a.map.before.len() > a.map.heard.len() }
+
+/// What the map goes by for a song.
+fn App.sound_of(a: App, id: str) -> Option<ownplayer.embedder.Embedding> {
+    if a.goes_by_before() { a.map.before.get_cloned(id) } else { a.map.heard.get_cloned(id) }
+}
+
 /// The library as the comparison wants it, in id order.
 fn App.map_songs(a: App) -> Vec<ownplayer.graph.Song> {
     let order: Vec<u64> = [i for i in 0..a.tracks.len()]
@@ -274,7 +290,7 @@ fn App.map_songs(a: App) -> Vec<ownplayer.graph.Song> {
             id: t.id.clone(), artist: a.mainly_by(i), album: t.album.clone(), genre: t.genre.clone()
             year: t.year, duration_ms: t.duration_ms
         }
-        if (try a.map.heard.get(t.id)) is .Ok(e) { s.vector = e.vector.clone(); s.tags = e.tags.clone() }
+        if a.sound_of(t.id) is .Some(e) { s.vector = e.vector; s.tags = e.tags }
         out.push(move s)
     }
     out
@@ -308,6 +324,7 @@ priv fn signs(g: ownplayer.graph.Graph) -> Vec<Sign> {
 /// Forgets what was heard. Listening starts over only if it goes on by itself, or when the map is opened.
 fn App.unhear(mut a: App) {
     a.map.heard = Map.new()
+    a.map.before = Map.new()
     a.map.unheard = Set.new()
     a.map.hearing.clear()
     a.map.waiting = []

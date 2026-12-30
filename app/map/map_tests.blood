@@ -14,8 +14,9 @@ fn Rig.work(mut r: Rig) -> Vec<str> needs { sql.Db, std.sys.Clock, std.tasks.Tas
             let news = match move job {
                 .Hear { id, .. } => {
                     out.push(if r.app.track(id) is .Some(t) { t.title.clone() } else { "" })
-                    ownplayer.listen.News.Heard { id, size: 10, modified_ms: 5.0, sound: heard() }
+                    ownplayer.listen.News.Heard { id, finer: false, size: 10, modified_ms: 5.0, sound: heard() }
                 }
+                .Rest => continue
                 .Arrange { stamp, songs } => ownplayer.listen.News.Arranged { stamp, graph: ownplayer.graph.build(songs) }
             }
             let _ = r.news.send(.Sound { news: move news })
@@ -201,10 +202,10 @@ test "a song that can't be read is passed over, and a missing model stops the li
         r.send(.Tick)
         let first = r.app.map.hearing[0].clone()
         let _ = r.app.map.take_jobs()
-        let _ = r.news.send(.Sound { news: .Unheard { id: first.clone() } })
+        let _ = r.news.send(.Sound { news: .Unheard { id: first.clone(), finer: false } })
         r.send(.Tick)
         assert r.app.map.hearing.len() == 1 && r.app.map.hearing[0] != first
-        let _ = r.news.send(.Sound { news: .Deaf { why: "it is gone" } })
+        let _ = r.news.send(.Sound { news: .Deaf { why: "it is gone", finer: false } })
         r.send(.Tick)
         assert r.app.map.hearing.is_empty() && r.app.map_status().contains("it is gone")
     } }
@@ -357,7 +358,7 @@ test "several listeners get different songs, and the time left is told" {
         r.app.map.left_s = .Some(130)
         assert r.app.map_status().contains("0 of 3 songs heard, about 3 minutes left")
         let jobs = r.app.map.take_jobs()
-        for job in move jobs { if move job is .Hear { id, .. } { let _ = r.news.send(.Sound { news: .Heard { id, size: 10, modified_ms: 5.0, sound: heard() } }) } }
+        for job in move jobs { if move job is .Hear { id, .. } { let _ = r.news.send(.Sound { news: .Heard { id, finer: false, size: 10, modified_ms: 5.0, sound: heard() } }) } }
         r.send(.Tick)
         assert r.app.map.hearing.is_empty() && r.app.map.heard.len() == 3
     } }

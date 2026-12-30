@@ -44,6 +44,14 @@ test "a download goes on where it was broken off, and is opened once it is whole
     } }
 }
 
+test "a file that is no archive is used as it is" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs } { provide { ownplayer.online.web.Web.Ranges(10), Unpacker.Missing } {
+        let all = [Package { url: "https://a.org/f", sha256: hash(), bytes: WHOLE.len(), name: "b" }]
+        assert !is_here(all[0], "/d") && fetch(all, "/d", |_n: u64| -> bool { true })?
+        assert is_here(all[0], "/d") && std.sys.Fs.read_text("/d/b")? == WHOLE && std.sys.Fs.list("/d")?.len() == 1
+    } }
+}
+
 test "a damaged download is thrown away" {
     provide { std.sys.Clock.Fixed, std.sys.MemFs } { provide { ownplayer.online.web.Web.Ranges(100), Unpacker.Pretend } {
         assert (try fetch([package("0".repeat(64))], "/d", |_n: u64| -> bool { true })) is .Err(_)

@@ -1,0 +1,153 @@
+/// The card that offers CLAP for the sound map, and shows how far fetching it and hearing the songs are, over the
+/// blurred window.
+namespace ownplayer.app
+
+const FINER_W: f32 = 480.0
+const FINER_IN: f32 = FINER_W - 46.0
+const WORK_RING: f32 = 136.0
+const RING_LINE: f32 = 9.0
+/// One turn of the light that runs around the ring.
+const TURN_NS: u64 = 1_400_000_000
+
+fn finer_card(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if !a.shows_finer() { return }
+    let phase = a.finer_phase()
+    let away: FinerStep = if phase is .Ask || phase is .Trouble { .Later } else { .Hide }
+    in_front_blurred(mut v, "finer", FINER_W, t, .Finer { step: away }, .Finer { step: away }) { mut v =>
+        match phase {
+            .Ask => finer_offer(a, t, mut v)
+            .Trouble => finer_trouble(a, t, mut v)
+            _ => finer_work(a, phase, t, mut v)
+        }
+    }
+}
+
+priv fn finer_offer(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    finer_head(mut v, .Map, t.tr("A better sound map"), t.tr("With CLAP, a larger model that listens to music"), t)
+    rule_line(mut v, "rule", t)
+    v.col("points", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v =>
+        finer_point(mut v, "closer", .Sparkle, t.tr("Closer matches"), t.tr("Songs that belong together are found far more often than with the built-in model."), t)
+        finer_point(mut v, "once", .Download, t.put("One download of {1}", [t.size(a.finer.size ?? 0)]), t.tr("It runs on this computer, and your music never leaves it."), t)
+        finer_point(mut v, "again", .Headphones, t.tr("Your songs are listened to again"), t.tr("You can play music and use OwnPlayer meanwhile."), t)
+    }
+    rule_line(mut v, "rule_2", t)
+    finer_centred(mut v, "back", t.tr("You can switch back at any time in Settings, under Library."), 13.0, ui.FACE_REGULAR, t.soft)
+    v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, gap: 10.0, justify: .Center }) { mut v =>
+        pill(mut v, "later", t.tr("Not now"), .None, false, 42.0, t, .Finer { step: .Later })
+        pill(mut v, "get", if a.finer.here { t.tr("Use it") } else { t.tr("Download and use") }, .Some(if a.finer.here { .Check } else { .Download }), true, 42.0, t, .Finer { step: .Get })
+    }
+}
+
+priv fn finer_trouble(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    finer_head(mut v, .Map, if a.finer.here { t.tr("CLAP can't listen") } else { t.tr("CLAP isn't here yet") }, t.tr("The sound map goes on with the built-in model."), t)
+    wrapped(mut v, "why", a.finer_trouble_said(), 13.5, ui.FACE_MEDIUM, t.error)
+    v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, gap: 10.0, justify: .Center }) { mut v =>
+        pill(mut v, "later", t.tr("Not now"), .None, false, 42.0, t, .Finer { step: .Later })
+        pill(mut v, "again", t.tr("Try again"), .Some(.Restore), true, 42.0, t, .Finer { step: .Get })
+    }
+}
+
+/// The ring, what is being done, and a bar with the figures. The same places for both steps, so nothing jumps.
+priv fn finer_work(a: App, phase: FinerPhase, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let done = phase is .Done
+    v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .Center, pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 4.0 } }) { mut v => work_ring(phase, t, mut v) }
+    let step: str = match phase { .Listening { .. } => t.put("Step {1} of {2}", ["2", "2"]), .Done => "", _ => t.put("Step {1} of {2}", ["1", "2"]) }
+    let doing: str = match phase { .Listening { .. } => t.tr("Listening to your songs"), .Checking => t.tr("Checking the download"), .Done => t.tr("Your sound map is ready"), _ => t.tr("Downloading CLAP") }
+    v.col("said", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        if !step.is_empty() { finer_centred(mut v, "step", step, 12.5, ui.FACE_SEMIBOLD, t.accent_text) }
+        if done { finer_centred(mut v, "doing", doing, 20.0, ui.FACE_BOLD, t.text) } else {
+            // The sweeping light starts at the left of its box, so the box is as wide as the words.
+            let w = std.f32.ceil(v.measure_text(doing, face(20.0, ui.FACE_BOLD))) + 2.0
+            v.row("doing", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
+                v.row("wide", ui.Box { w: .Fixed { pt: w }, h: .Hug }) { mut v => shimmer(mut v, "text", doing, 20.0, ui.FACE_BOLD, t) }
+            }
+        }
+    }
+    if done {
+        finer_centred(mut v, "note", t.put("{1} are arranged by what CLAP hears in them.", [t.count(a.map.heard.len(), "song")]), 14.0, ui.FACE_REGULAR, t.soft)
+        v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, gap: 10.0, justify: .Center }) { mut v =>
+            pill(mut v, "see", if a.at.page is .Map { t.tr("See the map") } else { t.tr("Done") }, .None, true, 42.0, t, .Finer { step: .Hide })
+        }
+        return
+    }
+    v.col("figures", ui.Box { w: .Fill, h: .Hug, gap: 9.0 }) { mut v =>
+        progress_bar(mut v, "bar", doing, phase.part(), FINER_IN, t)
+        v.row("numbers", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+            words(mut v, "amount", a.finer_amount(phase), .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+            words(mut v, "left", a.finer_left(), .Hug, 13.0, ui.FACE_REGULAR, t.soft)
+        }
+    }
+    finer_centred(mut v, "note", t.tr("You can keep using OwnPlayer. This goes on in the background."), 13.0, ui.FACE_REGULAR, t.soft)
+    v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, gap: 10.0, justify: .Center }) { mut v =>
+        pill(mut v, "cancel", t.tr("Cancel"), .None, false, 42.0, t, .Finer { step: .Cancel })
+        pill(mut v, "hide", t.tr("Continue in the background"), .None, true, 42.0, t, .Finer { step: .Hide })
+    }
+}
+
+/// "84 MB of 281 MB, 12 MB a second" or "312 of 808 songs".
+priv fn App.finer_amount(a: App, phase: FinerPhase) -> str {
+    let t: view ownplayer.themes.Theme = a.theme
+    match phase {
+        .Fetching { done, all } => {
+            let much = t.put("{1} of {2}", [t.size(done), t.size(all)])
+            if a.finer.pace is .Some(p) { "$much · ${t.put("{1} a second", [t.size(p.0)])}" } else { much }
+        }
+        .Listening { heard, all } => t.put("{1} of {2}", [t.number(heard), t.count(all, "song")])
+        _ => ""
+    }
+}
+
+/// A ring that fills with the work. A light runs around it, so it can be seen that something happens between two steps.
+priv fn work_ring(phase: FinerPhase, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let part = if t.calm { phase.part() } else { v.spring("ring", phase.part(), motion.SETTLE) }
+    let turn = (v.now_ns % TURN_NS).to_f32() / TURN_NS.to_f32() * 6.2832
+    let runs = !(phase is .Done) && !t.calm
+    v.stack("ring", ui.Box { w: .Fixed { pt: WORK_RING }, h: .Fixed { pt: WORK_RING } }) { mut v =>
+        v.canvas_static("line", ui.Size { w: WORK_RING, h: WORK_RING }) { mut c =>
+            let middle = ui.canvas.Pt.new(WORK_RING / 2.0, WORK_RING / 2.0)
+            let r = (WORK_RING - RING_LINE) / 2.0
+            c.arc(middle, r, 0.0, 6.2832, ui.canvas.StrokeStyle { width: RING_LINE, ink: ownplayer.themes.ink(t.line) })
+            if part > 0.002 { c.arc(middle, r, -1.5708, -1.5708 + 6.2832 * ui.clamp01(part), ui.canvas.StrokeStyle { width: RING_LINE, ink: ownplayer.themes.ink(t.accent) }) }
+            // The light is a tail that gets brighter towards its head.
+            if runs { for i in 0..TAIL {
+                let from = turn + i.to_f32() * TAIL_STEP
+                c.arc(middle, r, from, from + TAIL_STEP + 0.01, ui.canvas.StrokeStyle { width: RING_LINE, ink: ownplayer.themes.ink(t.text).with_alpha(0.34 * (i + 1).to_f32() / TAIL.to_f32()) })
+            } }
+        }
+        v.decorative()
+        v.row("inside", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            if phase is .Done { icon(mut v, "mark", .Check, 52.0, ownplayer.themes.ink(t.accent_text)) }
+            else { words(mut v, "percent", percent(phase.part()), .Hug, 30.0, ui.FACE_BOLD, t.text) }
+        }
+    }
+}
+
+const TAIL: u64 = 14
+const TAIL_STEP: f32 = 0.075
+
+priv fn finer_head(mut v: ui.View<Msg>, mark: Icon, title: str, under: str, t: ownplayer.themes.Theme) {
+    v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Center }) { mut v =>
+        let ground = v.style(ui.Style { radius: 15.0, bg: .Some(ownplayer.themes.ink(t.selected)) })
+        v.row("badge", ui.Box { w: .Fixed { pt: 52.0 }, h: .Fixed { pt: 52.0 }, align: .Center, justify: .Center, style: ground }) { mut v => icon(mut v, "mark", mark, 27.0, ownplayer.themes.ink(t.accent_text)) }
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            words(mut v, "title", title, .Fill, 21.0, ui.FACE_BOLD, t.text)
+            words(mut v, "under", under, .Fill, 13.5, ui.FACE_REGULAR, t.soft)
+        }
+    }
+}
+
+priv fn finer_point(mut v: ui.View<Msg>, key: str, mark: Icon, title: str, text: str, t: ownplayer.themes.Theme) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 13.0 }) { mut v =>
+        let ground = v.style(ui.Style { radius: 10.0, bg: .Some(ownplayer.themes.ink(t.selected)) })
+        v.row("badge", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: ground }) { mut v => icon(mut v, "mark", mark, 18.0, ownplayer.themes.ink(t.accent_text)) }
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            wrapped(mut v, "title", title, 14.5, ui.FACE_SEMIBOLD, t.text)
+            wrapped(mut v, "text", text, 13.5, ui.FACE_REGULAR, t.soft)
+        }
+    }
+}
+
+priv fn finer_centred(mut v: ui.View<Msg>, key: str, text: str, pt: f32, weight: u8, rgb: u32) {
+    let st = v.style(ui.Style { font: ui.Font.aligned(pt, weight, .Center), color: .Some(ownplayer.themes.ink(rgb)) })
+    v.text_box(key, text, .Fill, .Hug, st)
+}

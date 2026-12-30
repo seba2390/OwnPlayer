@@ -49,7 +49,7 @@ fn App.exact(a: App) -> Exact {
 /// Whether the words move with the song at all.
 priv fn App.follows(a: App) -> bool { !a.online.singing.steps.is_empty() }
 
-priv fn percent(part: f32) -> str { "${(ui.clamp01(part) * 100.0).to_u64()}%" }
+fn percent(part: f32) -> str { "${(ui.clamp01(part) * 100.0).to_u64()}%" }
 
 /// The button. While something is being done for this song it says how far that is.
 fn lyric_button(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {

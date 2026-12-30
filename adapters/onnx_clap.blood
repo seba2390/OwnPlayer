@@ -1,0 +1,40 @@
+/// NOT NATIVE: runs CLAP's listening half (LAION, Apache 2.0) through ONNX Runtime (MIT). Both are downloaded on
+/// request; see core/sound/finer.blood. Replace with a layer that runs the network in Blood, as
+/// core/sound/clmr.blood does. Only `main` names this layer.
+namespace ownplayer.embedder
+
+shareable extern service NativeClap {
+    fn open(library: [u8], model: [u8]) -> i32 = "op_embed_open"
+    fn run(picture: [f32], frames: u64, bands: u64, mut out: [f32]) -> i64 = "op_embed_run"
+    fn why(mut out: [u8]) -> u64 = "op_listen_why"
+    fn close() = "op_embed_close"
+}
+
+pub layer Finer.Clap(move folder: str): Finer needs { NativeClap } {
+    let bands: ownplayer.mel.Bands = ownplayer.mel.Bands.new()
+
+    fn model() -> Model { Model { provider: ownplayer.finer.PROVIDER, version: ownplayer.finer.VERSION, rate: ownplayer.mel.RATE, samples: ownplayer.mel.SAMPLES } }
+    fn embed(samples: [f32]) -> Vec<f32> fails { Unavailable } {
+        let clips = samples.len() / ownplayer.mel.SAMPLES
+        if clips == 0 { fail Unavailable { why: "the song is too short" } }
+        // Does nothing when it is open.
+        if NativeClap.open(std.bytes.of_str(std.path.join(folder, ownplayer.listener.LIBRARY)), std.bytes.of_str(std.path.join(folder, ownplayer.finer.NETWORK))) != 0 { fail Unavailable { why: reason() } }
+        let sum: Vec<f32> = Vec.filled(ownplayer.finer.WIDTH, 0.0)
+        for c in 0..clips {
+            let out: Vec<f32> = Vec.filled(ownplayer.finer.WIDTH, 0.0)
+            let picture = bands.picture(samples[(c * ownplayer.mel.SAMPLES)..((c + 1) * ownplayer.mel.SAMPLES)])
+            if NativeClap.run(picture, ownplayer.mel.FRAMES, ownplayer.mel.BANDS, mut out) != ownplayer.finer.WIDTH.to_i64() { fail Unavailable { why: reason() } }
+            // Every clip counts the same.
+            let one = unit(out)
+            for i in 0..sum.len() { sum[i] += one[i] }
+        }
+        unit(sum)
+    }
+    fn rest() { NativeClap.close() }
+}
+
+priv fn reason() -> str needs { NativeClap } {
+    let room: Vec<u8> = Vec.filled(512, 0u8)
+    let n = std.num.min(NativeClap.why(mut room), room.len())
+    std.text.from_utf8_lossy(room[0..n])
+}

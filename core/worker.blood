@@ -41,6 +41,8 @@ pub enum News {
     ScanEnded { found: u64, unread: Vec<str>, gone: ownplayer.scan.Reconciled }
     /// From the worker that times lyrics.
     Timing { news: ownplayer.timing.worker.News }
+    /// From the worker that fetches the finer model for the sound map.
+    Finer { news: ownplayer.finer.News }
     Online { item: ownplayer.online.worker.Found }
     /// From the worker that makes the suggestions.
     Suggest { item: ownplayer.online.suggest.Found }

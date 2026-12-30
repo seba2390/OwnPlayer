@@ -29,10 +29,10 @@ pub fn main() -> u8 {
         let programs = ownplayer.media.Programs.find(cache)
         provide {
             ownplayer.media.Foreign.Ffmpeg(programs.clone()), ownplayer.clips.ForeignClips.Ffmpeg(programs.ffmpeg.clone())
-            ownplayer.embedder.Embedder.Clmr(model_file()), ownplayer.earlier.Earlier.Sqlite3, ownplayer.output.Native, ownplayer.output.AudioOut.Miniaudio(o.silent)
+            ownplayer.embedder.Embedder.Clmr(model_file()), ownplayer.embedder.NativeClap, ownplayer.earlier.Earlier.Sqlite3, ownplayer.output.Native, ownplayer.output.AudioOut.Miniaudio(o.silent)
             ownplayer.agent.Native, ownplayer.agent.Bridge.Local, ownplayer.pinch.Native, ownplayer.pinch.Pinch.System, ownplayer.system.Native, ownplayer.system.System.Computer
             ownplayer.machine.Native, ownplayer.machine.Stderr.File, ownplayer.journal.Journal.Kept(data, home)
-            ownplayer.listener.NativeOrt, ownplayer.timing.download.Unpacker.Tar, ownplayer.updates.install.Programs.System(std.sys.Env.var("HOME") ?? ""), ownplayer.listener.Listener.Omnilingual(timing_folder(data), ears_for_words())
+            ownplayer.listener.NativeOrt, ownplayer.timing.download.Unpacker.Tar, ownplayer.updates.install.Programs.System(std.sys.Env.var("HOME") ?? ""), ownplayer.listener.Listener.Omnilingual(timing_folder(data), ears_for_words()), ownplayer.embedder.Finer.Clap(finer_folder(data))
         } {
             defer ownplayer.output.AudioOut.close()
             if o.play is .Some(file) { return play_one(file) }
@@ -131,7 +131,7 @@ const PAGES_KB: u64 = 8_000
 fn window(o: Options, home: str, cache: str, person: str) -> u8 needs {
     sql.Db, sql.sqlite.Sqlite, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks
     ownplayer.media.Foreign, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ui.WindowHost, ui.desktop.Host
-    ownplayer.online.web.Web, ownplayer.online.doors.Doors, std.sys.Env, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder, ownplayer.earlier.Earlier, ownplayer.agent.Bridge, ownplayer.pinch.Pinch, ownplayer.system.System
+    ownplayer.online.web.Web, ownplayer.online.doors.Doors, std.sys.Env, ownplayer.clips.ForeignClips, ownplayer.embedder.Embedder, ownplayer.embedder.Finer, ownplayer.earlier.Earlier, ownplayer.agent.Bridge, ownplayer.pinch.Pinch, ownplayer.system.System
     ownplayer.listener.Listener, ownplayer.timing.download.Unpacker, ownplayer.updates.install.Programs, ownplayer.journal.Journal
 } fails { sql.Error } {
     let began = std.sys.Clock.now()
@@ -152,7 +152,7 @@ fn window(o: Options, home: str, cache: str, person: str) -> u8 needs {
     }
     defer ownplayer.agent.Bridge.stop()
     look_back(mut app, person)
-    app.map.model = ownplayer.embedder.Embedder.model()
+    app.open_finer(ownplayer.embedder.Embedder.model(), ownplayer.embedder.Finer.model(), ownplayer.finer.is_in(finer_folder(home)))?
     app.map.ears = ears()
     app.open_timing(ownplayer.listener.Listener.model(), ownplayer.listener.Listener.is_here())?
     if app.prefs.updates { app.update.look(false) }
@@ -229,6 +229,9 @@ fn ears() -> u64 needs { std.tasks.Tasks } { std.num.clamp(std.tasks.Tasks.width
 /// Where the model that times lyrics is downloaded to.
 fn timing_folder(data: str) -> str { std.path.join(data, "timing") }
 
+/// Where the finer model for the sound map is downloaded to.
+fn finer_folder(data: str) -> str { std.path.join(data, "clap") }
+
 /// Threads for timing lyrics: half the processors, so nothing else slows down.
 fn ears_for_words() -> u32 needs { std.tasks.Tasks } { std.num.clamp(std.tasks.Tasks.width() / 2, 1, 6).to_u32() }
 
@@ -295,10 +298,12 @@ fn beside_timing(
     made: std.sync.Channel<ownplayer.artwork.Made>,
 ) needs {
     ui.WindowHost, ui.desktop.Host, sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.output.AudioOut, ownplayer.folders.FolderPicker, ownplayer.earlier.Earlier, ownplayer.agent.Bridge, ownplayer.pinch.Pinch, ownplayer.system.System
-    std.sys.Process, std.tasks.Tasks, ownplayer.media.Foreign, ownplayer.clips.ForeignClips, ownplayer.listener.Listener, ownplayer.online.web.Web, ownplayer.online.doors.Doors, ownplayer.timing.download.Unpacker, ownplayer.updates.install.Programs, ownplayer.journal.Journal, std.sys.Env
+    std.sys.Process, std.tasks.Tasks, ownplayer.media.Foreign, ownplayer.clips.ForeignClips, ownplayer.listener.Listener, ownplayer.embedder.Finer, ownplayer.online.web.Web, ownplayer.online.doors.Doors, ownplayer.timing.download.Unpacker, ownplayer.updates.install.Programs, ownplayer.journal.Journal, std.sys.Env
 } {
     let folder = timing_folder(app.home)
     let words = std.sync.Channel.new<ownplayer.timing.worker.Job>(0)
+    let finer = std.sync.Channel.new<ownplayer.finer.Job>(0)
+    let finer_home = finer_folder(app.home)
     let sketch = std.sync.Channel.new<ownplayer.worker.SketchJob>(0)
     let gauge = std.sync.Channel.new<ownplayer.worker.GaugeJob>(0)
     let previews = std.sync.Channel.new<ownplayer.online.preview.Of>(0)
@@ -314,20 +319,22 @@ fn beside_timing(
     scope {
         let watching = fork { ownplayer.watch.worker(beat, stop, ice) }
         let timing = fork { ownplayer.timing.worker.worker(folder, words, news) }
+        let refining = fork { ownplayer.finer.worker(finer_home, finer, news) }
         let sketching = fork { ownplayer.worker.sketcher(sketch, news) }
         let gauging = fork { ownplayer.worker.gauger(gauge, news) }
         let previewing = fork { ownplayer.online.preview.worker(previews, clips, news) }
         let looking = fork { ownplayer.online.news.worker(releases, news) }
         let suggesting = fork { ownplayer.online.suggest.worker(suggest, news) }
         let updating = fork { ownplayer.updates.worker.worker(own, updates, news) }
-        run(mut app, beat, decode, scan, news, quick, passes, orders, hear, arrange, words, sketch, gauge, previews, releases, suggest, updates, wanted, made)
+        run(mut app, beat, decode, scan, news, quick, passes, orders, hear, arrange, words, finer, sketch, gauge, previews, releases, suggest, updates, wanted, made)
         // The window is closed. What is left to do can't be lost.
         stop.close()
         std.tasks.Task.join_ok(move watching)
         ownplayer.journal.info("start", "closed")
         ownplayer.crash.quit(app.home)
-        if app.update.is_busy() || app.timing.is_busy() || app.waves.is_busy() || app.evenness.is_busy() || app.news.is_busy() || app.suggested.is_busy() { ownplayer.output.AudioOut.close(); std.sys.Process.exit(0) }
+        if app.update.is_busy() || app.timing.is_busy() || app.finer.is_busy() || app.waves.is_busy() || app.evenness.is_busy() || app.news.is_busy() || app.suggested.is_busy() { ownplayer.output.AudioOut.close(); std.sys.Process.exit(0) }
         words.close()
+        finer.close()
         sketch.close()
         gauge.close()
         previews.close()
@@ -338,6 +345,7 @@ fn beside_timing(
         std.tasks.Task.join_ok(move previewing)
         std.tasks.Task.join_ok(move suggesting)
         std.tasks.Task.join_ok(move timing)
+        std.tasks.Task.join_ok(move refining)
         std.tasks.Task.join_ok(move sketching)
         std.tasks.Task.join_ok(move gauging)
         std.tasks.Task.join_ok(move looking)
@@ -349,6 +357,7 @@ fn beside_timing(
     std.sync.Channel.release(move suggest)
     std.sync.Channel.release(move updates)
     std.sync.Channel.release(move words)
+    std.sync.Channel.release(move finer)
     std.sync.Channel.release(move stop)
 }
 
@@ -379,6 +388,7 @@ fn run(
     hear: std.sync.Channel<ownplayer.listen.Job>,
     arrange: std.sync.Channel<ownplayer.listen.Job>,
     words: std.sync.Channel<ownplayer.timing.worker.Job>,
+    finer: std.sync.Channel<ownplayer.finer.Job>,
     sketch: std.sync.Channel<ownplayer.worker.SketchJob>,
     gauge: std.sync.Channel<ownplayer.worker.GaugeJob>,
     previews: std.sync.Channel<ownplayer.online.preview.Of>,
@@ -422,7 +432,7 @@ fn run(
             // The new version opens as soon as this one is gone.
             if a.update.is_over() { cmds.quit() }
             for job in move a.map.take_jobs() {
-                let _ = if job is .Hear { .. } { hear.send(move job) } else { arrange.send(move job) }
+                let _ = if !(job is .Arrange { .. }) { hear.send(move job) } else { arrange.send(move job) }
             }
             if bring_in { a.bring_in(try ownplayer.earlier.read(a.earlier), scan) }
             if to_search { cmds.focus(ownplayer.app.search_id()) }
@@ -436,6 +446,7 @@ fn run(
         app.online.closed = ownplayer.online.doors.Doors.closed()
         app.send_online(quick, passes, orders)
         for job in move app.timing.take_jobs() { let _ = words.send(move job) }
+        for job in move std.mem.take(mut app.finer.ask) { let _ = finer.send(move job) }
         for job in move app.waves.take_jobs() { let _ = sketch.send(move job) }
         for job in move app.evenness.take_jobs() { let _ = gauge.send(move job) }
         for of in move std.mem.take(mut app.preview.ask) { let _ = previews.send(move of) }

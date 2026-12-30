@@ -1,0 +1,203 @@
+/// CLAP, the larger model that the sound map can go by: offering it, how far fetching it and hearing every song again
+/// are, and going back to the built-in one. The work is in core/sound.
+namespace ownplayer.app
+
+@derive(Copy, Eq, Show)
+pub enum FinerStep {
+    /// Downloads what is missing, and goes by it from then on.
+    Get
+    /// Closes the card, and doesn't ask again.
+    Later
+    Show
+    /// Closes the card and lets the work go on.
+    Hide
+    /// Gives the work up and goes back to the built-in model. What was downloaded stays.
+    Cancel
+    Use { finer: bool }
+    Remove
+}
+
+/// How far it is.
+@derive(Copy, Eq, Show)
+enum FinerPhase { Ask, Fetching { done: u64, all: u64 }, Checking, Listening { heard: u64, all: u64 }, Done, Trouble }
+
+pub struct FinerView {
+    /// Whether the listener chose it.
+    pub on: bool = false
+    /// Whether all of it is on this computer.
+    pub here: bool = false
+    /// How much there is to download, or None when it can't run on this kind of computer.
+    pub size: Option<u64> = .None
+    pub model: Option<ownplayer.embedder.Model> = .None
+    /// The model that comes with the app.
+    built_in: Option<ownplayer.embedder.Model> = .None
+    /// Whether the listener has answered the card.
+    pub asked: bool = false
+    pub open: bool = false
+    pub fetching: Option<(u64, u64)> = .None
+    /// When this download began to move, and how much was here then.
+    since: Option<(u64, u64)> = .None
+    /// Bytes a second and seconds left, once they can be told.
+    pub pace: Option<(u64, u64)> = .None
+    pub trouble: Option<str> = .None
+    pub ask: Vec<ownplayer.finer.Job> = []
+}
+
+const FINER: str = "map.model"
+const FINER_ASKED: str = "map.model.asked"
+/// How long a download runs before its pace is told.
+const PACE_NS: u64 = 1_500_000_000
+
+/// Whether the worker still has something to do.
+pub fn FinerView.is_busy(f: FinerView) -> bool { f.fetching is .Some(_) }
+
+/// `here` says whether the finer model is on this computer. Runs once, before the window opens.
+pub fn App.open_finer(mut a: App, built_in: ownplayer.embedder.Model, finer: ownplayer.embedder.Model, here: bool) needs { sql.Db } fails { sql.Error } {
+    a.map.model = built_in.clone()
+    a.finer.built_in = .Some(built_in.clone())
+    a.finer.model = .Some(finer.clone())
+    a.finer.here = here
+    a.finer.size = if ownplayer.finer.here() is .Some(all) { .Some(ownplayer.timing.download.size(all)) } else { .None }
+    a.finer.on = a.finer.size is .Some(_) && ownplayer.store.setting(FINER)? == .Some("clap")
+    a.finer.asked = ownplayer.store.setting(FINER_ASKED)? is .Some(_)
+    if a.finer.on { if here { a.go_by_model() } else { a.fetch_finer() } }
+}
+
+/// Asks once, the first time the map is open with something on it.
+fn App.offer_finer(mut a: App) { if !a.finer.asked && !a.finer.on && a.finer.size is .Some(_) && !a.tracks.is_empty() { a.finer.open = true } }
+
+/// Whether the card is in front of the window. It waits for the ones about a crash, a newer version and new music.
+pub fn App.shows_finer(a: App) -> bool { a.finer.open && !a.shows_crash() && !a.shows_update() && a.online.asking is .None && !(a.at.page is .Player) && !a.is_opening() }
+
+/// Whether it is being fetched, or the songs are being heard by it.
+fn App.is_refining(a: App) -> bool { let p = a.finer_phase(); p is .Fetching { .. } || p is .Checking || p is .Listening { .. } }
+
+fn App.finer_phase(a: App) -> FinerPhase {
+    if a.finer.trouble is .Some(_) { return .Trouble }
+    if a.finer.fetching is .Some(f) { return if f.0 >= f.1 { .Checking } else { .Fetching { done: f.0, all: f.1 } } }
+    if !a.map.finer { return .Ask }
+    if a.map.finished && !a.map.arranging && !a.map.stale { return .Done }
+    .Listening { heard: std.num.min(a.map.heard.len() + a.map.unheard.len(), a.tracks.len()), all: a.tracks.len() }
+}
+
+priv fn App.fetch_finer(mut a: App) {
+    if a.finer.fetching is .Some(_) { return }
+    let .Some(all) = a.finer.size else { return }
+    a.finer.fetching = .Some((0, all))
+    a.finer.since = .None
+    a.finer.pace = .None
+    a.finer.ask.push(.Fetch)
+}
+
+fn App.on_finer(mut a: App, step: FinerStep) needs { sql.Db } fails { sql.Error } {
+    match step {
+        .Later => { a.answer_finer()?; a.finer.open = false; a.finer.trouble = .None }
+        .Show => a.finer.open = true
+        .Hide => a.finer.open = false
+        .Get => a.choose_finer()?
+        .Cancel => { a.finer.open = false; a.leave_finer()? }
+        .Use { finer } => if finer { a.choose_finer()? } else { a.leave_finer()? }
+        .Remove => if !a.finer.on && a.finer.here { a.finer.ask.push(.Remove) }
+    }
+}
+
+priv fn App.answer_finer(mut a: App) needs { sql.Db } fails { sql.Error } {
+    a.finer.asked = true
+    ownplayer.store.set_setting(FINER_ASKED, "yes")?
+}
+
+priv fn App.choose_finer(mut a: App) needs { sql.Db } fails { sql.Error } {
+    a.answer_finer()?
+    a.finer.on = true
+    a.finer.trouble = .None
+    ownplayer.store.set_setting(FINER, "clap")?
+    if a.finer.here { a.go_by_model() } else { a.fetch_finer() }
+    // A choice that takes a while shows how far it is.
+    a.finer.open = true
+}
+
+priv fn App.leave_finer(mut a: App) needs { sql.Db } fails { sql.Error } {
+    a.finer.on = false
+    a.finer.trouble = .None
+    ownplayer.store.forget_setting(FINER)?
+    if a.finer.fetching is .Some(_) { a.finer.ask.push(.Halt); a.finer.fetching = .None }
+    a.go_by_model()
+}
+
+/// As if it had never been chosen. What was downloaded stays.
+fn App.forget_finer_choice(mut a: App) needs { sql.Db } fails { sql.Error } {
+    a.leave_finer()?
+    a.finer.open = false
+    a.finer.asked = false
+    ownplayer.store.forget_setting(FINER_ASKED)?
+}
+
+/// Has the map go by the model that is chosen, if it doesn't already. What each of them heard is kept, so a way back
+/// takes no listening.
+priv fn App.go_by_model(mut a: App) {
+    let finer = a.finer.on && a.finer.here
+    if a.map.finer == finer { return }
+    let .Some(m) = if finer { a.finer.model.clone() } else { a.finer.built_in.clone() } else { return }
+    a.map.finer = finer
+    a.map.model = m
+    a.map.hearing.clear()
+    a.map.waiting = []
+    a.map.deaf = .None
+    a.map.left_s = .None
+    a.map.finished = false
+    a.map.queued = false
+    a.map.stamp = 0
+    a.map.changed = true
+    a.map.jobs.push(.Rest)
+    if finer { a.map.wanted = true; a.map.listening = true }
+}
+
+fn App.hear_finer(mut a: App, move news: ownplayer.finer.News) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    match move news {
+        .Fetching { done, all } => if a.finer.fetching is .Some(_) {
+            a.finer.fetching = .Some((done, all))
+            let now = std.sys.Clock.now()
+            if a.finer.since is .Some(s) { if pace_of(now.saturating_sub(s.0), done.saturating_sub(s.1), all.saturating_sub(done)) is .Some(p) { a.finer.pace = .Some(p) } } else { a.finer.since = .Some((now, done)) }
+        }
+        .Ready => { a.finer.here = true; a.finer.fetching = .None; a.go_by_model() }
+        .Unfetched { why } => if a.finer.fetching is .Some(_) && !why.is_empty() { a.finer_failed(why)? }
+        .Removed => a.finer.here = false
+    }
+}
+
+/// Bytes a second and the seconds left, for a download that brought `came` bytes in `took_ns` and has `rest` to go.
+fn pace_of(took_ns: u64, came: u64, rest: u64) -> Option<(u64, u64)> {
+    if took_ns < PACE_NS || came == 0 { return .None }
+    let pace = std.num.max((came.to_f64() * 1e9 / took_ns.to_f64()).to_u64(), 1)
+    .Some((pace, rest / pace))
+}
+
+/// The map goes on with the built-in model.
+fn App.finer_failed(mut a: App, why: str) needs { sql.Db } fails { sql.Error } {
+    a.jot(.Warn, "map", "the finer model can't be used: $why")
+    a.finer.fetching = .None
+    a.leave_finer()?
+    a.finer.trouble = .Some(why.clone())
+}
+
+/// How far the work is, from 0 to 1.
+fn FinerPhase.part(p: FinerPhase) -> f32 {
+    match p {
+        .Fetching { done, all } | .Listening { heard: done, all } => ui.clamp01(done.to_f32() / std.num.max(all, 1).to_f32())
+        .Checking | .Done => 1.0
+        .Ask | .Trouble => 0.0
+    }
+}
+
+/// What went wrong, for the listener. The log has the details of a download that broke off.
+fn App.finer_trouble_said(a: App) -> str {
+    if a.finer.here { a.theme.put("CLAP can't be used: {1}", ["${a.finer.trouble ?? ""}"]) } else { a.theme.tr("The download broke off. Check the internet connection and try again.") }
+}
+
+/// How long it still takes, or "" while that can't be told.
+fn App.finer_left(a: App) -> str {
+    let left: Option<u64> = match a.finer_phase() { .Fetching { .. } => if a.finer.pace is .Some(p) { .Some(p.1) } else { .None }, .Listening { .. } => a.map.left_s, _ => .None }
+    if left is .Some(s) { left_said(s, a.theme) } else { "" }
+}
+
+fn left_said(s: u64, t: ownplayer.themes.Theme) -> str { if s < 60 { t.tr("less than a minute left") } else { t.put("about {1} left", [t.count((s + 59) / 60, "minute")]) } }

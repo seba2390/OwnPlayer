@@ -11,6 +11,9 @@ All notable changes to OwnPlayer are listed here. The format follows
 - A magnifying glass in the search fields of the side panel and of "Artist news".
 - Pointing at a release on an artist's page that isn't in the library shows the symbol for opening in the
   browser, on the covers of the discography and in the career timeline.
+- A better model for the sound map, as an optional download of about 86 MB. The first time the map opens,
+  a card asks whether to use it, and then shows how far the download and the listening are and how long
+  is left. "How songs are compared" in Settings, under Library, switches between it and the built-in one.
 
 ### Changed
 

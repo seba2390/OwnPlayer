@@ -53,9 +53,9 @@ pub fn tidy() needs { sql.Db } fails { sql.Error } {
 @derive(sql.Row)
 priv struct Weight { bytes: u64, songs: u64 }
 
-/// How many bytes this takes, and for how many songs.
-pub fn weight() -> (u64, u64) needs { sql.Db } fails { sql.Error } {
-    let w = sql"SELECT COALESCE(SUM(length(vector_data) + length(dominant_tags)), 0) AS bytes, COUNT(DISTINCT track_id) AS songs FROM track_similarity_features".query_one<Weight>()?
+/// How many bytes this takes, and how many songs `model` has heard.
+pub fn weight(model: ownplayer.embedder.Model) -> (u64, u64) needs { sql.Db } fails { sql.Error } {
+    let w = sql"SELECT COALESCE(SUM(length(vector_data) + length(dominant_tags)), 0) AS bytes, COALESCE(SUM(provider_id = ${model.provider} AND provider_version = ${model.version}), 0) AS songs FROM track_similarity_features".query_one<Weight>()?
     (w.bytes, w.songs)
 }
 

@@ -1,0 +1,15 @@
+namespace ownplayer.mel
+
+test "a sound's picture is the one CLAP's own feature extractor makes" {
+    let sound: Vec<f32> = Vec.with_capacity(SAMPLES)
+    for n in 0..SAMPLES {
+        let i = n.to_f64()
+        let turn = 2.0 * std.f64.PI * i / 48_000.0
+        sound.push((0.5 * std.f64.sin(turn * 440.0) + 0.25 * std.f64.sin(turn * (1_000.0 + 5_000.0 * i / 480_000.0))).to_f32())
+    }
+    let got = Bands.new().picture(sound)
+    assert got.len() == 1_001 * BANDS
+    // Row, band and decibels, from transformers' ClapFeatureExtractor.
+    let want: [(u64, u64, f32); 7] = [(0, 0, 10.263), (0, 10, 3.373), (1, 12, -27.568), (500, 12, -33.412), (500, 30, -75.808), (1_000, 12, 2.838), (1_000, 50, -48.127)]
+    for w in want { assert std.f32.abs(got[w.0 * BANDS + w.1] - w.2) < 0.6 }
+}

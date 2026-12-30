@@ -200,6 +200,7 @@ fn App.act(
         .Suggest { step } => a.on_suggestion(move step)?
         .Trouble { step } => a.on_trouble(step)?
         .Update { step } => a.on_update(step)
+        .Finer { step } => a.on_finer(step)?
     }
 }
 
@@ -211,6 +212,7 @@ priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.
         .Suggest { item: found } => a.hear_suggestions(move found)?
         .Sound { news } => a.hear_map(move news)?
         .Timing { news } => a.hear_timing(move news)?
+        .Finer { news } => a.hear_finer(move news)?
         .Update { item } => a.hear_update(move item)
         .Preview { key, got } => a.hear_preview(key, move got)?
         .Decoded { id, tape } => {

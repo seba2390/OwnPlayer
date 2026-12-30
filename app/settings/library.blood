@@ -26,12 +26,34 @@ fn library(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         setting(mut v, "open", t.tr("Titles, artists, genres and years"), t.tr("See what is missing, and fill it in."), false, t) { mut v => plain_button(mut v, "button", t.tr("Open"), t, .Show { page: .Info }) }
     }
     card_title(mut v, "map_title", t.tr("Sound map"), t)
-    plate(mut v, "map", t) { mut v => switch_row(mut v, "listen", t.tr("Listen to new songs automatically"), a.heard_note(), a.prefs.listen, false, t, .Listen { on: !a.prefs.listen }) }
+    plate(mut v, "map", t) { mut v =>
+        switch_row(mut v, "listen", t.tr("Listen to new songs automatically"), a.heard_note(), a.prefs.listen, a.finer.size is .Some(_), t, .Listen { on: !a.prefs.listen })
+        if a.finer.size is .Some(size) { finer_setting(a, size, t, mut v) }
+    }
     card_title(mut v, "kept_title", t.tr("Downloaded and saved"), t)
     plate(mut v, "kept", t) { mut v =>
         kept(a, "pictures", .Pictures, t.tr("Pictures"), t.tr("Covers and artist photos from the internet."), a.kept.pictures, true, t, mut v)
         kept(a, "texts", .Texts, t.tr("Lyrics and biographies"), t.tr("Lyrics files beside your songs are never touched."), a.kept.texts, true, t, mut v)
         kept(a, "sounds", .Sounds, t.tr("Sound map"), t.tr("Clearing it means every song is listened to again."), a.kept.sounds, false, t, mut v)
+    }
+}
+
+/// The model that songs are compared with.
+priv fn finer_setting(a: App, size: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let phase = a.finer_phase()
+    let note: str = match phase {
+        .Trouble => a.finer_trouble_said()
+        .Fetching { done, all } => t.put("Downloading CLAP: {1} of {2}", [t.size(done), t.size(all)])
+        .Checking => t.tr("Checking the download")
+        .Listening { heard, all } => t.put("CLAP has heard {1} of {2}.", [t.number(heard), t.count(all, "song")])
+        .Done => t.tr("CLAP finds closer matches. What the built-in model heard is kept, so you can switch back at once.")
+        .Ask => if a.finer.here { t.tr("CLAP is downloaded and finds closer matches.") } else { t.put("CLAP finds closer matches, and needs one download of {1}.", [t.size(size)]) }
+    }
+    setting(mut v, "model", t.tr("How songs are compared"), note, false, t) { mut v =>
+        if a.is_refining() { plain_button(mut v, "show", t.tr("Show progress"), t, .Finer { step: .Show }) }
+        if phase is .Trouble { plain_button(mut v, "again", t.tr("Try again"), t, .Finer { step: .Get }) }
+        if a.finer.here && !a.finer.on { plain_button(mut v, "remove", t.tr("Remove the download"), t, .Finer { step: .Remove }) }
+        segments(mut v, "which", t.tr("How songs are compared"), [t.tr("Built-in"), "CLAP"], if a.finer.on { 1 } else { 0 }, t, |i: u64| -> Msg { .Finer { step: .Use { finer: i == 1 } } })
     }
 }
 

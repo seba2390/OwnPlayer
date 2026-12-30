@@ -25,7 +25,7 @@ Package {
         Grant { source: .Blood, via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
     ffi: Ffi {
-        symbols: ["op_audio_*", "op_listen_*", "op_pinch_*", "op_system_*", "op_agent_*"]
+        symbols: ["op_audio_*", "op_listen_*", "op_embed_*", "op_pinch_*", "op_system_*", "op_agent_*"]
         common: Link {
             c_sources: ["native/audio_out.c", "native/listener.c", "native/pinch.c", "native/system.c", "native/agent.c"]
             include_dirs: ["native"]

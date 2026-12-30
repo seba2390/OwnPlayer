@@ -37,7 +37,7 @@ test "a full shelf refuses a new name but still takes an old one" {
 }
 
 test "presets come back as they were left, and damaged ones start afresh" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         assert load()? == Presets {}
         let p = Presets {}

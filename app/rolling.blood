@@ -1,0 +1,46 @@
+/// Rolls the song lists to where a mouse wheel sends them, as the window does with the pages it scrolls itself.
+/// A trackpad tells where it is at every moment, so it is followed at once.
+namespace ownplayer.app
+
+/// A list on its way to where the wheel sent it.
+pub struct Roll {
+    /// How far the wheel turned since the last picture.
+    turned: f32 = 0.0
+    ease: Option<motion.WheelEase> = .None
+    /// Where the list was put last. If it is elsewhere, something else has moved it since.
+    at: i64 = 0
+    /// When that was.
+    ns: u64 = 0
+}
+
+/// The wheel or the trackpad moved by `dy` over `list`.
+fn Roll.turn(mut r: Roll, mut list: ui.VList, dy: f32, precise: bool) {
+    if precise { let _ = list.scroll_by(dy) } else if std.f32.is_finite(dy) { r.turned += dy }
+}
+
+/// Moves `list` on to where it should be at `now`, on whole pixels of a screen with `scale` of them to a point.
+/// With `calm` it is there at once. True when the window has to be drawn again.
+fn Roll.step(mut r: Roll, mut list: ui.VList, scale: f64, now: u64, calm: bool) -> bool {
+    if list.offset() != r.at { r.ease = .None }
+    if r.turned == 0.0 && r.ease is .None { return false }
+    let most = ui.engine.points(std.num.max(list.rows.total() - list.view, 0)).to_f64()
+    if r.ease is .None { r.ns = now }
+    let ease = r.ease ?? motion.WheelEase.still(ui.engine.points(list.offset()).to_f64(), .Chromium)
+    if r.turned != 0.0 {
+        let _ = ease.retarget_with(std.num.clamp(ease.target() + r.turned.to_f64(), 0.0, most), scale, .Chromium)
+        r.turned = 0.0
+    }
+    ease.advance(if calm { std.f64.INFINITY } else { now.saturating_sub(r.ns).to_f64() / 1_000_000_000.0 }, false)
+    r.ns = now
+    let moved = list.scroll_to(ui.engine.units(motion.on_grid_or_end(ease.value(), most, scale).to_f32()))
+    r.at = list.offset()
+    r.ease = if ease.done() { .None } else { .Some(ease) }
+    moved || r.ease is .Some(_)
+}
+
+/// Runs between frames: rolls the lists on. True when the window has to be drawn again.
+pub fn App.roll_lists(mut a: App, w: ui.Scene<Msg>) -> bool {
+    let (scale, calm) = (w.eph.pixel_scale.to_f64(), a.theme.calm)
+    let songs = a.roll.step(mut a.list, scale, w.now_ns, calm)
+    a.online.form.roll.step(mut a.online.form.list, scale, w.now_ns, calm) || songs
+}

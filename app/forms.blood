@@ -18,7 +18,7 @@ pub enum FormStep {
     /// Lists only the songs that lack one thing, or those that lack anything.
     Only { lack: Option<Lack> }
     Find { text: str }
-    Wheel { dy: f32 }
+    Wheel { dy: f32, precise: bool }
 }
 
 fn form_msg(move step: FormStep) -> Msg { .Online { step: .Form { step } } }
@@ -59,6 +59,7 @@ pub struct Forms {
     /// Places in the library of the songs listed.
     pub rows: Vec<u64> = []
     pub list: ui.VList = rows_of(0, 0.0, ROW_H)
+    pub roll: Roll = Roll {}
 }
 
 fn Forms.is_waiting(f: Forms) -> bool { f.open.matches is .Looking || f.open.finding }
@@ -137,7 +138,7 @@ fn App.fill_form(mut a: App, move step: FormStep) needs { sql.Db } fails { sql.E
         }
         .Only { lack } => { a.online.form.only = lack; a.online.form.query = ""; a.check_info(); let _ = a.online.form.list.scroll_to(0) }
         .Find { text } => { a.online.form.query = move text; a.check_info(); let _ = a.online.form.list.scroll_to(0) }
-        .Wheel { dy } => { let _ = a.online.form.list.scroll_by(dy) }
+        .Wheel { dy, precise } => a.online.form.roll.turn(mut a.online.form.list, dy, precise)
     }
 }
 

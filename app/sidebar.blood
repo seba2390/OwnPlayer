@@ -17,7 +17,6 @@ fn sidebar(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             scroller(a, mut v, "lists", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }, 0.0, false) { mut v => lists(a, t, mut v) }
         }
         discover(a, t, mut v)
-        if a.agent.enabled { agent_panel(a.agent, t, mut v) }
         v.row("foot", ui.Box { h: .Fixed { pt: 42.0 }, gap: 8.0 }) { mut v =>
             let add = feel(mut v, "add", t, ui.Style {
                 corners: .Capsule, bg: .Some(ownplayer.themes.ink(t.page))
@@ -131,7 +130,7 @@ priv fn list_line(a: App, p: ownplayer.playlists.Playlist, t: ownplayer.themes.T
     let songs = a.present(p)
     let st = line_style(key, on, t, mut v)
     v.row(key, ui.Box { h: .Fixed { pt: 42.0 }, gap: 11.0, align: .Center, style: st }) { mut v =>
-        v.on_click(.Open { page: .Playlist, key })
+        v.on_click(.Open { page: .Playlist, key: key.clone() })
         v.describe(if on { ui.SELECTED } else { 0 }, t.number(songs.len()))
         if songs.is_empty() { blank_cover(mut v, "cover", 32.0, 6.0, t) } else { cover(mut v, "cover", a, songs[0], 32.0, 6.0) }
         words(mut v, "name", p.name, .Fill, 14.0, if on { ui.FACE_BOLD } else { ui.FACE_MEDIUM }, if on { t.accent_text } else { t.text })

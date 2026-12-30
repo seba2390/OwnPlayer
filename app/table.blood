@@ -24,10 +24,8 @@ fn table(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         }
         v.row("body", ui.Box { w: .Fill, h: .Fill, gap: PAD }) { mut v =>
             v.col("table", ui.Box { w: .Fixed { pt: a.table_w() }, h: .Fill }) { mut v =>
-                let feedback = a.agent_playlist()
-                if feedback { agent_summary(a.agent, t, mut v) }
-                if a.shown.is_empty() { nothing(a, t, mut v) } else {
-                    if !feedback { columns(a, t, mut v) }
+                if a.rows() == 0 { nothing(a, t, mut v) } else {
+                    columns(a, t, mut v)
                     songs(a, t, mut v)
                 }
             }
@@ -104,13 +102,17 @@ priv fn songs(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let at = a.list.shown()
     a.scrolls.note(Scroller { id: v.scope_id().child("songs"), keeper: .Rows, off: if a.has_beside() { 4.0 } else { LIST_BAR } })
     v.list("songs", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
-        for r in at.first..std.num.min(at.end, a.shown.len()) { song_row(a, r, t, mut v) }
+        let above = 0u64
+        for line in 0..at.first { if above < a.ghosts.len() && a.ghosts[above].line == line { above += 1 } }
+        for line in at.first..std.num.min(at.end, a.rows()) {
+            if above < a.ghosts.len() && a.ghosts[above].line == line { ghost_row(a, above, t, mut v); above += 1 } else { song_row(a, line - above, t, mut v) }
+        }
     }
     // An input handler belongs to the container that just closed.
     v.on_input(|move ev: ui.InputEvent| -> ui.Reply<Msg> { wheel(move ev) })
 }
 
-fn wheel(move ev: ui.InputEvent) -> ui.Reply<Msg> { match ev.kind { .Wheel { dy, .. } => .Send(.Scroll { dy }), _ => .Pass } }
+fn wheel(move ev: ui.InputEvent) -> ui.Reply<Msg> { match ev.kind { .Wheel { dy, precise, .. } => .Send(.Scroll { dy, precise }), _ => .Pass } }
 
 fn song_row(a: App, r: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let song: view ownplayer.track.Track = a.tracks[a.shown[r]]
@@ -120,9 +122,10 @@ fn song_row(a: App, r: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let changed = a.agent.highlight > 0 && !(a.agent.mode is .Silent) && a.agent.touched.contains(song.id)
     let ink = if playing || changed { t.accent_text } else { t.text }
     let over = v.hover_within(v.scope_id().index(r))
+    let fresh = a.is_new(song.id)
     let st = feel_row(mut v, r, t, ui.Style {
         radius: 10.0, pad: ui.Insets.xy(10.0, 0.0)
-        bg: .Some(if picked || playing { ownplayer.themes.ink(t.selected) } else if changed { ui.Color.from_rgb(t.accent, if t.calm { 0.12 } else { 0.18 * a.agent.highlight.to_f32() / AGENT_MS.to_f32() }) } else { ui.Color.clear() })
+        bg: .Some(if picked || playing { ownplayer.themes.ink(t.selected) } else if fresh { ui.Color.over_srgb(ownplayer.themes.ink(t.page), ownplayer.themes.ink(t.accent), 0.11) } else if changed { ui.Color.from_rgb(t.accent, if t.calm { 0.12 } else { 0.18 * a.agent.highlight.to_f32() / AGENT_MS.to_f32() }) } else { ui.Color.clear() })
     })
     v.row_ix(r, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, style: st }) { mut v =>
         v.on_click(.Pick { row: r })
@@ -133,18 +136,22 @@ fn song_row(a: App, r: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         } else { cover(mut v, "cover", a, a.shown[r], 36.0, 6.0) }
         gap(mut v, "g0")
         let sought = a.sought()
-        let added = a.agent_playlist() && a.agent.added(song.id)
-        let badge: f32 = if added { 22.0 } else { 0.0 }
-        if added {
-            icon(mut v, "added", .Plus, 15.0, ownplayer.themes.ink(t.accent_text))
-            v.spacer("after_plus", .Fixed { pt: 7.0 }, .Fixed { pt: 1.0 })
+        let room = title - 60.0
+        let wide = if fresh { std.num.min(std.f32.ceil(v.measure_text(song.title, face(14.0, ui.FACE_SEMIBOLD))) + 1.0, room - new_w(t, mut v) - 9.0) } else { room }
+        let marks = ownplayer.search.near_marks(song.title, "${song.artist} ${song.album}", sought)
+        if !fresh { sought_words(mut v, "title", song.title, marks, room, 14.0, ui.FACE_SEMIBOLD, ink, t) } else {
+            v.row("named", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 9.0, align: .Center }) { mut v =>
+                sought_words(mut v, "title", song.title, marks, wide, 14.0, ui.FACE_SEMIBOLD, ink, t)
+                new_mark(mut v, t)
+            }
         }
-        sought_words(mut v, "title", song.title, ownplayer.search.near_marks(song.title, "${song.artist} ${song.album}", sought), title - 60.0 - badge, 14.0, ui.FACE_SEMIBOLD, ink, t)
         gap(mut v, "g1")
         if artist > 0.0 { cell(mut v, "artist", artist - 12.0) { mut v => artist_link_sought(a, mut v, "name", song.artist, sought, artist - 12.0, 14.0, ui.FACE_REGULAR, t.soft, t) }; gap(mut v, "g2") }
         if album > 0.0 { cell(mut v, "album", album - 12.0) { mut v => link_sought(mut v, "name", song.album, sought, album - 12.0, 14.0, ui.FACE_REGULAR, t.soft, t, a.to_album(a.shown[r])) }; gap(mut v, "g3") }
         words(mut v, "time", ownplayer.track.format_duration(song.duration_ms), .Fixed { pt: TIME_W }, 14.0, ui.FACE_REGULAR, t.soft)
-        v.row("tools", ui.Box { w: .Fixed { pt: TOOLS_W }, h: .Fill, align: .Center, justify: .End }) { mut v => tools(a, r, song, picked, t, mut v) }
+        v.row("tools", ui.Box { w: .Fixed { pt: TOOLS_W }, h: .Fill, align: .Center, justify: .End }) { mut v =>
+            if fresh && !picked { pill(mut v, "take_out", t.tr("Remove"), .None, false, 30.0, t, .Agent { step: .TakeOut { song: song.id.clone() } }) } else { tools(a, r, song, picked, t, mut v) }
+        }
         tip_button(a, mut v, "heart", if song.favorite { .Unlike } else { .Like }, if song.favorite { .HeartFull } else { .Heart }, 17.0, if song.favorite { t.accent_text } else { t.soft }, t, .Favorite { id: song.id.clone() })
         row_dots(a, mut v, over || picked, t, .Song { id: song.id.clone() })
     }

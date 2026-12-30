@@ -33,7 +33,7 @@ priv fn albums() -> Vec<ownplayer.track.Track> {
 }
 
 test "the dots of a row open a menu by them, and a symbol under the pointer says what it does" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
@@ -81,7 +81,7 @@ priv fn point(mut a: App, mut w: ui.Scene<Msg>, mut shell: ui.FakeShell, id: ui.
 }
 
 test "every symbol in the bar at the bottom says what it is" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         for (wide, high) in [(1280.0f32, 800.0f32), (960.0, 620.0)] {
             let r = rig()?
             defer r.close()
@@ -109,7 +109,7 @@ test "every symbol in the bar at the bottom says what it is" {
 }
 
 test "the sort button opens a menu with every order, and the chosen one is used" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         ownplayer.store.save(albums())?
         let r = rig()?
@@ -147,7 +147,7 @@ test "a menu stays in the window" {
 }
 
 test "a song is changed in the card without leaving the page, and what was typed isn't lost by a click beside it" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let id = at("Aspen")
@@ -170,7 +170,7 @@ test "a song is changed in the card without leaving the page, and what was typed
 }
 
 test "an album is changed as one, songs that differ stay as they are, and the open page follows it" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         ownplayer.store.save(albums())?
         let r = rig()?
@@ -212,7 +212,7 @@ test "an album is changed as one, songs that differ stay as they are, and the op
 priv fn a_bar_in_front(a: App) -> bool { for b in a.scrolls.bars { if b.of.front { return true } }; false }
 
 test "the card takes clicks and typing, for a song and for an album" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)

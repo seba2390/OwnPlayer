@@ -4,7 +4,7 @@ namespace ownplayer.app
 fn Rig.set(mut r: Rig, step: SettingStep) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } { r.send(.Setting { step }) }
 
 test "the language is the computer's until one is chosen, and changes at once" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         assert r.app.theme.tr("Settings") == "Settings"
@@ -22,7 +22,7 @@ test "the language is the computer's until one is chosen, and changes at once" {
 }
 
 test "a theme for light and one for dark take turns with the computer, unless that is switched off" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         assert r.app.theme.key == ownplayer.themes.LIGHT
@@ -47,7 +47,7 @@ test "a theme for light and one for dark take turns with the computer, unless th
 }
 
 test "the button goes between light and dark, and the computer has the last word when it changes" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let _ = r.app.sit_on("en", .Some(false))
@@ -70,7 +70,7 @@ test "the button goes between light and dark, and the computer has the last word
 }
 
 test "where the computer doesn't say, the button's choice is kept, and a theme from before stays" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.set(.ChangeLight)
@@ -85,7 +85,7 @@ test "where the computer doesn't say, the button's choice is kept, and a theme f
 }
 
 test "the app starts where the listener left off, unless that is gone" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let first = App.open()?
@@ -103,7 +103,7 @@ test "the app starts where the listener left off, unless that is gone" {
 }
 
 test "clearing asks first, and takes only what was downloaded or worked out" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let id = r.app.tracks[0].id.clone()
@@ -140,7 +140,7 @@ test "clearing asks first, and takes only what was downloaded or worked out" {
 }
 
 test "starting over puts the settings back and leaves the music, folders, playlists and presets" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         ownplayer.store.add_folder("/m")?
@@ -165,7 +165,7 @@ test "starting over puts the settings back and leaves the music, folders, playli
 }
 
 test "every tab of the settings lays out in every language, in a small window and a large one" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, Deaf } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, Deaf } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         ownplayer.store.save([song("Cedar", "Ann")])?
         ownplayer.store.add_folder("/m")?
@@ -208,7 +208,7 @@ fn press(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 }
 
 test "the settings open with their shortcut, and the arrow keys move a choice" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, Deaf } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, Deaf } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         ownplayer.store.save([song("Cedar", "Ann")])?
         let a = App.open()?

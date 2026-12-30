@@ -28,7 +28,7 @@ test "the same library gives the same map" {
 }
 
 test "links are few, and every song has at least the three closest" {
-    provide { std.tasks.Tasks.Deterministic } {
+    provide { std.tasks.PoolTasks } {
         let g = build(songs(120))
         assert g.edges.len() < 120 * 9
         for n in g.nodes { assert n.degree >= 3 }
@@ -37,7 +37,7 @@ test "links are few, and every song has at least the three closest" {
 }
 
 test "songs that sound alike are grouped, and none lie on top of each other" {
-    provide { std.tasks.Tasks.Deterministic } {
+    provide { std.tasks.PoolTasks } {
         let list = songs(120)
         let g = build(list)
         assert g.groups.len() >= 2 && g.groups.len() <= 12
@@ -50,7 +50,7 @@ test "songs that sound alike are grouped, and none lie on top of each other" {
 }
 
 test "tags alone make a map before anything has been heard" {
-    provide { std.tasks.Tasks.Deterministic } {
+    provide { std.tasks.PoolTasks } {
         let list = songs(40)
         for i in 0..list.len() { list[i].vector = []; list[i].tags = [] }
         let g = build(list)
@@ -69,7 +69,7 @@ test "tags alone make a map before anything has been heard" {
 }
 
 test "an empty library and a single song make small maps" {
-    provide { std.tasks.Tasks.Deterministic } {
+    provide { std.tasks.PoolTasks } {
         assert build([]).nodes.is_empty()
         let one = build(songs(1))
         assert one.nodes.len() == 1 && one.edges.is_empty() && one.find("s1000") == .Some(0) && one.find("x") is .None

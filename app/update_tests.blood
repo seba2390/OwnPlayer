@@ -73,7 +73,7 @@ fn Rig.close(move r: Rig) {
 }
 
 test "a double click plays the row and queues the whole list, and songs follow each other" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         assert r.titles() == ["Aspen", "Birch", "Cedar"]
@@ -89,7 +89,7 @@ test "a double click plays the row and queues the whole list, and songs follow e
 }
 
 test "search, favourites and sorting pick the rows" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Search { text: "ann" })
@@ -105,7 +105,7 @@ test "search, favourites and sorting pick the rows" {
 }
 
 test "themes, volume and balance are still there next time" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Paint { theme: "plum" })
@@ -117,7 +117,7 @@ test "themes, volume and balance are still there next time" {
 }
 
 test "without a folder dialog the path is typed, and a scan starts" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.AddFolder)
@@ -131,7 +131,7 @@ test "without a folder dialog the path is typed, and a scan starts" {
 }
 
 test "a song that can't be decoded says why, and only a queue that reached it by itself moves on" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.PlayRow { row: 0 })
@@ -150,7 +150,7 @@ test "a song that can't be decoded says why, and only a queue that reached it by
 }
 
 test "a scan's result adds songs and drops the ones that went" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let _ = r.news.send(.Tracks { tracks: [song("Dogwood", "Cy")], pictured: [], done: 1, total: 1 })
@@ -163,7 +163,7 @@ test "a scan's result adds songs and drops the ones that went" {
 }
 
 test "queue rows keep to their songs after a scan removes one, and the queue passes over it" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.player.queue.repeat = .All
@@ -184,7 +184,7 @@ test "queue rows keep to their songs after a scan removes one, and the queue pas
 }
 
 test "play with nothing queued starts the list" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Toggle)
@@ -193,7 +193,7 @@ test "play with nothing queued starts the list" {
 }
 
 test "a library folder that can't be opened is named, and a path that isn't full is refused" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.TypeFolder { text: "music" })
@@ -209,12 +209,12 @@ test "a library folder that can't be opened is named, and a path that isn't full
 }
 
 fn act(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    match move msg { .Online { step } => { if step is .Fold { on } { a.online.folded = on }; if step is .Explain { on } { a.online.explained = on } }, .Search { text } => a.query = move text, .Toggle => a.player.muted = true, .Scroll { dy } => { let _ = a.list.scroll_by(dy) }, _ => {} }
+    match move msg { .Online { step } => { if step is .Fold { on } { a.online.folded = on }; if step is .Explain { on } { a.online.explained = on } }, .Search { text } => a.query = move text, .Toggle => a.player.muted = true, .Scroll { dy, .. } => { let _ = a.list.scroll_by(dy) }, _ => {} }
     cmds
 }
 
 test "every theme and page lays out, and a space typed in the search box doesn't pause" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, Deaf } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, Deaf } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         ownplayer.store.save([song("Cedar", "Ann"), song("Aspen", "Bo")])?
         let a = App.open()?
@@ -239,7 +239,7 @@ test "every theme and page lays out, and a space typed in the search box doesn't
 }
 
 test "the wheel scrolls a long list, and the selection stays in view" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         ownplayer.store.save([song("Song $i", "Ann") for i in 100..200])?
         let r = rig()?
@@ -247,7 +247,7 @@ test "the wheel scrolls a long list, and the selection stays in view" {
         let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
         let shell = ui.FakeShell {}
         let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
-        w.input_with(mut r.app, .Wheel { x: 700.0, y: 400.0, dy: 400.0 }, draw, act)
+        w.input_with(mut r.app, .Wheel { x: 700.0, y: 400.0, dy: 400.0, precise: true }, draw, act)
         assert r.app.list.offset() == ui.engine.units(400.0)
         r.send(.Move { by: 1 })
         assert r.app.selected == .Some(0) && r.app.list.offset() == 0
@@ -257,7 +257,7 @@ test "the wheel scrolls a long list, and the selection stays in view" {
 }
 
 test "pages open, come back where they were, and a shelf follows the search" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Show { page: .Artists })
@@ -278,7 +278,7 @@ test "pages open, come back where they were, and a shelf follows the search" {
 }
 
 test "a playlist is made for a song, filled, put in order and deleted" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let aspen = ownplayer.track.stable_id("/m/Aspen.flac")
@@ -305,7 +305,7 @@ test "a playlist is made for a song, filled, put in order and deleted" {
 }
 
 test "removing a folder takes its songs along, unless another folder has them" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         ownplayer.store.add_folder("/m")?
@@ -321,7 +321,7 @@ test "removing a folder takes its songs along, unless another folder has them" {
 }
 
 test "the sound page lists the devices, and the chosen one is remembered" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.ShowTab { tab: .Sound })
@@ -333,7 +333,7 @@ test "the sound page lists the devices, and the chosen one is remembered" {
 }
 
 test "the full-screen player shows what comes next, and a click there plays it" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.PlayRow { row: 1 })
@@ -349,7 +349,7 @@ test "the full-screen player shows what comes next, and a click there plays it" 
 }
 
 test "a search from home finds artists and songs, and clearing it goes back" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Show { page: .Home })
@@ -365,7 +365,7 @@ test "a search from home finds artists and songs, and clearing it goes back" {
 }
 
 test "an earlier library brings its history and playlists, and only once" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let aspen = song("Aspen", "Bo")
@@ -387,7 +387,7 @@ test "an earlier library brings its history and playlists, and only once" {
 }
 
 test "a smart playlist follows its rules as they are written and as songs change" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.List { step: .AskNew { song: "" } })
@@ -413,7 +413,7 @@ test "a smart playlist follows its rules as they are written and as songs change
 }
 
 test "the home page's gaps open the songs that have them" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let id = ownplayer.track.stable_id("/m/Cedar.flac")
@@ -427,7 +427,7 @@ test "the home page's gaps open the songs that have them" {
 }
 
 test "an idle window slows down, and any action wakes it" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         for _n in 0..20 { r.send(.Tick) }

@@ -63,7 +63,7 @@ priv fn read(path: str) -> str needs { std.sys.Fs } {
 
 /// Makes a report of every earlier run that ended badly, and notes the others in the log. Call it before anything is
 /// written in the log, so that its last lines are theirs.
-pub fn collect(data: str, home: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, ownplayer.journal.Journal } {
+pub fn collect(data: str, home: str) needs { std.sys.Fs, std.sys.Process, ownplayer.journal.Journal } {
     let .Ok(files) = try std.sys.Fs.list(folder(data)) else { return }
     let log = ownplayer.journal.tail(data, LOG_LINES)
     for f in files {

@@ -39,7 +39,7 @@ fn Rig.chosen(r: Rig) -> str { if r.app.chosen_track() is .Some(i) { r.app.track
 fn id_of(name: str) -> str { ownplayer.track.stable_id("/m/$name.flac") }
 
 test "nothing is analysed until the map opens, then favourites come first and results are kept" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         assert r.work().is_empty() && !r.app.map.arranged
@@ -58,7 +58,7 @@ test "nothing is analysed until the map opens, then favourites come first and re
 }
 
 test "a click chooses, a drag moves the map, and a click beside the songs lets go" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Show { page: .Map })
@@ -82,7 +82,7 @@ test "a click chooses, a drag moves the map, and a click beside the songs lets g
 }
 
 test "the arrows walk along the links, Enter plays and Escape lets go" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Show { page: .Map })
@@ -102,7 +102,7 @@ test "the arrows walk along the links, Enter plays and Escape lets go" {
 }
 
 test "Similar songs work from any page without listening to the library, and lead to the map" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.map(.Similar { id: id_of("Aspen") })
@@ -119,7 +119,7 @@ test "Similar songs work from any page without listening to the library, and lea
 }
 
 test "visiting a song before the first map waits for it" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.map(.Visit { id: id_of("Cedar") })
@@ -129,7 +129,7 @@ test "visiting a song before the first map waits for it" {
 }
 
 test "a song that can't be read is passed over, and a missing model stops the listening but not the map" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Show { page: .Map })
@@ -146,7 +146,7 @@ test "a song that can't be read is passed over, and a missing model stops the li
 }
 
 test "a library change brings a new map, and a removed song's results go" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Show { page: .Map })
@@ -164,7 +164,7 @@ test "a library change brings a new map, and a removed song's results go" {
 }
 
 test "the map and Similar songs lay out in every theme, near and far" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
@@ -201,7 +201,7 @@ fn Rig.point(mut r: Rig, mut w: ui.Scene<Msg>, ev: ui.Input) needs { sql.Db, std
 }
 
 test "the pointer finds the songs where they are drawn: hovering, clicking, scrolling and dragging" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
@@ -238,7 +238,7 @@ test "the pointer finds the songs where they are drawn: hovering, clicking, scro
 }
 
 test "a pinch zooms the map where the pointer is, and nothing else" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Show { page: .Map })
@@ -255,7 +255,7 @@ test "a pinch zooms the map where the pointer is, and nothing else" {
 }
 
 test "Similar songs fits every window, and plays its songs in order" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.map(.Similar { id: id_of("Aspen") })
@@ -280,7 +280,7 @@ test "Similar songs fits every window, and plays its songs in order" {
 }
 
 test "several listeners get different songs, and the time left is told" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.map.ears = 2
@@ -297,7 +297,7 @@ test "several listeners get different songs, and the time left is told" {
 }
 
 test "a double click on a song beside the map plays it, although the first click has already gone to it" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.Tasks.Deterministic, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)

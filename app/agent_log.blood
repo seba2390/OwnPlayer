@@ -1,0 +1,214 @@
+/// What the agent did, task by task, and how to take each change back. It belongs to this window only and is gone
+/// once that closes.
+namespace ownplayer.app
+
+@derive(Copy, Eq)
+pub enum AgentMode { Silent, Ambient, Follow }
+
+pub enum AgentStep {
+    /// Opens or closes the panel at the right.
+    Panel
+    Mode { mode: AgentMode }
+    /// Opens the pill into its steps, or folds them away.
+    Steps { on: bool }
+    /// Lists only what can be taken back, or everything.
+    Changes { only: bool }
+    Undo { deed: u64 }
+    UndoTask { task: u64 }
+    /// Takes back what was done to the open playlist, one song of it, or is fine with all of it.
+    UndoMarks
+    TakeOut { song: str }
+    PutBack { song: str }
+    Keep
+}
+
+pub enum UndoAgent {
+    None
+    /// `revision` is what the change left behind.
+    List { id: i64, revision: str, before: Option<ownplayer.playlists.Playlist>, after: ownplayer.playlists.Playlist }
+    Heart { id: str, on: bool }
+    Details { id: str, before: ownplayer.edits.Edits, after: ownplayer.edits.Edits }
+}
+
+/// One thing the agent did.
+pub struct Deed {
+    pub id: u64 = 0
+    /// In English, translated when it is shown.
+    pub event: str = ""
+    /// What it was about: a name, a search, or why it was refused.
+    pub detail: str = ""
+    /// The first songs it was about, and how many there were.
+    pub songs: Vec<str> = []
+    pub total: u64 = 0
+    /// The artist it was about, by key.
+    pub artist: str = ""
+    /// Songs that came into a playlist and went out of it.
+    pub added: u64 = 0
+    pub removed: u64 = 0
+    /// Seconds since 1970.
+    pub at: u64 = 0
+    /// How often it was done in a row.
+    pub times: u64 = 1
+    pub undo: UndoAgent = .None
+    pub undone: bool = false
+}
+
+pub struct AgentTask {
+    pub id: u64
+    /// In the agent's words, or "" when it didn't say what it is up to.
+    pub label: str = ""
+    /// What it says it is doing right now.
+    pub status: str = ""
+    pub began: u64 = 0
+    pub ended: Option<u64> = .None
+    pub deeds: Vec<Deed> = []
+}
+
+/// A row that was just changed is lit for this long.
+const AGENT_MS: u64 = 2_000
+/// A client that exits without end_task must not look busy for ever.
+const TASK_IDLE_MS: u64 = 120_000
+/// Requests that belong to no task make one of their own, until there has been none for this long.
+const LOOSE_IDLE_MS: u64 = 8_000
+/// How long the pill says what was done, folded and opened.
+const DONE_MS: u64 = 6_000
+const DONE_OPEN_MS: u64 = 15_000
+/// How much is remembered.
+const TASKS_KEPT: u64 = 20
+const DEEDS_KEPT: u64 = 100
+const SONGS_KEPT: u64 = 7
+
+fn Deed.can_undo(d: Deed) -> bool { !d.undone && !(d.undo is .None) }
+
+fn AgentTask.undoable(k: AgentTask) -> u64 {
+    let n = 0u64
+    for d in k.deeds { if d.can_undo() { n += 1 } }
+    n
+}
+
+/// Where the task under way is among `tasks`.
+fn Agent.live(g: Agent) -> Option<u64> {
+    if g.tasks.is_empty() || g.tasks[g.tasks.len() - 1].ended is .Some(_) { return .None }
+    .Some(g.tasks.len() - 1)
+}
+
+/// Where the task is that the pill tells about.
+fn Agent.told(g: Agent) -> Option<u64> {
+    if !g.enabled || g.mode is .Silent { return .None }
+    if g.live() is .Some(i) { return .Some(i) }
+    if g.linger > 0 && !g.tasks.is_empty() { .Some(g.tasks.len() - 1) } else { .None }
+}
+
+fn Agent.tick(mut g: Agent, ms: u64, now: u64) {
+    if g.highlight > 0 {
+        g.highlight = g.highlight.saturating_sub(ms)
+        if g.highlight == 0 { g.touched = Set.new() }
+    }
+    g.quiet = g.quiet.saturating_add(ms)
+    if g.live() is .Some(i) {
+        if g.quiet >= if g.tasks[i].label.is_empty() { LOOSE_IDLE_MS } else { TASK_IDLE_MS } { g.finish(now) }
+    } else if g.linger > 0 && !g.held.get() {
+        g.linger = g.linger.saturating_sub(ms)
+        if g.linger == 0 { g.steps = false }
+    }
+}
+
+/// Starts a task. The one before it is over.
+fn Agent.begin(mut g: Agent, label: str, now: u64) {
+    g.finish(now)
+    g.linger = 0
+    if g.tasks.len() >= TASKS_KEPT { let _ = (try g.tasks.remove(0)).ok() }
+    g.next += 1
+    g.tasks.push(AgentTask { id: g.next, label: label.clone(), began: now })
+}
+
+/// Says what the task is up to, and starts one when there is none.
+fn Agent.update(mut g: Agent, label: str, now: u64) {
+    if g.live() is .Some(i) && !g.tasks[i].label.is_empty() { g.tasks[i].status = label.clone(); return }
+    // What came before the agent named it belongs to it.
+    if g.live() is .Some(i) { g.tasks[i].label = label.clone() } else { g.begin(label, now) }
+}
+
+fn Agent.finish(mut g: Agent, now: u64) {
+    let .Some(i) = g.live() else { return }
+    if g.tasks[i].deeds.is_empty() { let _ = try g.tasks.pop(); return }
+    g.tasks[i].ended = .Some(now)
+    g.tasks[i].status = ""
+    g.linger = if g.steps { DONE_OPEN_MS } else { DONE_MS }
+}
+
+/// Remembers what was done. The same kind of look again and again is one line.
+fn Agent.note(mut g: Agent, move d: Deed, now: u64) {
+    if g.live() is .None { g.begin("", now) }
+    let i = g.tasks.len() - 1
+    g.next += 1
+    d.id = g.next
+    d.at = now
+    if !g.expanded && !(d.undo is .None) { g.unseen = true }
+    let n = g.tasks[i].deeds.len()
+    if n > 0 && d.undo is .None {
+        let last: view Deed = g.tasks[i].deeds[n - 1]
+        if last.event == d.event && last.undo is .None {
+            d.times = last.times + 1
+            let _ = try g.tasks[i].deeds.pop()
+        }
+    }
+    if n >= DEEDS_KEPT { let _ = (try g.tasks[i].deeds.remove(0)).ok() }
+    g.tasks[i].deeds.push(move d)
+}
+
+/// Lights up the rows of these songs for a moment.
+fn Agent.light(mut g: Agent, move touched: Set<str>) {
+    g.touched = move touched
+    g.highlight = AGENT_MS
+}
+
+fn activity(q: Request) -> str {
+    match q.tool {
+        "list_songs" => "Browsed songs"
+        "list_playlists" => "Browsed playlists"
+        "search_library" => "Searched library"
+        "get_song" => "Read song details"
+        "get_playlist" => "Read playlist"
+        "create_playlist" => if q.preview { "Previewed playlist" } else { "Created playlist" }
+        "edit_playlist" => if q.preview { "Previewed changes" } else { "Edited playlist" }
+        "set_favorite" => if q.favorite == .Some(false) { "Removed from favorites" } else { "Added to favorites" }
+        "edit_metadata" => "Edited song details"
+        "similar_songs" => "Explored sound map"
+        "find_duplicates" => "Checked duplicates"
+        "playback" => if q.action == "status" { "Checked playback" } else if q.action == "play" { "Started playing" } else { "Changed playback" }
+        "play_playlist" => "Started playing"
+        _ => "Request declined"
+    }
+}
+
+/// "Added 3 songs, removed 1", or what else was done.
+fn Deed.title(d: Deed, t: ownplayer.themes.Theme) -> str {
+    let said = if d.undo is .List { before: .Some(_), .. } && d.added + d.removed > 0 { moved_text(d.added, d.removed, t) } else { t.tr(d.event) }
+    if d.times > 1 { "$said ×${d.times}" } else { said }
+}
+
+fn moved_text(added: u64, removed: u64, t: ownplayer.themes.Theme) -> str {
+    if removed == 0 { t.put("Added {1}", [t.count(added, "song")]) }
+    else if added == 0 { t.put("Removed {1}", [t.count(removed, "song")]) }
+    else { t.put("Added {1}, removed {2}", [t.count(added, "song"), t.number(removed)]) }
+}
+
+/// What a task came to, when it is over.
+fn AgentTask.outcome(k: AgentTask, t: ownplayer.themes.Theme) -> str {
+    let (added, removed, made, changes) = (0u64, 0u64, 0u64, 0u64)
+    for d in k.deeds {
+        if !d.can_undo() { continue }
+        changes += 1
+        if d.undo is .List { before, .. } { if before is .None { made += 1 }; added += d.added; removed += d.removed }
+    }
+    if made == 1 && added > 0 && removed == 0 { return t.put("Playlist with {1}", [t.count(added, "song")]) }
+    if added + removed > 0 { return moved_text(added, removed, t) }
+    if changes > 0 { t.count(changes, "change") } else { t.tr("Done") }
+}
+
+/// What the task is called.
+fn AgentTask.name(k: AgentTask, t: ownplayer.themes.Theme) -> str { if k.label.is_empty() { t.tr("Working in your library") } else { k.label.clone() } }
+
+/// What the agent is up to right now, as far as it says.
+fn AgentTask.now(k: AgentTask, t: ownplayer.themes.Theme) -> str { if k.status.is_empty() { k.name(t) } else { k.status.clone() } }

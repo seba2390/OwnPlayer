@@ -37,9 +37,7 @@ pub enum Sort { Title, Artist, Album }
 pub enum AlbumSort { Title, Artist, Newest, Added }
 
 pub enum Msg {
-    AgentPanel
-    AgentMode { mode: AgentMode }
-    AgentUndo
+    Agent { step: AgentStep }
     Opening { step: OpeningStep }
     /// Feeds the sound card and collects finished work.
     Tick
@@ -55,7 +53,7 @@ pub enum Msg {
     SortAlbums { by: AlbumSort }
     /// Covers side by side, or a plain list.
     Tiles { on: bool }
-    Scroll { dy: f32 }
+    Scroll { dy: f32, precise: bool }
     /// The bar beside `id` is dragged, `y` down from its top.
     Bar { id: ui.Id, y: f32, kind: ui.DragKind }
     /// A click on a row; a second one soon after plays it.
@@ -150,12 +148,15 @@ pub struct App {
     pub years: Vec<ownplayer.browse.Group> = []
     /// Indexes into `tracks`, in the order shown.
     pub shown: Vec<u64> = []
+    /// Songs that the agent took out of the open playlist, drawn between those shown.
+    pub ghosts: Vec<Ghost> = []
     /// On the queue page, each row's place in the queue; on a playlist, each row's place in it. They
     /// differ from the row once a song leaves the library.
     pub places: Vec<u64> = []
     /// On a shelf, indexes into `albums` or `artists`, in the order shown.
     pub cards: Vec<u64> = []
     pub list: ui.VList = rows_of(0, 0.0, ROW_H)
+    pub roll: Roll = Roll {}
     pub scrolls: Scrolls = Scrolls {}
     pub selected: Option<u64> = .None
     pub theme: ownplayer.themes.Theme = ownplayer.themes.find("")
@@ -198,6 +199,8 @@ pub struct App {
     pub naming: Option<str> = .None
     /// The time in seconds since 1970, as of the last tick.
     pub now: u64 = 0
+    /// How many seconds the clock on the wall is ahead of UTC.
+    pub zone_s: i64 = 0
     pub lists: Lists = Lists {}
     pub glance: Glance = Glance {}
     /// Ticks to go before an idle window slows down.

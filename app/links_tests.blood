@@ -1,7 +1,7 @@
 namespace ownplayer.app
 
 test "a name leads to its songs from wherever it is written" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let tags = ownplayer.track.Tags { title: "Dune", artist: "Bo feat. Ann", album: "Sands", genre: "Dub Techno", year: 1999, duration_ms: 1000 }
@@ -31,7 +31,7 @@ test "a name leads to its songs from wherever it is written" {
 priv fn by_line(a: App, mut v: ui.View<Msg>) { artist_link(a, mut v, "by", "Benjamin Hav, Ella Augusta", 380.0, 14.0, ui.FACE_REGULAR, a.theme.soft, a.theme) }
 
 test "each name in a credit opens its own artist, and the song is on both pages" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.tracks = [song("Duet", "Benjamin Hav, Ella Augusta"), song("Elm", "Benjamin Hav"), song("Aspen", "Bo feat. Zed")]

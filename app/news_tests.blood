@@ -14,7 +14,7 @@ priv fn hear_news_of(mut r: Rig, move item: ownplayer.online.news.Found) needs {
 }
 
 test "releases are out or coming, the newest and the next first, with a dot until the page was open" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.now = THEN
@@ -47,7 +47,7 @@ test "releases are out or coming, the newest and the next first, with a dot unti
 }
 
 test "nobody is asked before online look-ups were chosen, nor when news is off" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.now = THEN
@@ -70,7 +70,7 @@ test "nobody is asked before online look-ups were chosen, nor when news is off" 
 priv fn shown_titles(a: App) -> Vec<str> { [a.news.out[i].item.release.title.clone() for i in a.news.shown] }
 
 test "news can be put in another order and shows one kind alone, and the order and the list are there the next time" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.now = THEN
@@ -91,7 +91,7 @@ test "news can be put in another order and shows one kind alone, and the order a
 }
 
 test "a check asks Deezer about few artists at a time, and Check now doesn't start all over" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.now = THEN
@@ -107,7 +107,7 @@ test "a check asks Deezer about few artists at a time, and Check now doesn't sta
 }
 
 test "pointing at a release says that it opens in the browser" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.now = THEN
@@ -138,7 +138,7 @@ test "pointing at a release says that it opens in the browser" {
 }
 
 test "a computer whose clock was never set can still open the page" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.News { step: .Switch { on: true } })
@@ -151,7 +151,7 @@ test "a computer whose clock was never set can still open the page" {
 }
 
 test "while Deezer is left alone, nothing is looked at before it can be asked again" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.News { step: .Switch { on: true } })
@@ -170,7 +170,7 @@ test "while Deezer is left alone, nothing is looked at before it can be asked ag
 }
 
 test "a search on the page looks at titles and artists in both parts, and is gone the next time" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.News { step: .Switch { on: true } })
@@ -194,7 +194,7 @@ test "a search on the page looks at titles and artists in both parts, and is gon
 }
 
 test "the one that plays has its waveform, as a cover, a wide card and a line, and a click goes to that place" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Hall, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Hall, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.News { step: .Switch { on: true } })

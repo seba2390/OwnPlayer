@@ -66,7 +66,7 @@ fn App.make_ready(a: App, id: str, decode: std.sync.Channel<ownplayer.worker.Dec
 
 /// The song that follows when nobody chooses another.
 fn App.make_next_ready(a: App, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) {
-    if a.player.queue.at is .Some(i) && a.player.queue.ids.get_cloned(i + 1) is .Some(id) { a.make_ready(id, decode) }
+    if a.player.queue.at is .Some(i) && a.player.queue.ids.get_view(i + 1) is .Some(id) { a.make_ready(id, decode) }
 }
 
 /// Gives the worker its next songs: those in sight first, as they are the likeliest to be played, and then those

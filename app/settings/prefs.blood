@@ -243,7 +243,7 @@ priv fn App.clear(mut a: App, what: Doomed) needs { sql.Db, std.sys.Clock, ownpl
 }
 
 /// Puts back what the settings page changes, and nothing else.
-priv fn App.start_over(mut a: App) needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { sql.Error, ownplayer.output.Error } {
+priv fn App.start_over(mut a: App) needs { sql.Db, ownplayer.output.AudioOut, std.sys.Fs } fails { sql.Error, ownplayer.output.Error } {
     for key in [TONGUE, LAST_PAGE, CALM, MATCH, LIGHT, DARK, THEME, LYRICS, BY_WORD, SCAN, LISTEN, EVEN, LOG, UPDATES] { ownplayer.store.forget_setting(key)? }
     a.by_hand = .None
     a.open_prefs()?

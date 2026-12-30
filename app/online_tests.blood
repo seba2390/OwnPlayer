@@ -11,7 +11,7 @@ priv fn hear(mut r: Rig, move item: ownplayer.online.worker.Found) needs { sql.D
 }
 
 test "details changed by hand show everywhere, outlive a scan and a restart, and can be undone" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let id = at("Aspen")
@@ -38,7 +38,7 @@ test "details changed by hand show everywhere, outlive a scan and a restart, and
 }
 
 test "what the file adds fills the form without undoing what was typed" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let id = at("Birch")
@@ -61,7 +61,7 @@ test "what the file adds fills the form without undoing what was typed" {
 }
 
 test "finds fill only what is missing, and count as filled in" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Show { page: .Info })
@@ -80,7 +80,7 @@ test "finds fill only what is missing, and count as filled in" {
 }
 
 test "an order is given once and shown until the pass has followed it" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.online.chosen = true
@@ -104,7 +104,7 @@ test "an order is given once and shown until the pass has followed it" {
 }
 
 test "stopping closes the card at once, and a new pass waits unseen until the old one has ended" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.online.chosen = true
@@ -140,7 +140,7 @@ test "stopping closes the card at once, and a new pass waits unseen until the ol
 }
 
 test "a pass asks only for what is switched on and still missing" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.online.chosen = true
@@ -166,7 +166,7 @@ test "a pass asks only for what is switched on and still missing" {
 }
 
 test "the playing song gets its words, and an open artist a biography" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.online.chosen = true
@@ -202,7 +202,7 @@ priv fn scanned(mut r: Rig) needs { sql.Db, std.sys.Clock, ownplayer.output.Audi
 }
 
 test "nothing is looked up before the listener chose, and a new folder asks again" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.PlayRow { row: 0 })
@@ -233,7 +233,7 @@ test "nothing is looked up before the listener chose, and a new folder asks agai
 }
 
 test "look-ups that start by themselves keep the card folded, and those that were asked for open it" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.online.chosen = true
@@ -262,7 +262,7 @@ test "look-ups that start by themselves keep the card folded, and those that wer
 }
 
 test "saying not now the first time keeps everything offline" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         scanned(mut r)
@@ -276,7 +276,7 @@ test "saying not now the first time keeps everything offline" {
 }
 
 test "a second look for lyrics never makes them worse" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let id = at("Aspen")
@@ -294,7 +294,7 @@ fn song_on(album: str, name: str) -> ownplayer.track.Track {
 }
 
 test "albums whose files bring a cover aren't counted as missing one" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let _ = r.news.send(.Tracks { tracks: [song_on("One", "Elm"), song_on("Two", "Fir")], pictured: [ownplayer.track.stable_id("/m/One/Elm.flac")], done: 2, total: 2 })
@@ -304,7 +304,7 @@ test "albums whose files bring a cover aren't counted as missing one" {
 }
 
 test "each place that has lyrics can be left out" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.online.chosen = true
@@ -324,7 +324,7 @@ test "each place that has lyrics can be left out" {
 }
 
 test "a source that was busy is asked again by itself, a few times" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.online.chosen = true
@@ -348,7 +348,7 @@ test "a source that was busy is asked again by itself, a few times" {
 const LONG_PAST: u64 = 1_000_000_000
 
 test "what a site that refuses left over goes on by itself once it opens" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.online.chosen = true
@@ -387,7 +387,7 @@ test "what a site that refuses left over goes on by itself once it opens" {
 }
 
 test "a reissue's year gives way to the first one, once, and can be brought back" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.online.chosen = true
@@ -412,7 +412,7 @@ test "a reissue's year gives way to the first one, once, and can be brought back
 }
 
 test "a misspelled title is put right, unless the listener typed one or switches it off" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.online.chosen = true
@@ -433,7 +433,7 @@ test "a misspelled title is put right, unless the listener typed one or switches
 }
 
 test "first years are looked up unseen, and show when they are all there" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let _ = r.news.send(.Tracks { tracks: [song_on("Late", "Fir")], pictured: [], done: 1, total: 1 })

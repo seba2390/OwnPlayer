@@ -6,10 +6,10 @@ anything large, so we can agree on the approach.
 ## Setup
 
 Install the version of [Blood](https://github.com/anomalyco/blood) that `package.blood` pins
-(0.0.25):
+(0.0.28):
 
 ```bash
-curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.25
+curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28
 ```
 
 - **macOS 15 or later, Apple silicon:** Xcode command line tools 16.3 or later.

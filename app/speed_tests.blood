@@ -4,7 +4,7 @@
 namespace ownplayer.app
 
 test "a song asked for has its name, its length, its waveform and a pause button in the very next picture" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.hear_wave(r.app.tracks[1].id.clone(), [0.5, 1.0])?
@@ -20,7 +20,7 @@ test "a song asked for has its name, its length, its waveform and a pause button
 }
 
 test "the first click has a song made ready, and it is played before others are" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.send(.Pick { row: 0 })
@@ -38,7 +38,7 @@ test "the first click has a song made ready, and it is played before others are"
 }
 
 test "waveforms are drawn ahead for every song, a few at a time, and an unreadable one only once" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         ownplayer.store.migrate()?
         ownplayer.store.save([song("Song $i", "Ann") for i in 100..120])?
         let r = rig()?
@@ -71,7 +71,7 @@ priv fn lines(a: App, mut v: ui.View<Msg>) -> (ui.Color, ui.Color) {
 }
 
 test "a line under the pointer has its full colour in the very next picture, and none once the pointer is gone" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let w = ui.Scene.open<Msg>(64, 400.0, 300.0)
@@ -101,7 +101,7 @@ const OPEN_LIMIT: u64 = 800_000_000
 test "with 5,000 songs, every picture is there in time, and pointing takes no longer than with 50" {
     let small = 0u64
     for n in [50u64, 5_000] {
-        provide { std.sys.Clock.Live, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        provide { std.sys.Clock.Live, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
             ownplayer.store.migrate()?
             ownplayer.store.save([song("Song $i", "Ann ${i % 300}") for i in 0..n])?
             let from = std.sys.Clock.now()
@@ -140,7 +140,7 @@ test "with 5,000 songs, every picture is there in time, and pointing takes no lo
 }
 
 test "the places the measuring points at are a song and a line of the side panel, and pointing leaves nothing moving" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)

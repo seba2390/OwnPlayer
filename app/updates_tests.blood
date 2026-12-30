@@ -13,7 +13,7 @@ priv fn Rig.tell(mut r: Rig, move item: ownplayer.updates.worker.News) needs { s
 }
 
 test "a newer version is offered, can wait, and is installed when asked" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.update.look(false)
@@ -42,7 +42,7 @@ test "a newer version is offered, can wait, and is installed when asked" {
 }
 
 test "a copy that can't replace itself opens the page, and trouble is told only to who asked" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.update.look(false)

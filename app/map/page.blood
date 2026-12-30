@@ -85,7 +85,7 @@ priv fn song_card(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
             if h >= LOW_CARD { tags(a, song, room, t, mut v) }
             if a.agent.has_additions() {
                 v.row("agent_picks", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 7.0, align: .Center }) { mut v =>
-                    v.on_click(.AgentPanel)
+                    v.on_click(.Agent { step: .Panel })
                     icon(mut v, "plus", .Plus, 14.0, ownplayer.themes.ink(t.accent_text))
                     words(mut v, "label", t.tr("Added by agent"), .Fill, 13.0, ui.FACE_SEMIBOLD, t.accent_text)
                     icon(mut v, "open", .Forward, 14.0, ownplayer.themes.ink(t.accent_text))

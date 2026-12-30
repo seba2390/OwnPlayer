@@ -3,29 +3,23 @@ namespace ownplayer.app
 @derive(std.Json)
 struct Change { action: str, song: str, before: str = "" }
 
-@derive(std.Json)
-struct SavedList {
-    playlist: ListInfo
-    revision: str
-    preview: bool
-    changes: Vec<Change>
-    skipped: Vec<str>
-    duration_ms: u64
-    order: Vec<str>
-}
-
 /// Only invalidate the deleted ID. The next create can reuse it, even with identical contents.
 fn Agent.deleted(mut g: Agent, id: i64) {
     if !g.enabled { return }
     let n = (try g.reused.get(id)).ok() ?? 0
     let _ = g.reused.insert(id, n + 1)
-    if g.undo is .List { id: target, .. } && target == id { g.clear_change() }
+    g.marks.retain(|m: Marks| -> bool { m.list != id })
+    for i in 0..g.tasks.len() {
+        for k in 0..g.tasks[i].deeds.len() {
+            if g.tasks[i].deeds[k].undo is .List { id: target, .. } && target == id { g.tasks[i].deeds[k].undo = .None }
+        }
+    }
 }
 
 /// Include the contents so ordinary UI edits invalidate previously read revisions.
 fn App.revision(a: App, p: ownplayer.playlists.Playlist) -> str {
     let version = (try a.agent.reused.get(p.id)).ok() ?? 0
-    ownplayer.track.stable_id("${a.agent.generation}/$version/${p.id}/${std.json.encode(p.name)}/${std.json.encode(p.songs)}/${std.json.encode(p.smart)}")
+    short_id(ownplayer.track.stable_id("${a.agent.generation}/$version/${p.id}/${std.json.encode(p.name)}/${std.json.encode(p.songs)}/${std.json.encode(p.smart)}"))
 }
 
 /// Playlist dialogs act on the current page. Never change their target underneath the listener.
@@ -55,23 +49,20 @@ fn App.write_playlist(mut a: App, q: Request) -> Result<AgentReply, str> needs {
     }
     if q.name is .Some(name) { p.name = name.trim().clone() }
     if p.name.is_empty() || p.name.char_count() > ownplayer.playlists.MAX_NAME { return .Err("Use a name of 1 to 48 characters") }
-    let skipped: Vec<str> = []
-    let changes: Vec<Change> = []
+    let skipped = 0u64
     let touched: Set<str> = Set.new()
     for c in requested {
         if c.action == "add" {
             if a.place_of(c.song) is .None { return .Err("Unknown song") }
-            if p.songs.contains(c.song) { skipped.push(c.song.clone()); continue }
+            if p.songs.contains(c.song) { skipped += 1; continue }
         } else if !creating && (c.action == "remove" || c.action == "move") {
             if !p.songs.contains(c.song) { return .Err("Song is not in this playlist") }
             p.songs.retain(|id: str| -> bool { id != c.song })
             if c.action == "remove" {
-                changes.push(c.clone())
                 let _ = touched.remove(c.song)
                 continue
             }
         } else { return .Err("Invalid action") }
-        changes.push(c.clone())
         let _ = touched.insert(c.song.clone())
         if c.before.is_empty() { p.songs.push(c.song.clone()) } else {
             let placed = false
@@ -84,24 +75,33 @@ fn App.write_playlist(mut a: App, q: Request) -> Result<AgentReply, str> needs {
             if !placed { return .Err("Invalid insertion point") }
         }
     }
-    let duration = 0u64
-    for id in p.songs { if a.place_of(id) is .Some(i) { duration = duration.saturating_add(a.tracks[i].duration_ms) } }
-    let reply = SavedList { playlist: list_info(p), revision: a.revision(p), preview: q.preview, changes, skipped, duration_ms: duration, order: p.songs.clone() }
+    let revision = a.revision(p)
+    let id = "${p.id}"
     let unchanged = !creating && p == a.lists.all[at]
+    let text = a.saved_text(p, q, unchanged, skipped)
+    let deed = Deed { event: if unchanged && !q.preview { "No changes" } else { activity(q) }, ..a.about_list(p) }
     if !q.preview && !unchanged {
         ownplayer.playlists.save_list(p, if creating { ownplayer.playlists.Save.Create } else { ownplayer.playlists.Save.Update })?
         let before = if creating { Option<ownplayer.playlists.Playlist>.None } else { Option<ownplayer.playlists.Playlist>.Some(a.lists.all[at].clone()) }
-        // Mark only net additions. Moving a song or removing and reinserting it is not an addition.
-        let added: Set<str> = Set.new()
-        for song in touched.items_view() {
-            if before is .Some(old) && old.songs.contains(song) { continue }
-            let _ = added.insert(song.clone())
+        // Moving a song, or removing and adding it again, is neither.
+        let old: Vec<str> = if before is .Some(o) { o.songs.clone() } else { [] }
+        let (came, went) = (beyond(p.songs, old), beyond(old, p.songs))
+        deed.added = came.len()
+        deed.removed = went.len()
+        if !creating && !(came.is_empty() && went.is_empty()) {
+            let places: Vec<u64> = []
+            for id in if came.is_empty() { went } else { came } { if a.place_of(id) is .Some(i) { places.push(i) } }
+            let changed = a.about(places, came.len() + went.len())
+            deed.songs = changed.songs.clone()
+            deed.total = std.num.max(came.len(), if came.is_empty() { went.len() } else { 0 })
         }
-        a.agent.saved(.List { id: p.id, revision: reply.revision.clone(), before, added }, move touched)
+        a.agent.mark(p.id, before, p.songs, a.at.page is .Playlist && a.at.open == id)
+        a.agent.light(move touched)
+        deed.undo = .List { id: p.id, revision: revision, before, after: p.clone() }
         if creating { a.lists.all.push(p) } else { a.lists.all[at] = p }
         a.glance.stale = true
-        if a.can_follow_agent() { a.enter(.Playlist, reply.playlist.id) }
-        else if a.at.page is .Playlist && a.at.open == reply.playlist.id { a.filter() }
+        if a.can_follow_agent() { a.enter(.Playlist, id) }
+        else if a.at.page is .Playlist && a.at.open == id { a.filter() }
     }
-    .Ok(AgentReply { text: std.json.encode(reply), event: if unchanged && !q.preview { "No changes" } else { activity(q) } })
+    .Ok(AgentReply { text, deed: .Some(deed) })
 }

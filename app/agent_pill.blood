@@ -1,0 +1,184 @@
+/// The pill at the top of the window while the agent works. It opens into the steps of the task.
+namespace ownplayer.app
+
+const PILL_H: f32 = 34.0
+const STEPS_W: f32 = 468.0
+/// The steps that fit in the opened pill, the latest.
+const STEPS_SHOWN: u64 = 4
+const STEP_H: f32 = 46.0
+/// Between the pill and the one for downloads.
+const PILL_GAP: f32 = 10.0
+const PILL_TEXT: f32 = 300.0
+/// Light goes through the pill's text for this long after a request. An agent that thinks longer costs no pictures.
+const SWEEPS_MS: u64 = 10_000
+
+/// Which task the pill tells about, where it has a place.
+fn App.pill_task(a: App) -> Option<u64> { if a.is_opening() || a.at.page is .Player { .None } else { a.agent.told() } }
+
+fn App.agent_shimmers(a: App) -> bool { a.agent.enabled && a.agent.quiet < SWEEPS_MS && a.agent.live() is .Some(_) && a.pill_task() is .Some(_) }
+
+priv fn App.pill_says(a: App, i: u64) -> str { let k: view AgentTask = a.agent.tasks[i]; if k.ended is .None { k.now(a.theme) } else { k.outcome(a.theme) } }
+
+/// How wide the folded pill is, or 0 while there is none.
+fn App.pill_w(a: App, mut v: ui.View<Msg>) -> f32 {
+    let .Some(i) = a.pill_task() else { return 0.0 }
+    if a.agent.steps { return 0.0 }
+    std.num.min(std.f32.ceil(v.measure_text(a.pill_says(i), face(13.0, ui.FACE_SEMIBOLD))) + 2.0, PILL_TEXT) + 78.0
+}
+
+/// Glass over the page, for what the agent shows.
+fn glass(t: ownplayer.themes.Theme, radius: f32, thick: bool) -> ui.Style {
+    let mac = std.os.target() is .MacOs
+    let ink = if mac { if thick { 0.74f32 } else { STRIP_INK } } else if thick { 1.0 } else { 0.95 }
+    ui.Style {
+        overlay: true, radius, bg: .Some(ownplayer.themes.ink(t.bar).with_alpha(ink)), frost: 1.0
+        border_w: 1.0, border: .Some(ownplayer.themes.ink(t.line).with_alpha(0.8)), shadow_blur: 22.0, shadow_dy: 6.0, shadow_alpha: 0.16
+    }
+}
+
+fn agent_pill(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let .Some(i) = a.pill_task() else { a.agent.held.set(false); return }
+    let k: view AgentTask = a.agent.tasks[i]
+    a.agent.held.set(v.hover_within(v.scope_id().child("agent").child(if a.agent.steps { "steps" } else { "pill" })))
+    let right = if a.agent.expanded { SIDE_PANEL_W } else { 0.0 }
+    let under_card = a.has_strip() && !a.online.folded
+    let top = if under_card { STRIP_OFF + STRIP_H + FOLD_H / 2.0 + 8.0 } else if a.agent.steps { if corner_w() > 0.0 { 30.0 } else { STRIP_OFF } } else { head_h() - PILL_H - 4.0 }
+    // It stands beside the one for downloads, both together in the middle.
+    let beside = if a.has_strip() && a.online.folded && !a.agent.steps { a.unfold_w(mut v) + PILL_GAP } else { 0.0 }
+    v.col("agent", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets { left: SIDE_W, top, right: right + beside, bottom: 0.0 } }) { mut v =>
+        if a.agent.steps { steps(a, k, std.num.min(STEPS_W, a.w - SIDE_W - right - 24.0), t, mut v) } else { folded_pill(a, i, t, mut v) }
+        v.on_input(|move _ev: ui.InputEvent| -> ui.Reply<Msg> { .Pass })
+    }
+}
+
+priv fn folded_pill(a: App, i: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let k: view AgentTask = a.agent.tasks[i]
+    let said = a.pill_says(i)
+    let look = glass(t, PILL_H / 2.0, false)
+    let g = lit(mut v, "pill")
+    let st = v.style(ui.Style {
+        border: .Some(ui.Color.mix_srgb(ownplayer.themes.ink(t.line), ownplayer.themes.ink(t.accent), 0.6 * g)), fade_enter: true, fade_exit: true, enter_dy: if t.calm { 0.0 } else { -14.0 }, ..look
+    })
+    v.stack("pill", ui.Box { w: .Fixed { pt: a.pill_w(mut v) }, h: .Fixed { pt: PILL_H }, style: st }) { mut v =>
+        let clear = v.style(ui.Style { corners: .Circle, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: unseen() })
+        v.button_box("press", "${t.tr("Show what the agent does")}. $said", .Fill, .Fill, clear, .Agent { step: .Steps { on: true } })
+        v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center, pad: ui.Insets { left: 5.0, top: 0.0, right: 13.0, bottom: 0.0 } }) { mut v =>
+            v.decorative()
+            agent_sign(mut v, "mark", k.ended is .None, 24.0, t)
+            if a.agent_shimmers() { shimmer(mut v, "said", said, 13.0, ui.FACE_SEMIBOLD, t) } else { words(mut v, "said", said, .Fill, 13.0, ui.FACE_SEMIBOLD, t.text) }
+            icon(mut v, "arrow", .Down, 13.0, ownplayer.themes.ink(t.soft))
+        }
+    }
+}
+
+/// The agent's sign in a ring that turns while it works, or a tick once it is done.
+fn agent_sign(mut v: ui.View<Msg>, key: str, busy: bool, size: f32, t: ownplayer.themes.Theme) {
+    v.stack(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
+        v.decorative()
+        if busy { spinner(mut v, "ring", size, t) } else {
+            let st = v.style(ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.accent)) })
+            v.rect("disc", ui.Box { w: .Fill, h: .Fill, style: st })
+        }
+        centered_icon(mut v, if busy { .Sparkle } else { .Check }, size * 0.52, if busy { t.accent_text } else { t.on_accent })
+    }
+}
+
+/// "18 seconds" or "3 minutes".
+priv fn lasting(t: ownplayer.themes.Theme, s: u64) -> str { if s < 60 { t.count(std.num.max(s, 1), "second") } else { t.span(s * 1000) } }
+
+/// The pill opened: the task, its latest steps, and what can be done about them.
+priv fn steps(a: App, k: AgentTask, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let look = glass(t, 22.0, true)
+    let st = v.style(ui.Style { pad: ui.Insets { left: 18.0, top: 16.0, right: 18.0, bottom: 16.0 }, fade_enter: true, fade_exit: true, enter_dy: if t.calm { 0.0 } else { -20.0 }, ..look })
+    let busy = k.ended is .None
+    v.col("steps", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0, style: st }) { mut v =>
+        if a.lists.popup is .None { v.key(.Escape, ui.Mods {}, .Agent { step: .Steps { on: false } }) }
+        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 14.0, align: .Center }) { mut v =>
+            agent_sign(mut v, "mark", busy, 36.0, t)
+            v.col("task", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                words(mut v, "name", k.name(t), .Fill, 16.0, ui.FACE_BOLD, t.text)
+                words(mut v, "time", if busy { t.put("Working for {1}", [lasting(t, a.now.saturating_sub(k.began))]) } else { t.put("Done in {1}", [lasting(t, (k.ended ?? 0).saturating_sub(k.began))]) }, .Fill, 13.0, ui.FACE_REGULAR, t.soft)
+            }
+            round_button(mut v, "fold", t.tr("Collapse"), .Up, t, .Agent { step: .Steps { on: false } })
+        }
+        v.spacer("s0", .Fill, .Fixed { pt: 8.0 })
+        let line = v.style(ui.Style { bg: .Some(ownplayer.themes.ink(t.line).with_alpha(0.8)) })
+        v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+        v.spacer("s1", .Fill, .Fixed { pt: 4.0 })
+        let from = k.deeds.len().saturating_sub(STEPS_SHOWN)
+        for i in from..k.deeds.len() {
+            let d: view Deed = k.deeds[i]
+            v.row_ix(d.id, ui.Box { w: .Fill, h: .Fixed { pt: STEP_H }, gap: 13.0, align: .Center }) { mut v =>
+                deed_icon(mut v, "icon", d, 32.0, t)
+                deed_words(d, t, mut v)
+                covers(a, d, 3, 32.0, true, t, mut v)
+            }
+        }
+        if busy {
+            v.row("now", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 13.0, align: .Center }) { mut v =>
+                v.row("turning", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v => spinner(mut v, "busy", 20.0, t) }
+                let said = if k.status.is_empty() { t.tr("Working") } else { k.status.clone() }
+                if a.agent_shimmers() { shimmer(mut v, "said", said, 14.0, ui.FACE_MEDIUM, t) } else { words(mut v, "said", said, .Fill, 14.0, ui.FACE_MEDIUM, t.soft) }
+            }
+        }
+        v.spacer("s2", .Fill, .Fixed { pt: 6.0 })
+        v.row("actions", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
+            if k.undoable() > 0 { pill(mut v, "undo", if k.undoable() > 1 { t.tr("Undo all") } else { t.tr("Undo") }, .Some(.Restore), false, 36.0, t, .Agent { step: .UndoTask { task: k.id } }) }
+            pill(mut v, "all", t.tr("All activity"), .Some(.Panel), false, 36.0, t, .Agent { step: .Panel })
+        }
+    }
+}
+
+fn deed_words(d: Deed, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+        words(mut v, "title", d.title(t), .Fill, 14.0, ui.FACE_SEMIBOLD, if d.undone { t.soft } else { t.text })
+        if !d.detail.is_empty() { words(mut v, "detail", d.detail, .Fill, 12.5, ui.FACE_REGULAR, t.soft) }
+    }
+}
+
+fn deed_mark(d: Deed) -> Icon {
+    if d.undone { return .Restore }
+    if d.undo is .List { before: .Some(_), .. } && d.added == 0 && d.removed > 0 { return .Minus }
+    match d.event {
+        "Created playlist" | "Edited playlist" | "Previewed playlist" | "Previewed changes" => .AddToList
+        "Searched library" | "Checked duplicates" => .Search
+        "Read playlist" | "Browsed playlists" => .Lines
+        "Read song details" | "Browsed songs" => .Note
+        "Explored sound map" | "Preparing sound map" => .Map
+        "Added to favorites" => .HeartFull
+        "Removed from favorites" => .Heart
+        "Edited song details" => .Pencil
+        "Started playing" => .Play
+        "Changed playback" | "Checked playback" => .Headphones
+        "Request declined" => .Shield
+        "No changes" => .Check
+        _ => .Sparkle
+    }
+}
+
+/// What kind of thing was done, in a circle. Changes stand out from looks.
+fn deed_icon(mut v: ui.View<Msg>, key: str, d: Deed, size: f32, t: ownplayer.themes.Theme) {
+    let changed = d.can_undo()
+    let st = v.style(ui.Style { corners: .Circle, bg: .Some(ui.Color.over_srgb(ownplayer.themes.ink(t.bar), ownplayer.themes.ink(if changed { t.accent } else { t.text }), if changed { 0.2 } else { 0.1 })) })
+    v.stack(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: st }) { mut v =>
+        v.decorative()
+        centered_icon(mut v, deed_mark(d), size * 0.5, if changed { t.accent_text } else { t.soft })
+    }
+}
+
+/// The covers of the first songs that a deed is about, up to `most`, over each other or side by side.
+fn covers(a: App, d: Deed, most: u64, size: f32, piled: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let songs: Vec<u64> = []
+    for id in d.songs { if songs.len() < most && a.place_of(id) is .Some(i) { songs.push(i) } }
+    if songs.is_empty() { return }
+    let step = if piled { size * 0.66 } else { size + 6.0 }
+    v.stack("covers", ui.Box { w: .Fixed { pt: size + step * (songs.len() - 1).to_f32() }, h: .Fixed { pt: size } }) { mut v =>
+        v.decorative()
+        for i in 0..songs.len() {
+            v.row_ix(i, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: step * i.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let dim = v.style(ui.Style { opacity: if d.undone { 0.45 } else { 1.0 }, radius: 7.0, border_w: if piled { 1.5 } else { 0.0 }, border: .Some(ownplayer.themes.ink(t.bar)) })
+                v.stack("frame", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: dim }) { mut v => cover(mut v, "cover", a, songs[i], size, 7.0) }
+            }
+        }
+    }
+}

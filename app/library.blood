@@ -65,6 +65,7 @@ fn App.filter(mut a: App) {
     a.shown = rows
     a.places = places
     a.cards = cards
+    a.ghosts = a.find_ghosts()
     a.list = rows_of(a.rows(), a.list_h(), a.row_h())
     let _ = a.list.scroll_to(keep)
     if a.selected is .Some(r) && r >= a.count() { a.selected = .None }

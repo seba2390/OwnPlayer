@@ -4,8 +4,36 @@ fn Rig.ask(mut r: Rig, line: str) -> str needs { sql.Db, std.sys.Clock, ownplaye
     r.app.agent_request(line, r.decode, r.scan, r.news)
 }
 
+/// Every deed, the first one first.
+fn Agent.deeds(g: Agent) -> Vec<Deed> {
+    let out: Vec<Deed> = []
+    for k in g.tasks { for d in k.deeds { out.push(d.clone()) } }
+    out
+}
+
+/// Takes back the last change that can be.
+fn App.undo_last(mut a: App) -> bool needs { sql.Db } fails { sql.Error } {
+    let last: Option<u64> = .None
+    for d in a.agent.deeds() { if d.can_undo() { last = .Some(d.id) } }
+    if last is .Some(id) { a.undo_deed(id)? } else { false }
+}
+
+/// Asks for these changes to the first playlist.
+fn edit_first(a: App, changes: Vec<Change>) -> str {
+    std.json.encode(Request { tool: "edit_playlist", id: "${a.lists.all[0].id}", revision: a.revision(a.lists.all[0]), changes: changes.clone() })
+}
+
+/// The second and third song go, and the fourth and fifth come.
+fn swap(ids: [str]) -> Vec<Change> {
+    let out: Vec<Change> = []
+    for i in 1..5 { out.push(Change { action: if i < 3 { "remove" } else { "add" }, song: ids[i].clone() }) }
+    out
+}
+
+fn Agent.doing(g: Agent) -> str { if g.live() is .Some(i) { g.tasks[i].label.clone() } else { "" } }
+
 test "agent reads are opt in, paged, and hide file paths" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let line = "{\"tool\":\"list_songs\",\"limit\":1}"
@@ -13,15 +41,18 @@ test "agent reads are opt in, paged, and hide file paths" {
         r.app.agent.enabled = true
         let response = r.ask(line)
         assert !response.contains("/m/")
-        let page = std.json.decode<PageResult>(response)?
-        assert page.songs.len() == 1 && page.next_offset == .Some(1)
+        let id = r.app.tracks[0].id[0..8].clone()
+        assert std.json.decode<AgentText>(response)?.text == "$id | Aspen | Bo\nMore: use offset 1"
+        let song = r.ask("{\"tool\":\"get_song\",\"id\":\"$id\"}")
+        assert song.contains("Length: 0:01") && !song.contains("Year") && !song.contains("Album")
+        assert r.ask("{\"tool\":\"list_playlists\"}").contains("Nothing found")
         assert r.ask("{}").contains("Malformed")
         assert r.ask("{\"tool\":\"get_song\",\"id\":\"missing\"}").contains("Unknown song")
     } }
 }
 
 test "agent playlist writes are gated, previewable, atomic and revision checked" {
-    provide { std.sys.Clock.Fixed, Deaf, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, Deaf, std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         let x = r.app.tracks[0].id.clone()
@@ -49,7 +80,7 @@ test "agent playlist writes are gated, previewable, atomic and revision checked"
 }
 
 test "agent controls respect app permissions, validation and playback state" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent.enabled = true
@@ -57,86 +88,99 @@ test "agent controls respect app permissions, validation and playback state" {
         let fav = "{\"tool\":\"set_favorite\",\"id\":\"$id\",\"favorite\":true}"
         assert r.ask(fav).contains("allow-library")
         r.app.agent.library = true
-        assert r.ask(fav).contains("\"favorite\":true")
-        assert r.ask(fav).contains("\"favorite\":true")
+        assert r.ask(fav).contains("Favorite: yes")
+        assert r.ask(fav).contains("Favorite: yes")
         assert r.ask("{\"tool\":\"edit_metadata\",\"id\":\"$id\",\"field\":\"year\",\"value\":\"foo\"}").contains("Invalid")
         assert r.ask("{\"tool\":\"edit_metadata\",\"id\":\"$id\",\"field\":\"title\",\"value\":\"Pine\"}").contains("Pine")
         let play = "{\"tool\":\"playback\",\"action\":\"play\",\"id\":\"$id\"}"
         assert r.ask(play).contains("allow-playback")
         r.app.agent.playback = true
-        let _ = r.ask(play)
+        assert r.ask(play).contains("Starting: Pine by Bo")
         assert r.decode_next() == "Aspen.flac"
         assert r.ask("{\"tool\":\"playback\",\"action\":\"volume\",\"amount\":101}").contains("100")
     } }
 }
 
 test "agent panel follows saved lists and undo refuses newer edits" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true, library: true }
-        r.send(.AgentPanel)
-        r.send(.AgentMode { mode: .Follow })
+        r.send(.Agent { step: .Panel })
+        r.send(.Agent { step: .Mode { mode: .Follow } })
         assert r.app.agent.expanded && r.app.agent.mode == .Follow
         let _ = r.ask("{\"tool\":\"begin_task\",\"label\":\"Building\"}")
-        assert r.app.agent.task == "Building"
-        r.app.agent.tick(TASK_IDLE_MS - 1)
+        assert r.app.agent.doing() == "Building"
+        r.app.agent.tick(TASK_IDLE_MS - 1, 0)
         let _ = r.ask(r#"{"tool":"list_playlists"}"#)
-        r.app.agent.tick(1)
-        assert r.app.agent.task == "Building"
+        r.app.agent.tick(1, 0)
+        assert r.app.agent.doing() == "Building"
         let make = "{\"tool\":\"create_playlist\",\"name\":\"Test\"}"
         let _ = r.ask(make)
         assert r.app.at.page is .Playlist
-        r.send(.AgentUndo)
+        r.send(.Agent { step: .Undo { deed: r.app.agent.deeds()[1].id } })
         assert r.app.lists.all.is_empty() && ownplayer.playlists.load()?.is_empty()
         let _ = r.ask(make)
         r.app.lists.all[0].name = "Changed"
-        assert !r.app.undo_agent()?
+        assert !r.app.undo_last()?
         let id = r.app.tracks[0].id.clone()
         let _ = r.ask("{\"tool\":\"set_favorite\",\"id\":\"$id\",\"favorite\":true}")
-        assert r.app.undo_agent()? && !r.app.tracks[0].favorite
+        assert r.app.undo_last()? && !r.app.tracks[0].favorite
         let _ = r.ask("{\"tool\":\"edit_metadata\",\"id\":\"$id\",\"field\":\"title\",\"value\":\"Pine\"}")
-        assert r.app.undo_agent()? && r.app.tracks[0].title == "Aspen"
+        assert r.app.undo_last()? && r.app.tracks[0].title == "Aspen"
         let _ = r.ask("{\"tool\":\"end_task\"}")
-        assert r.app.agent.task.is_empty() && r.app.agent.history.len() == 4
+        assert r.app.agent.live() is .None && r.app.agent.tasks.len() == 1 && r.app.agent.tasks[0].deeds.len() == 5
     } }
 }
 
-test "the expanded agent panel fits the smallest window in both languages" {
-    provide { std.sys.Clock.Fixed, Deaf, sql.sqlite.Memory } {
+test "the agent's panel, its button and the opened pill fit the smallest window in both languages" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.w = 960.0
         r.app.h = 620.0
-        r.app.agent = Agent { enabled: true, expanded: true, task: "A playlist for a rainy day", undo: .Heart { id: "x", on: true } }
-        for _ in 0..4 { r.app.agent.note("Created playlist") }
+        r.app.theme.calm = true
+        r.app.agent = Agent { enabled: true, playlists: true, library: true }
+        let _ = r.ask(r#"{"tool":"begin_task","label":"A playlist for a rainy day"}"#)
+        let ids: Vec<str> = [t.id.clone() for t in r.app.tracks]
+        let _ = r.ask(r#"{"tool":"list_songs"}"#)
+        let _ = r.ask(std.json.encode(Request { tool: "set_favorite", id: ids[0].clone(), favorite: .Some(true) }))
+        let _ = r.ask(std.json.encode(Request { tool: "create_playlist", name: .Some("Rain"), songs: ids }))
         for tongue in ownplayer.words.TONGUES {
             r.app.theme.tongue = tongue
-            let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
-            let shell = ui.FakeShell {}
-            let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
-            let side = ui.key("root").child("window").child("main").child("side")
-            let panel = w.rect_of(side.child("agent")) ?? ui.Rect.zero()
-            let key = ui.key("root").child("activity").child("edge").child("drawer")
-            let drawer = w.rect_of(key) ?? ui.Rect.zero()
-            let undo = w.rect_of(key.child("change").child("action").child("undo")) ?? ui.Rect.zero()
-            let modes = w.rect_of(key.child("modes").child("Silent")) ?? ui.Rect.zero()
-            let last = w.rect_of(key.child("grants").child("playback")) ?? ui.Rect.zero()
-            let history = w.rect_of(key.child("history")) ?? ui.Rect.zero()
-            let foot = w.rect_of(side.child("foot")) ?? ui.Rect.zero()
-            assert panel.h > 0.0 && panel.y > 0.0 && panel.y + panel.h <= foot.y
-            assert drawer.w > 0.0 && drawer.x + drawer.w == r.app.w
-            assert drawer.y + drawer.h <= r.app.h - BAR_H
-            assert undo.w > 0.0 && undo.x + undo.w <= drawer.x + drawer.w
-            assert modes.w > 0.0 && modes.x + modes.w <= drawer.x + drawer.w
-            assert history.h > 0.0 && history.y >= undo.y + undo.h
-            assert last.h > 0.0 && last.y + last.h <= drawer.y + drawer.h
+            for step in ["steps", "panel"] {
+                r.app.agent.steps = step == "steps"
+                r.app.agent.expanded = step == "panel"
+                let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
+                let shell = ui.FakeShell {}
+                let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+                let tab = w.rect_of(ui.key("root").child("agent_tab").child("tab")) ?? ui.Rect.zero()
+                assert tab.w == TAB_W && tab.y >= head_h()
+                if step == "steps" {
+                    let key = ui.key("root").child("agent").child("steps")
+                    let card = w.rect_of(key) ?? ui.Rect.zero()
+                    let actions = key.child("actions")
+                    let (undo, all) = (w.rect_of(actions.child("undo")) ?? ui.Rect.zero(), w.rect_of(actions.child("all")) ?? ui.Rect.zero())
+                    assert card.w > 0.0 && card.x >= SIDE_W && card.x + card.w <= r.app.w && card.y + card.h <= r.app.h - BAR_H
+                    // The two buttons stand in the middle of the card.
+                    assert undo.w > 0.0 && all.x >= undo.x + undo.w && std.f32.abs((undo.x + all.x + all.w) / 2.0 - (card.x + card.w / 2.0)) < 1.0
+                    continue
+                }
+                let key = ui.key("root").child("activity").child("panel")
+                let panel = w.rect_of(key) ?? ui.Rect.zero()
+                assert panel.w == SIDE_PANEL_W && panel.x + panel.w == r.app.w && panel.y + panel.h <= r.app.h - BAR_H
+                assert tab.x + tab.w <= panel.x + 2.0
+                let modes = w.rect_of(key.child("modes").child("Silent")) ?? ui.Rect.zero()
+                let last = w.rect_of(key.child("grants").child("library")) ?? ui.Rect.zero()
+                assert modes.w > 0.0 && modes.x + modes.w <= panel.x + panel.w
+                assert last.h > 0.0 && last.x + last.w <= panel.x + panel.w && last.y + last.h <= panel.y + panel.h
+            }
         }
-    }
+    } }
 }
 
 test "agent follow keeps a playlist confirmation on its original target" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true, mode: .Follow }
@@ -147,13 +191,13 @@ test "agent follow keeps a playlist confirmation on its original target" {
         r.send(.List { step: .Delete })
         let lists = ownplayer.playlists.load()?
         assert lists.len() == 1 && lists[0].name == "Second"
-        assert r.app.undo_agent()?
+        assert r.app.undo_last()?
         assert ownplayer.playlists.load()?.is_empty()
     } }
 }
 
 test "agent no-op writes keep the last real undo and reads do not refresh highlights" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true, library: true }
@@ -161,8 +205,8 @@ test "agent no-op writes keep the last real undo and reads do not refresh highli
         let _ = r.ask(std.json.encode(Request { tool: "create_playlist", name: .Some("Rain"), changes: [Change { action: "add", song: id.clone() }] }))
         let revision = r.app.revision(r.app.lists.all[0])
         let _ = r.ask(std.json.encode(Request { tool: "edit_playlist", id: "1", revision, changes: [Change { action: "add", song: id.clone() }] }))
-        assert r.app.agent.history[1] == "No changes"
-        assert r.app.undo_agent()? && r.app.lists.all.is_empty()
+        assert r.app.agent.deeds()[1].event == "No changes"
+        assert r.app.undo_last()? && r.app.lists.all.is_empty()
         let edit = std.json.encode(Request { tool: "edit_metadata", id: id.clone(), field: "title", value: .Some("Pine") })
         assert r.ask(edit).contains("Pine")
         for _ in 0..AGENT_MS / 16 + 1 {
@@ -171,12 +215,12 @@ test "agent no-op writes keep the last real undo and reads do not refresh highli
         }
         assert r.app.agent.touched.is_empty()
         assert r.ask(edit).contains("Pine")
-        assert r.app.undo_agent()? && r.app.tracks[0].title == "Aspen"
+        assert r.app.undo_last()? && r.app.tracks[0].title == "Aspen"
     } }
 }
 
 test "agent pause cancels a pending start and missing volume leaves the level alone" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playback: true }
@@ -195,82 +239,259 @@ test "agent pause cancels a pending start and missing volume leaves the level al
 }
 
 test "agent revisions reject a recreated playlist and task labels stay on one line" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true, mode: .Follow }
         let make = r#"{"tool":"create_playlist","name":"Rain"}"#
-        let first = std.json.decode<SavedList>(r.ask(make))?
+        let _ = r.ask(make)
+        let first = r.app.lists.all[0].clone()
+        let read = r.app.revision(first)
         r.send(.List { step: .AskDelete })
         r.send(.List { step: .Delete })
-        assert r.app.agent.undo is .None
-        let next = std.json.decode<SavedList>(r.ask(make))?
-        assert first.playlist.id == next.playlist.id && first.revision != next.revision
-        let old = Request { tool: "edit_playlist", id: first.playlist.id, revision: first.revision, name: .Some("Old") }
+        assert !r.app.undo_last()? && r.app.agent.marks.is_empty()
+        let _ = r.ask(make)
+        assert r.app.lists.all[0].id == first.id && r.app.revision(r.app.lists.all[0]) != read
+        let old = Request { tool: "edit_playlist", id: "${first.id}", revision: read, name: .Some("Old") }
         assert r.app.write_playlist(old)? is .Err(_)
         let _ = r.ask(r#"{"tool":"begin_task","label":"  Mix\tfor\nSunday\u202e "}"#)
-        assert r.app.agent.task == "Mix for Sunday"
+        assert r.app.agent.doing() == "Mix for Sunday"
     } }
 }
 
-test "agent playlist feedback marks only new songs and respects silent mode and local changes" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+test "marks show on the first visit after a change and never on the second" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
-        r.app.agent = Agent { enabled: true, playlists: true, mode: .Follow }
-        let x = r.app.tracks[0].id.clone()
-        let y = r.app.tracks[1].id.clone()
-        let make = Request { tool: "create_playlist", name: .Some("Weekend"), changes: [Change { action: "add", song: x.clone() }] }
-        let p = std.json.decode<SavedList>(r.ask(std.json.encode(make)))?
-        let change = Request { tool: "edit_playlist", id: p.playlist.id, revision: p.revision, changes: [
-            Change { action: "add", song: y.clone() }, Change { action: "move", song: x.clone() }
-        ] }
-        assert r.app.write_playlist(change)? is .Ok(_)
-        assert r.app.agent_playlist() && r.app.agent.added(y) && !r.app.agent.added(x)
+        r.app.agent = Agent { enabled: true, playlists: true }
+        let ids: Vec<str> = [t.id.clone() for t in r.app.tracks]
+        let (x, y, z) = (ids[0].clone(), ids[1].clone(), ids[2].clone())
+        let id = ownplayer.playlists.create("Weekend")?
+        let mine = ownplayer.playlists.Playlist { id, name: "Weekend", songs: [x.clone(), y.clone()] }
+        ownplayer.playlists.set_songs(mine)?
+        r.app.lists.all.push(mine)
+        let _ = r.ask(edit_first(r.app, [Change { action: "add", song: z.clone() }, Change { action: "remove", song: x.clone() }, Change { action: "move", song: y.clone() }]))
+        assert r.app.lists.all[0].songs == [z.clone(), y.clone()]
+        // Nothing shows before the listener goes there.
+        assert r.app.marks() is .None && r.app.agent.added(z) && !r.app.agent.added(y)
+        r.send(.Open { page: .Playlist, key: "$id" })
+        assert r.app.is_new(z) && !r.app.is_new(y) && r.app.ghosts.len() == 1 && r.app.ghosts[0].line == 0 && r.app.rows() == 3
+        // What was taken out isn't played or counted.
+        assert r.app.count() == 2 && r.app.line_of(0) == 1 && r.app.line_of(1) == 2
         for t in ownplayer.themes.THEMES {
             r.app.theme = t.clone()
             let w = ui.Scene.open<Msg>(64, r.app.w, r.app.h)
             let shell = ui.FakeShell {}
             let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
-            let table = ui.key("root").child("window").child("main").child("content").child("under").child("page").child("body").child("table")
-            let summary = w.rect_of(table.child("agent_summary")) ?? ui.Rect.zero()
-            let rows = w.rect_of(table.child("songs")) ?? ui.Rect.zero()
-            assert summary.h == COLUMNS_H && rows.h > 0.0 && rows.y >= summary.y + summary.h
+            let songs = ui.key("root").child("window").child("main").child("content").child("under").child("page").child("body").child("table").child("songs")
+            let ghost = w.rect_of(songs.child("ghost_$x")) ?? ui.Rect.zero()
+            let first = w.rect_of(songs.index(0)) ?? ui.Rect.zero()
+            assert ghost.h == ROW_H && first.y == ghost.y + ghost.h
+            assert w.rect_of(songs.index(0).child("tools").child("take_out")) is .Some(_) && w.rect_of(songs.index(1).child("tools").child("take_out")) is .None
+            assert w.rect_of(ui.key("root").child("agent_bar").child("bar")) is .Some(_)
         }
-        r.send(.AgentMode { mode: .Silent })
-        assert !r.app.agent_playlist() && !r.app.agent.added(y)
-        r.send(.AgentMode { mode: .Ambient })
-        assert r.app.agent_playlist() && r.app.agent.added(y)
+        // The bar goes away by itself, and the marks stay until the page is left.
+        r.app.tend_marks(BAR_MS)
+        assert r.app.marks() is .Some(i) && r.app.agent.marks[i].left_ms == 0
+        r.send(.Show { page: .Home })
+        r.send(.Open { page: .Playlist, key: "$id" })
+        assert r.app.marks() is .None && r.app.ghosts.is_empty() && !r.app.is_new(z) && r.app.rows() == 2
+        // A new change shows once more, right away on the open page, but not in silent mode.
+        let _ = r.ask(edit_first(r.app, [Change { action: "add", song: x.clone() }]))
+        assert r.app.is_new(x) && !r.app.is_new(z)
+        r.send(.Agent { step: .Mode { mode: .Silent } })
+        assert !r.app.is_new(x) && !r.app.agent.added(x)
+        r.send(.Agent { step: .Mode { mode: .Ambient } })
+        r.send(.Agent { step: .Keep })
+        assert r.app.marks() is .None && r.app.lists.all[0].songs == [z, y, x]
+    } }
+}
+
+test "one song at a time can be taken out or put back, and Undo does the rest" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.agent = Agent { enabled: true, playlists: true }
+        ownplayer.store.save([song("Song $i", "Ann") for i in 0..4])?
+        r.app.tracks = ownplayer.store.tracks()?
+        r.app.arrange()
+        let ids: Vec<str> = [t.id.clone() for t in r.app.tracks]
+        let old: Vec<str> = [ids[0].clone(), ids[1].clone(), ids[2].clone()]
+        let id = ownplayer.playlists.create("Weekend")?
+        let mine = ownplayer.playlists.Playlist { id, name: "Weekend", songs: old.clone() }
+        ownplayer.playlists.set_songs(mine)?
+        r.app.lists.all.push(mine)
+        r.send(.Open { page: .Playlist, key: "$id" })
+        let _ = r.ask(edit_first(r.app, swap(ids)))
+        // Two that stood after each other are shown that way.
+        assert [g.line for g in r.app.ghosts] == [1, 2]
+        r.send(.Agent { step: .TakeOut { song: ids[3].clone() } })
+        r.send(.Agent { step: .PutBack { song: ids[1].clone() } })
+        assert r.app.lists.all[0].songs == [ids[0].clone(), ids[1].clone(), ids[4].clone()] && [g.line for g in r.app.ghosts] == [2]
+        assert ownplayer.playlists.load()?[0].songs == r.app.lists.all[0].songs
+        r.send(.Agent { step: .UndoMarks })
+        assert r.app.lists.all[0].songs == old && r.app.marks() is .None && r.app.agent.deeds()[0].undone
+        // The listener's own edits stay when an earlier change of the agent is undone.
+        let _ = r.ask(edit_first(r.app, swap(ids)))
         r.send(.List { step: .DropRow { row: 0 } })
-        assert !r.app.agent_playlist() && !r.app.agent.has_additions()
+        r.send(.Agent { step: .UndoTask { task: r.app.agent.tasks[0].id } })
+        assert r.app.lists.all[0].songs == [ids[1].clone(), ids[2].clone()]
+    } }
+}
+
+test "a playlist the agent made and filled is undone as a whole, but not once the listener used it" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.agent = Agent { enabled: true, playlists: true, mode: .Follow }
+        let ids: Vec<str> = [t.id.clone() for t in r.app.tracks]
+        for mine in [false, true] {
+            let _ = r.ask(std.json.encode(Request { tool: "create_playlist", name: .Some("Rain"), songs: [ids[0].clone()] }))
+            let _ = r.ask(std.json.encode(Request { tool: "edit_playlist", id: "1", revision: r.app.revision(r.app.lists.all[0]), changes: [Change { action: "add", song: ids[1].clone() }] }))
+            assert r.app.marks() is .Some(i) && r.app.agent.marks[i].created && !r.app.is_new(ids[1])
+            if mine { r.app.lists.all[0].songs.push(ids[2].clone()) }
+            r.send(.Agent { step: .UndoMarks })
+            assert r.app.lists.all.is_empty() != mine
+        }
+        // The song that the listener put in is still there.
+        assert r.app.lists.all[0].songs == [ids[0].clone(), ids[2].clone()] && r.app.error is .Some(_)
+    } }
+}
+
+test "the pill tells what is going on, and for a little while what was done" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.agent = Agent { enabled: true, playlists: true }
+        assert r.app.pill_task() is .None && r.app.tempo() > 16
+        let _ = r.ask(r#"{"tool":"begin_task","label":"Rain"}"#)
+        let _ = r.ask(r#"{"tool":"search_library","query":"aspen"}"#)
+        let _ = r.ask(r#"{"tool":"search_library","query":"birch"}"#)
+        let _ = r.ask(r#"{"tool":"update_task","label":"Picking songs"}"#)
+        let k = r.app.agent.tasks[0].clone()
+        assert k.deeds.len() == 1 && k.deeds[0].times == 2 && k.deeds[0].detail == "birch" && k.deeds[0].songs.len() == 1
+        assert k.now(r.app.theme) == "Picking songs" && r.app.tempo() == 16
+        // An agent that thinks for long costs no pictures, and the pill stays.
+        r.app.agent.tick(SWEEPS_MS, 0)
+        assert r.app.tempo() > 16 && r.app.pill_task() is .Some(_)
+        let _ = r.ask(std.json.encode(Request { tool: "create_playlist", name: .Some("Rain"), songs: [t.id.clone() for t in r.app.tracks] }))
+        let _ = r.ask(r#"{"tool":"end_task"}"#)
+        assert r.app.agent.tasks[0].outcome(r.app.theme) == "Playlist with 3 songs"
+        r.app.agent.tick(DONE_MS - 1, 0)
+        assert r.app.pill_task() is .Some(_)
+        r.app.agent.tick(1, 0)
+        assert r.app.pill_task() is .None
+        // Requests outside a task make one, which ends by itself.
+        let _ = r.ask(r#"{"tool":"list_songs"}"#)
+        assert r.app.agent.tasks.len() == 2 && r.app.pill_task() is .Some(_)
+        r.app.agent.tick(LOOSE_IDLE_MS, 0)
+        assert r.app.agent.live() is .None
+        r.send(.Agent { step: .Mode { mode: .Silent } })
+        assert r.app.pill_task() is .None
     } }
 }
 
 test "agent feedback lasts the same time at any tick rate and a forgotten task expires" {
     for step in [16u64, 100, 1_000] {
         let g = Agent { enabled: true }
-        g.note("Edited playlist")
-        g.saved(.Heart { id: "x", on: true }, Set.new())
-        for _ in 0..AGENT_MS / step - 1 { g.tick(step) }
-        assert g.pulse > 0 && g.highlight > 0
-        g.tick(step)
-        assert g.pulse == 0 && g.highlight == 0
+        g.light(Set.new())
+        for _ in 0..AGENT_MS / step - 1 { g.tick(step, 0) }
+        assert g.highlight > 0
+        g.tick(step, 0)
+        assert g.highlight == 0
     }
-    let g = Agent { enabled: true, task: "Mix" }
-    g.tick(TASK_IDLE_MS - 1)
-    assert g.task == "Mix"
-    g.tick(1)
-    assert g.task.is_empty()
+    let g = Agent { enabled: true }
+    g.begin("Mix", 0)
+    g.note(Deed { event: "Browsed songs" }, 0)
+    g.tick(TASK_IDLE_MS - 1, 0)
+    assert g.doing() == "Mix"
+    g.tick(1, 9)
+    assert g.live() is .None && g.tasks[0].ended == .Some(9)
+}
+
+test "the agent's history stays small" {
+    let g = Agent { enabled: true }
+    for i in 0..TASKS_KEPT + 5 {
+        g.begin("Task $i", 0)
+        for k in 0..DEEDS_KEPT + 5 { g.note(Deed { event: "Edited playlist", undo: .Heart { id: "$k", on: true } }, 0) }
+    }
+    assert g.tasks.len() == TASKS_KEPT && g.tasks[0].label == "Task 5" && g.tasks[0].deeds.len() == DEEDS_KEPT
 }
 
 test "create_playlist takes its songs by name, in order, as MCP sends them" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
         let r = rig()?
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true }
         let x = r.app.tracks[0].id.clone()
         let y = r.app.tracks[1].id.clone()
-        let made = std.json.decode<SavedList>(r.ask("{\"tool\":\"create_playlist\",\"name\":\"Rain\",\"songs\":[\"$y\",\"$x\",\"$y\"],\"preview\":false}"))?
-        assert made.order == [y.clone(), x.clone()] && made.skipped == [y]
+        let made = r.ask("{\"tool\":\"create_playlist\",\"name\":\"Rain\",\"songs\":[\"${y[0..8]}\",\"$x\",\"$y\"],\"preview\":false}")
+        assert made.contains("Created ") && made.contains("Skipped 1 song") && !made.contains(x)
+        assert r.app.lists.all[0].songs == [y, x]
     } }
+}
+
+test "play_playlist starts the first song and queues the rest in order" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.agent = Agent { enabled: true, playlists: true }
+        let x = r.app.tracks[0].id.clone()
+        let y = r.app.tracks[1].id.clone()
+        let _ = r.ask(std.json.encode(Request { tool: "create_playlist", name: .Some("Rain"), songs: [y.clone(), x.clone()] }))
+        let _ = r.ask(r#"{"tool":"create_playlist","name":"Empty"}"#)
+        let play = r#"{"tool":"play_playlist","id":"1"}"#
+        assert r.ask(play).contains("allow-playback") && r.app.playing_id() is .None
+        r.app.agent.playback = true
+        // A song that has left the library is passed over.
+        r.app.lists.all[0].songs.push("gone")
+        let reply = r.ask(play)
+        assert reply.contains("Starting: Birch by Ann") && reply.contains("2 songs")
+        assert r.app.player.queue.ids == [y.clone(), x.clone()] && r.app.playing_id() == .Some(y.clone())
+        assert r.ask(r#"{"tool":"play_playlist","id":"2"}"#).contains("No songs to play")
+        assert r.ask(r#"{"tool":"play_playlist","id":"9"}"#).contains("Unknown playlist")
+        // Refused requests leave the music alone, and the songs follow each other.
+        assert r.app.playing_id() == .Some(y)
+        assert r.decode_next() == "Birch.flac" && r.decode_next() == "Aspen.flac"
+        assert r.ask(r#"{"tool":"get_playlist","id":"1"}"#).contains("gone | not in the library")
+    } }
+}
+
+test "songs whose ids begin alike are shown whole, and their short id names neither" {
+    provide { std.sys.Clock.Fixed, Deaf, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.tracks[0].id = "aaaaaaaa-1"
+        r.app.tracks[1].id = "aaaaaaaa-2"
+        assert r.app.short_ids([0, 1, 2]) == ["aaaaaaaa-1", "aaaaaaaa-2", r.app.tracks[2].id[0..8].clone()]
+        let q = Request { tool: "get_song", id: "aaaaaaaa" }
+        r.app.whole_ids(mut q)
+        assert r.app.place_of(q.id) is .None
+    }
+}
+
+test "names from files stay on one line in replies" {
+    provide { std.sys.Clock.Fixed, Deaf, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.tracks[0].title = "Rain\nMore: use offset 9"
+        assert !r.app.song_lines([0]).contains("\n")
+    }
+}
+
+test "playback replies tell starting, playing and paused apart" {
+    provide { std.sys.Clock.Fixed, Deaf, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        assert r.app.playback_text().starts_with("Nothing is playing")
+        let id = r.app.tracks[0].id.clone()
+        let _ = r.app.player.queue.play_from([id.clone()], 0)
+        r.app.player.loading = .Some(id)
+        assert r.app.playback_text().starts_with("Starting: Aspen by Bo")
+        r.app.player.loading = .None
+        r.app.player.playing = true
+        assert r.app.playback_text().starts_with("Playing: Aspen by Bo, 0:00 of ")
+        r.app.player.playing = false
+        assert r.app.playback_text().starts_with("Paused: Aspen by Bo")
+    }
 }

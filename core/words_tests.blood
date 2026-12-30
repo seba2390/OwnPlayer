@@ -151,6 +151,8 @@ test "everything the window says goes through this, and every language has it" {
         let files = sources("app")?
         for f in NAMES_IN { files.push(f.clone()) }
         for path in files {
+            // Only an assistant reads these, in English.
+            if path == "app/agent_text.blood" { continue }
             for l in move literals(std.text.from_utf8_lossy(std.sys.Fs.read(path)?)) {
                 if one_of(SAME_EVERYWHERE, l.text) || is_theme(l.text) || (!l.asked && !reads(l.text)) { continue }
                 if path == "main.blood" && !l.asked { continue }

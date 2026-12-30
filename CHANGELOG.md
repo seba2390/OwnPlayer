@@ -6,6 +6,17 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An assistant can start a playlist with the new MCP tool `play_playlist`.
+
+### Changed
+
+- OwnPlayer answers an assistant in short lines of text instead of JSON, without empty fields and
+  repeated IDs, so a list of songs takes far fewer tokens.
+- When an assistant starts a song, the reply says that it is starting instead of `"playing": false`,
+  and the tool explains that playing without an ID only resumes the last song.
+
 ## [0.9.0] - 2026-12-29
 
 ### Added

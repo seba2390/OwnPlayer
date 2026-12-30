@@ -36,7 +36,7 @@ Without flags the assistant can only read. Each flag allows more until the playe
 |---|---|
 | None | Reading songs, playlists and playback status, similar songs and possible duplicates |
 | `--allow-playlists` | Creating and editing playlists. Smart playlists stay read only |
-| `--allow-playback` | Play, pause, next, previous, seek and volume |
+| `--allow-playback` | Starting songs and playlists, pause, next, previous, seek and volume |
 | `--allow-library` | Favorites, and titles, artists, albums, genres, years and track numbers |
 
 Song details are changed in OwnPlayer's library, never in your files. The assistant can't delete
@@ -50,9 +50,13 @@ anything, and paths, audio and lyrics are never shared.
 | `list_playlists`, `get_playlist` | Read playlists in order, with a revision for editing |
 | `create_playlist`, `edit_playlist` | Add, remove and move songs in one batch. `preview: true` shows the result without saving |
 | `playback` | Status, or play, pause, next, previous, seek (ms) and volume (0–100) |
+| `play_playlist` | Start a playlist from its first song and queue the rest |
 | `similar_songs`, `find_duplicates` | Neighbors on the sound map, and songs with the same title and artist |
 | `set_favorite`, `edit_metadata` | Change a song |
 | `begin_task`, `update_task`, `end_task` | Show what the assistant is doing |
+
+Replies are short text to save tokens. Songs come one to a line as `ID | title | artist`, with IDs cut to eight
+characters; `get_song` has the album, year and the rest. Playing a song by its ID plays only that song.
 
 An edit must name the revision it read. If the playlist changed since, nothing is saved and the
 assistant reads it again.

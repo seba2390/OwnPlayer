@@ -2,7 +2,7 @@
 /// `{1}` and `{2}` are where values go, and may change places.
 namespace ownplayer.words.danish
 
-pub const TEXTS: [(str, str); 857] = [
+pub const TEXTS: [(str, str); 858] = [
     ("A Chinese streaming service that knows much music from everywhere.", "En kinesisk streamingtjeneste, der kender meget musik fra hele verden.")
     ("A few lines about each artist", "Et par linjer om hver kunstner")
     ("A few lines about each artist.", "Et par linjer om hver kunstner.")
@@ -368,6 +368,7 @@ pub const TEXTS: [(str, str); 857] = [
     ("No song fits the rules", "Ingen sang passer til reglerne")
     ("No song says what year it is from.", "Ingen sang fortæller, hvilket år den er fra.")
     ("No songs match", "Ingen sange passer")
+    ("No songs to play in this playlist", "Ingen sange at afspille i denne playliste")
     ("No songs yet", "Ingen sange endnu")
     ("No sound output was found.", "Der blev ikke fundet nogen lydudgang.")
     ("No two songs are alike enough to link yet.", "Ingen sange ligner endnu hinanden nok til at blive forbundet.")

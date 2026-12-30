@@ -1,0 +1,157 @@
+/// What an assistant reads: short lines instead of JSON, and nothing that is empty.
+/// It is always in English, like the tools' descriptions; the window shows none of it.
+namespace ownplayer.app
+
+/// Enough of a song's id to name it. Songs that share a beginning are shown with their whole id.
+const SHORT_ID: u64 = 8
+
+const NOTHING: str = "Nothing found"
+const SONGS: str = "Songs:"
+const ARTISTS: str = "Artists:"
+const ALBUMS: str = "Albums:"
+const MORE_MATCHES: str = "There are more matches. Use list_songs to see every song."
+const MAP_PENDING: str = "The sound map is being prepared. Try again in a little while."
+
+fn more_from(offset: u64) -> str { "More: use offset $offset" }
+
+fn listing(lines: Vec<str>) -> str { if lines.is_empty() { NOTHING.clone() } else { std.text.join(lines, "\n") } }
+
+fn short_id(id: str) -> str { if id.len() > SHORT_ID { id[0..SHORT_ID].clone() } else { id.clone() } }
+
+/// Client or file text on a single line. Discard direction overrides and control characters.
+fn one_line(value: str) -> str {
+    let line = ""
+    for c in value.chars() {
+        if (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) { continue }
+        if c < 32 || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029 { line.push(" ") }
+        else { std.text.push_scalar(mut line, c) }
+    }
+    line.trim().clone()
+}
+
+fn counted(n: u64) -> str { if n == 1 { "1 song" } else { "$n songs" } }
+
+/// The ids to show for these places in the library. Passes over the library once.
+fn App.short_ids(a: App, places: [u64]) -> Vec<str> {
+    let shared: Map<str, u64> = Map.new()
+    for i in places { let _ = shared.insert(short_id(a.tracks[i].id), 0) }
+    for t in a.tracks {
+        let short = short_id(t.id)
+        if (try shared.get(short)).ok() is .Some(n) { let _ = shared.insert(short, n + 1) }
+    }
+    let out: Vec<str> = []
+    for i in places {
+        let short = short_id(a.tracks[i].id)
+        out.push(if ((try shared.get(short)).ok() ?? 0) > 1 { a.tracks[i].id.clone() } else { short })
+    }
+    out
+}
+
+/// Turns the short ids in a request back into whole ones. Others are left for the checks to refuse.
+fn App.whole_ids(a: App, mut q: Request) {
+    let found: Map<str, str> = Map.new()
+    let ids: Vec<str> = [q.id.clone()]
+    for s in q.songs { ids.push(s.clone()) }
+    for c in q.changes { ids.push(c.song.clone()); ids.push(c.before.clone()) }
+    for id in ids { if id.len() == SHORT_ID && a.place_of(id) is .None { let _ = found.insert(id.clone(), "") } }
+    if found.is_empty() { return }
+    for t in a.tracks {
+        let short = short_id(t.id)
+        // A beginning that two songs share names neither.
+        if (try found.get(short)).ok() is .Some(before) { let _ = found.insert(short, if before.is_empty() { t.id.clone() } else { "?" }) }
+    }
+    q.id = whole(found, q.id)
+    for i in 0..q.songs.len() { q.songs[i] = whole(found, q.songs[i]) }
+    for i in 0..q.changes.len() {
+        q.changes[i].song = whole(found, q.changes[i].song)
+        q.changes[i].before = whole(found, q.changes[i].before)
+    }
+}
+
+priv fn whole(found: Map<str, str>, id: str) -> str {
+    let full = (try found.get(id)).ok() ?? ""
+    if full.is_empty() { id.clone() } else { full }
+}
+
+fn song_line(id: str, t: ownplayer.track.Track) -> str {
+    let artist = one_line(t.artist)
+    if artist.is_empty() { "$id | ${one_line(t.title)}" } else { "$id | ${one_line(t.title)} | $artist" }
+}
+
+/// One line for each song: ID | title | artist.
+fn App.song_lines(a: App, places: [u64]) -> str {
+    let ids = a.short_ids(places)
+    let lines: Vec<str> = []
+    for n in 0..places.len() { lines.push(song_line(ids[n], a.tracks[places[n]])) }
+    std.text.join(lines, "\n")
+}
+
+/// Everything about one song that is known.
+fn App.song_text(a: App, i: u64) -> str {
+    let t: view ownplayer.track.Track = a.tracks[i]
+    let lines: Vec<str> = [a.song_lines([i])]
+    if !t.album.is_empty() && t.album != ownplayer.track.UNKNOWN_ALBUM { lines.push("Album: ${one_line(t.album)}") }
+    if t.number > 0 { lines.push("Track: ${t.number}") }
+    if !t.genre.is_empty() { lines.push("Genre: ${one_line(t.genre)}") }
+    if t.year > 0 { lines.push("Year: ${t.year}") }
+    lines.push("Length: ${ownplayer.track.format_duration(t.duration_ms)}")
+    if !t.format.is_empty() { lines.push("Format: ${t.format}") }
+    lines.push(if t.favorite { "Favorite: yes" } else { "Favorite: no" })
+    std.text.join(lines, "\n")
+}
+
+fn playlist_line(p: ownplayer.playlists.Playlist) -> str {
+    let line = "${p.id} | ${one_line(p.name)} | ${counted(p.songs.len())}"
+    if p.smart is .Some(_) { "$line | smart" } else { line }
+}
+
+/// A playlist's name, id, revision, number of songs and length.
+fn App.list_head(a: App, p: ownplayer.playlists.Playlist) -> str {
+    let length = 0u64
+    for id in p.songs { if a.place_of(id) is .Some(i) { length = length.saturating_add(a.tracks[i].duration_ms) } }
+    "\"${one_line(p.name)}\" (playlist ${p.id}, revision ${a.revision(p)}), ${counted(p.songs.len())}, ${ownplayer.track.format_duration(length)}"
+}
+
+/// A stretch of a playlist, with songs that have left the library under their whole id.
+fn App.entry_lines(a: App, p: ownplayer.playlists.Playlist, from: u64, to: u64) -> Vec<str> {
+    let places: Vec<u64> = []
+    for i in from..std.num.min(to, p.songs.len()) { if a.place_of(p.songs[i]) is .Some(k) { places.push(k) } }
+    let ids = a.short_ids(places)
+    let lines: Vec<str> = []
+    let n = 0u64
+    for i in from..std.num.min(to, p.songs.len()) {
+        if a.place_of(p.songs[i]) is .Some(k) { lines.push(song_line(ids[n], a.tracks[k])); n += 1 }
+        else { lines.push("${p.songs[i]} | not in the library any more") }
+    }
+    lines
+}
+
+/// What became of a new or edited playlist. A preview also shows its songs.
+fn App.saved_text(a: App, p: ownplayer.playlists.Playlist, q: Request, unchanged: bool, skipped: u64) -> str {
+    let done = if q.preview { "Preview, not saved: " } else if unchanged { "No changes: " } else if q.tool == "create_playlist" { "Created " } else { "Saved " }
+    let lines: Vec<str> = ["$done${a.list_head(p)}"]
+    if skipped > 0 { lines.push("Skipped ${counted(skipped)} already in the playlist") }
+    if q.preview { for line in a.entry_lines(p, 0, p.songs.len()) { lines.push(line.clone()) } }
+    std.text.join(lines, "\n")
+}
+
+fn queued_text(p: ownplayer.playlists.Playlist, songs: u64) -> str { "Playing playlist \"${one_line(p.name)}\", ${counted(songs)}" }
+
+fn rules_text(s: ownplayer.smart.Smart) -> str {
+    let rules: Vec<str> = [one_line("${r.field.name()} ${r.how.name()} ${r.value}") for r in s.rules]
+    let most = if s.most > 0 { ", at most ${s.most}" } else { "" }
+    "Smart rules (${if s.all { "all" } else { "any" }}): ${std.text.join(rules, "; ")}. ${s.order.name()}$most"
+}
+
+/// What the player does now. A song that is still being opened is starting, not paused.
+fn App.playback_text(a: App) -> str needs { ownplayer.output.AudioOut } {
+    let volume = "volume ${(a.player.volume * 100.0 + 0.5).to_u64()}"
+    let .Some(id) = a.playing_id() else { return "Nothing is playing, $volume" }
+    let .Some(i) = a.place_of(id) else { return "The current song is not in the library any more, $volume" }
+    let title = one_line(a.tracks[i].title)
+    let artist = one_line(a.tracks[i].artist)
+    let name = if artist.is_empty() { title } else { "$title by $artist" }
+    if a.player.loading is .Some(_) { return "Starting: $name, $volume" }
+    let at = "${ownplayer.track.format_duration(a.player.heard_ms())} of ${ownplayer.track.format_duration(a.length_ms())}"
+    "${if a.player.playing { "Playing" } else { "Paused" }}: $name, $at, $volume"
+}

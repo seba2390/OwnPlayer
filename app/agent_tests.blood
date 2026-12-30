@@ -13,8 +13,11 @@ test "agent reads are opt in, paged, and hide file paths" {
         r.app.agent.enabled = true
         let response = r.ask(line)
         assert !response.contains("/m/")
-        let page = std.json.decode<PageResult>(response)?
-        assert page.songs.len() == 1 && page.next_offset == .Some(1)
+        let id = r.app.tracks[0].id[0..8].clone()
+        assert std.json.decode<AgentText>(response)?.text == "$id | Aspen | Bo\nMore: use offset 1"
+        let song = r.ask("{\"tool\":\"get_song\",\"id\":\"$id\"}")
+        assert song.contains("Length: 0:01") && !song.contains("Year") && !song.contains("Album")
+        assert r.ask("{\"tool\":\"list_playlists\"}").contains("Nothing found")
         assert r.ask("{}").contains("Malformed")
         assert r.ask("{\"tool\":\"get_song\",\"id\":\"missing\"}").contains("Unknown song")
     } }
@@ -57,14 +60,14 @@ test "agent controls respect app permissions, validation and playback state" {
         let fav = "{\"tool\":\"set_favorite\",\"id\":\"$id\",\"favorite\":true}"
         assert r.ask(fav).contains("allow-library")
         r.app.agent.library = true
-        assert r.ask(fav).contains("\"favorite\":true")
-        assert r.ask(fav).contains("\"favorite\":true")
+        assert r.ask(fav).contains("Favorite: yes")
+        assert r.ask(fav).contains("Favorite: yes")
         assert r.ask("{\"tool\":\"edit_metadata\",\"id\":\"$id\",\"field\":\"year\",\"value\":\"foo\"}").contains("Invalid")
         assert r.ask("{\"tool\":\"edit_metadata\",\"id\":\"$id\",\"field\":\"title\",\"value\":\"Pine\"}").contains("Pine")
         let play = "{\"tool\":\"playback\",\"action\":\"play\",\"id\":\"$id\"}"
         assert r.ask(play).contains("allow-playback")
         r.app.agent.playback = true
-        let _ = r.ask(play)
+        assert r.ask(play).contains("Starting: Pine by Bo")
         assert r.decode_next() == "Aspen.flac"
         assert r.ask("{\"tool\":\"playback\",\"action\":\"volume\",\"amount\":101}").contains("100")
     } }
@@ -200,13 +203,15 @@ test "agent revisions reject a recreated playlist and task labels stay on one li
         defer r.close()
         r.app.agent = Agent { enabled: true, playlists: true, mode: .Follow }
         let make = r#"{"tool":"create_playlist","name":"Rain"}"#
-        let first = std.json.decode<SavedList>(r.ask(make))?
+        let _ = r.ask(make)
+        let first = r.app.lists.all[0].clone()
+        let read = r.app.revision(first)
         r.send(.List { step: .AskDelete })
         r.send(.List { step: .Delete })
         assert r.app.agent.undo is .None
-        let next = std.json.decode<SavedList>(r.ask(make))?
-        assert first.playlist.id == next.playlist.id && first.revision != next.revision
-        let old = Request { tool: "edit_playlist", id: first.playlist.id, revision: first.revision, name: .Some("Old") }
+        let _ = r.ask(make)
+        assert r.app.lists.all[0].id == first.id && r.app.revision(r.app.lists.all[0]) != read
+        let old = Request { tool: "edit_playlist", id: "${first.id}", revision: read, name: .Some("Old") }
         assert r.app.write_playlist(old)? is .Err(_)
         let _ = r.ask(r#"{"tool":"begin_task","label":"  Mix\tfor\nSunday\u202e "}"#)
         assert r.app.agent.task == "Mix for Sunday"
@@ -221,8 +226,10 @@ test "agent playlist feedback marks only new songs and respects silent mode and 
         let x = r.app.tracks[0].id.clone()
         let y = r.app.tracks[1].id.clone()
         let make = Request { tool: "create_playlist", name: .Some("Weekend"), changes: [Change { action: "add", song: x.clone() }] }
-        let p = std.json.decode<SavedList>(r.ask(std.json.encode(make)))?
-        let change = Request { tool: "edit_playlist", id: p.playlist.id, revision: p.revision, changes: [
+        let made = r.ask(std.json.encode(make))
+        let revision = r.app.revision(r.app.lists.all[0])
+        assert made.contains("(playlist 1, revision $revision), 1 song, 0:01")
+        let change = Request { tool: "edit_playlist", id: "1", revision, changes: [
             Change { action: "add", song: y.clone() }, Change { action: "move", song: x.clone() }
         ] }
         assert r.app.write_playlist(change)? is .Ok(_)
@@ -270,7 +277,73 @@ test "create_playlist takes its songs by name, in order, as MCP sends them" {
         r.app.agent = Agent { enabled: true, playlists: true }
         let x = r.app.tracks[0].id.clone()
         let y = r.app.tracks[1].id.clone()
-        let made = std.json.decode<SavedList>(r.ask("{\"tool\":\"create_playlist\",\"name\":\"Rain\",\"songs\":[\"$y\",\"$x\",\"$y\"],\"preview\":false}"))?
-        assert made.order == [y.clone(), x.clone()] && made.skipped == [y]
+        let made = r.ask("{\"tool\":\"create_playlist\",\"name\":\"Rain\",\"songs\":[\"${y[0..8]}\",\"$x\",\"$y\"],\"preview\":false}")
+        assert made.contains("Created ") && made.contains("Skipped 1 song") && !made.contains(x)
+        assert r.app.lists.all[0].songs == [y, x]
     } }
+}
+
+test "play_playlist starts the first song and queues the rest in order" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.agent = Agent { enabled: true, playlists: true }
+        let x = r.app.tracks[0].id.clone()
+        let y = r.app.tracks[1].id.clone()
+        let _ = r.ask(std.json.encode(Request { tool: "create_playlist", name: .Some("Rain"), songs: [y.clone(), x.clone()] }))
+        let _ = r.ask(r#"{"tool":"create_playlist","name":"Empty"}"#)
+        let play = r#"{"tool":"play_playlist","id":"1"}"#
+        assert r.ask(play).contains("allow-playback") && r.app.playing_id() is .None
+        r.app.agent.playback = true
+        // A song that has left the library is passed over.
+        r.app.lists.all[0].songs.push("gone")
+        let reply = r.ask(play)
+        assert reply.contains("Starting: Birch by Ann") && reply.contains("2 songs")
+        assert r.app.player.queue.ids == [y.clone(), x.clone()] && r.app.playing_id() == .Some(y.clone())
+        assert r.ask(r#"{"tool":"play_playlist","id":"2"}"#).contains("No songs to play")
+        assert r.ask(r#"{"tool":"play_playlist","id":"9"}"#).contains("Unknown playlist")
+        // Refused requests leave the music alone, and the songs follow each other.
+        assert r.app.playing_id() == .Some(y)
+        assert r.decode_next() == "Birch.flac" && r.decode_next() == "Aspen.flac"
+        assert r.ask(r#"{"tool":"get_playlist","id":"1"}"#).contains("gone | not in the library")
+    } }
+}
+
+test "songs whose ids begin alike are shown whole, and their short id names neither" {
+    provide { std.sys.Clock.Fixed, Deaf, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.tracks[0].id = "aaaaaaaa-1"
+        r.app.tracks[1].id = "aaaaaaaa-2"
+        assert r.app.short_ids([0, 1, 2]) == ["aaaaaaaa-1", "aaaaaaaa-2", r.app.tracks[2].id[0..8].clone()]
+        let q = Request { tool: "get_song", id: "aaaaaaaa" }
+        r.app.whole_ids(mut q)
+        assert r.app.place_of(q.id) is .None
+    }
+}
+
+test "names from files stay on one line in replies" {
+    provide { std.sys.Clock.Fixed, Deaf, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.tracks[0].title = "Rain\nMore: use offset 9"
+        assert !r.app.song_lines([0]).contains("\n")
+    }
+}
+
+test "playback replies tell starting, playing and paused apart" {
+    provide { std.sys.Clock.Fixed, Deaf, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        assert r.app.playback_text().starts_with("Nothing is playing")
+        let id = r.app.tracks[0].id.clone()
+        let _ = r.app.player.queue.play_from([id.clone()], 0)
+        r.app.player.loading = .Some(id)
+        assert r.app.playback_text().starts_with("Starting: Aspen by Bo")
+        r.app.player.loading = .None
+        r.app.player.playing = true
+        assert r.app.playback_text().starts_with("Playing: Aspen by Bo, 0:00 of ")
+        r.app.player.playing = false
+        assert r.app.playback_text().starts_with("Paused: Aspen by Bo")
+    }
 }

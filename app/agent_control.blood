@@ -1,40 +1,34 @@
 namespace ownplayer.app
 
-@derive(std.Json)
-struct Playing { song: Option<str>, playing: bool, position_ms: u64, duration_ms: u64, volume: f32 }
-
-@derive(std.Json)
-struct MatchInfo { song: SongInfo, percent: u64, reasons: str }
-
-@derive(std.Json)
-struct Matches { pending: bool = false, matches: Vec<MatchInfo> = [] }
-
 fn App.control_agent(
     mut a: App, q: Request, decode: std.sync.Channel<ownplayer.worker.DecodeJob>,
     scan: std.sync.Channel<ownplayer.worker.ScanJob>, news: std.sync.Channel<ownplayer.worker.News>,
 ) -> Result<AgentReply, str> needs { sql.Db, std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs, ownplayer.folders.FolderPicker } fails { sql.Error, ownplayer.output.Error } {
     if q.tool == "playback" { return a.agent_playback(q, decode, scan, news)? }
+    if q.tool == "play_playlist" { return a.agent_play_playlist(q, decode)? }
     let .Some(i) = a.place_of(q.id) else { return .Err("Unknown song") }
     if q.tool == "similar_songs" {
         a.map.wanted = true
-        if a.map.graph.find(q.id) is .None { return .Ok(AgentReply { text: std.json.encode(Matches { pending: true }), event: "Preparing sound map" }) }
+        if a.map.graph.find(q.id) is .None { return .Ok(AgentReply { text: MAP_PENDING.clone(), event: "Preparing sound map" }) }
         if a.can_follow_agent() { a.on_map(.Visit { id: q.id.clone() }, decode)? }
-        let out = Matches {}
-        for n in a.neighbors(q.id) { out.matches.push(MatchInfo { song: info_for(a.tracks[n.track]), percent: n.percent, reasons: n.reasons.clone() }) }
-        return q.reply(std.json.encode(out))
+        let near = a.neighbors(q.id)
+        let ids = a.short_ids([n.track for n in near])
+        let lines: Vec<str> = []
+        for k in 0..near.len() { lines.push("${song_line(ids[k], a.tracks[near[k].track])} | ${near[k].percent}% | ${near[k].reasons}") }
+        return q.reply(listing(lines))
     }
     if q.tool == "find_duplicates" {
-        let page = PageResult {}
-        let seed: view ownplayer.track.Track = a.tracks[i]
-        let artist = std.text.lower(seed.artist.trim())
-        let title = std.text.lower(seed.title.trim())
-        for t in a.tracks {
-            if t.id != q.id && std.text.lower(t.title.trim()) == title && std.text.lower(t.artist.trim()) == artist {
-                if page.songs.len() == 100 { page.capped = true; break }
-                page.songs.push(info_for(t))
+        let artist = std.text.lower(a.tracks[i].artist.trim())
+        let title = std.text.lower(a.tracks[i].title.trim())
+        let places: Vec<u64> = []
+        for k in 0..a.tracks.len() {
+            let t: view ownplayer.track.Track = a.tracks[k]
+            if k != i && std.text.lower(t.title.trim()) == title && std.text.lower(t.artist.trim()) == artist {
+                places.push(k)
+                if places.len() == 100 { break }
             }
         }
-        return q.reply(std.json.encode(page))
+        return q.reply(if places.is_empty() { NOTHING.clone() } else { a.song_lines(places) })
     }
     if !a.agent.library { return .Err("Enable --allow-library in OwnPlayer") }
     let undo: UndoAgent = .None
@@ -68,7 +62,7 @@ fn App.control_agent(
         a.agent.saved(move undo, move touched)
     }
     let .Some(k) = a.place_of(q.id) else { return .Err("Song unavailable") }
-    .Ok(AgentReply { text: std.json.encode(info_for(a.tracks[k])), event: if changed { activity(q) } else { "No changes" } })
+    .Ok(AgentReply { text: a.song_text(k), event: if changed { activity(q) } else { "No changes" } })
 }
 
 priv fn App.agent_playback(
@@ -108,6 +102,17 @@ priv fn App.agent_playback(
         if is_louder(msg) && !(a.preview.state is .Nothing) { a.end_preview(msg is .Seek { .. })? }
         a.act(move msg, decode, scan, news)?
     }
-    let state = Playing { song: a.playing_id(), playing: a.player.playing, position_ms: a.player.heard_ms(), duration_ms: a.length_ms(), volume: a.player.volume * 100.0 }
-    q.reply(std.json.encode(state))
+    q.reply(a.playback_text())
+}
+
+/// Queues a playlist's songs in order and starts the first. Songs that left the library are passed over.
+priv fn App.agent_play_playlist(mut a: App, q: Request, decode: std.sync.Channel<ownplayer.worker.DecodeJob>) -> Result<AgentReply, str> needs { std.sys.Clock, ownplayer.output.AudioOut, std.sys.Fs } fails { ownplayer.output.Error } {
+    if !a.agent.playback { return .Err("Enable --allow-playback in OwnPlayer") }
+    let .Some(at) = a.lists.all.find_index({ p => "${p.id}" == q.id }) else { return .Err("Unknown playlist") }
+    let songs: Vec<u64> = []
+    for id in a.lists.all[at].songs { if a.place_of(id) is .Some(i) { songs.push(i) } }
+    if songs.is_empty() { return .Err("No songs to play in this playlist") }
+    if !(a.preview.state is .Nothing) { a.end_preview(false)? }
+    a.play_songs(songs, 0, false, decode)?
+    q.reply("${a.playback_text()}\n${queued_text(a.lists.all[at], songs.len())}")
 }

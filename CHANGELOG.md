@@ -6,6 +6,8 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-30
+
 ### Added
 
 - Songs in a playlist can be dragged up and down to change their order. The others make room, the list

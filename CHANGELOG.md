@@ -9,6 +9,8 @@ All notable changes to OwnPlayer are listed here. The format follows
 ### Added
 
 - A magnifying glass in the search fields of the side panel and of "Artist news".
+- Pointing at a release on an artist's page that isn't in the library shows the symbol for opening in the
+  browser, on the covers of the discography and in the career timeline.
 
 ### Changed
 

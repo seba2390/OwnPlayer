@@ -6,6 +6,8 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-31
+
 ### Added
 
 - Import playlists from Spotify, Apple Music and YouTube Music with the arrow beside the plus at Playlists. You log in

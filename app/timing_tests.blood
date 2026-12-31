@@ -67,7 +67,7 @@ test "new words are listened for again, and the same ones aren't" {
         r.send(.Timing { step: .Switch { on: true } })
         r.send(.Tick)
         let (id, print) = asked(mut r)
-        say_back(mut r, .Timed { id, print, timed: "" })
+        say_back(mut r, .Timed { id, print: print.clone(), timed: "" })
         r.app.words_changed(at("Birch"))
         r.send(.Tick)
         assert asked(mut r).0.is_empty() && r.app.timing.done.contains(at("Birch"))
@@ -124,5 +124,32 @@ test "the panel moves the words, and says how far the timing of the song is" {
         assert r.app.exact() == .Heard
         for r_at in [0.2f32, 0.25] { r.send(.Timing { step: .Place { ms: shift_at(r_at) } }) }
         assert r.app.online.singing.shift_ms == 1_500 && place_on(1_500) == 0.25 && shift_at(0.503) == 0
+    } }
+}
+
+test "on the battery only the playing song and the next one are timed" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        for name in ["Aspen", "Birch", "Cedar"] { ownplayer.online.store.save_lyrics(at(name), ownplayer.online.lyrics.Words { plain: "La\nLi" })? }
+        r.app = App.open()?
+        r.app.go(.Songs, "")
+        r.app.open_timing(M, true)?
+        r.app.timing.rest = .Battery
+        r.send(.Timing { step: .Switch { on: true } })
+        r.send(.Tick)
+        assert asked(mut r).0.is_empty()
+        r.send(.PlayRow { row: 0 })
+        r.send(.Tick)
+        let (id, print) = asked(mut r)
+        assert id == at("Aspen")
+        say_back(mut r, .Timed { id, print: print.clone(), timed: "" })
+        let (after, _) = asked(mut r)
+        assert after == at("Birch")
+        say_back(mut r, .Timed { id: after, print, timed: "" })
+        assert asked(mut r).0.is_empty()
+        r.app.timing.rest = .No
+        r.send(.Tick)
+        assert asked(mut r).0 == at("Cedar")
     } }
 }

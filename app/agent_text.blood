@@ -121,6 +121,7 @@ fn App.entry_lines(a: App, p: ownplayer.playlists.Playlist, from: u64, to: u64) 
     let n = 0u64
     for i in from..std.num.min(to, p.songs.len()) {
         if a.place_of(p.songs[i]) is .Some(k) { lines.push(song_line(ids[n], a.tracks[k])); n += 1 }
+        else if a.imports.missing.lookup(p.songs[i]) is .Some(w) { lines.push("${p.songs[i]} | ${one_line(w.title)} | ${one_line(w.artist)} | not in the library") }
         else { lines.push("${p.songs[i]} | not in the library any more") }
     }
     lines

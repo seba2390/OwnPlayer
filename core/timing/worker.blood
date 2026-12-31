@@ -66,7 +66,7 @@ priv fn work(move job: Job, folder: str, mut open: bool, jobs: std.sync.Channel<
         }
         .Fetch => tell(news, fetch(folder, jobs, news))
         .Remove => {
-            ownplayer.listener.Listener.close()
+            ownplayer.listener.Listener.forget()
             open = false
             let _ = try std.sys.Fs.remove_tree(folder)
             tell(news, .Removed)

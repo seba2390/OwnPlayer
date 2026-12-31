@@ -21,6 +21,7 @@ size_t op_listen_why(char *out, size_t cap);
 // Whether somebody waits for what is heard. On a Mac the model otherwise keeps to the efficiency cores, which is
 // slow and cool. May be called from any thread, also while another one hears.
 void op_listen_hurry(uint32_t on);
+uint32_t op_listen_is_open(void);
 void op_listen_close(void);
 
 // The model that compares songs. Unlike the one above it may be used by several threads at once.

@@ -1,0 +1,62 @@
+namespace ownplayer.listener
+
+/// Hears `pieces` stretches at once, and breaks off at the one numbered `breaks`. It is ready for that from
+/// the `late`th time it is asked. What it gives says which way was used.
+layer Listener.Quick(pieces: u64, breaks: u64, late: u64): Listener {
+    let given: std.sync.Mutex<u64> = std.sync.Mutex.new<u64>(0)
+    defer let_go(move given)
+    let asked: std.sync.Mutex<u64> = std.sync.Mutex.new<u64>(0)
+    defer let_go(move asked)
+
+    fn model() -> Model { Model { provider: "test", version: "1", rate: 100, step_ms: 20 } }
+    fn is_here() -> bool { true }
+    fn open() fails { Unavailable } {}
+    fn hear(samples: [f32], letters: [str]) -> Vec<f32> fails { Unavailable } { Vec.filled(samples.len() / 2 * (letters.len() + 2), -1.0) }
+    fn hurry(_on: bool) {}
+    fn begin(_sound: [f32], _letters: [str]) -> u64 {
+        std.sync.Mutex.with(given) { mut n: u64 => n = 0 }
+        let times = 0u64
+        std.sync.Mutex.with(asked) { mut n: u64 => n += 1; times = n }
+        if times < late { 0 } else { pieces }
+    }
+    fn next(width: u64) -> Vec<f32> fails { Unavailable } {
+        let k = 0u64
+        std.sync.Mutex.with(given) { mut n: u64 => k = n; n += 1 }
+        if k == breaks { fail Unavailable { why: "it broke off" } }
+        Vec.filled(width, k.to_f32())
+    }
+    fn end() {}
+    fn rest() -> Rest { .No }
+    fn close() {}
+    fn forget() {}
+}
+
+fn let_go(move m: std.sync.Mutex<u64>) { let _ = std.sync.Mutex.into_inner(move m) }
+
+test "a song that is heard at once comes in order, and can be cut short" {
+    provide { Listener.Quick(3, 9, 1) } {
+        let sound: Vec<f32> = Vec.filled(4000, 0.5)
+        let parts: Vec<f32> = []
+        assert whole(sound, ["a"], |p: f32| -> bool { parts.push(p); true })? == .Some([0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0])
+        assert parts.len() == 3 && parts[0] == 0.0 && parts[2] < 1.0
+        assert whole(sound, ["a"], |p: f32| -> bool { p == 0.0 })? is .None
+    }
+}
+
+test "a song that breaks off, or can't be heard at once, is heard piece by piece" {
+    for (pieces, breaks) in [(3u64, 1u64), (0, 0)] {
+        provide { Listener.Quick(pieces, breaks, 1) } {
+            let sound: Vec<f32> = Vec.filled(4000, 0.5)
+            assert whole(sound, [], |_p: f32| -> bool { true })? is .Some(rows) && rows.len() == 4000 && rows.all({ x => x == -1.0 })
+        }
+    }
+}
+
+test "a song that is being heard piece by piece is heard at once as soon as that can be, and never goes back" {
+    provide { Listener.Quick(3, 9, 3) } {
+        let sound: Vec<f32> = Vec.filled(6000, 0.5)
+        let parts: Vec<f32> = []
+        assert whole(sound, [], |p: f32| -> bool { parts.push(p); true })? == .Some([0.0, 0.0, 1.0, 1.0, 2.0, 2.0])
+        for i in 1..parts.len() { assert parts[i] >= parts[i - 1] }
+    }
+}

@@ -35,6 +35,8 @@ pub struct Timing {
     /// Still to be timed, the next one last. Made anew when `changed`.
     waiting: Vec<str> = []
     changed: bool = true
+    /// Why the songs that nobody hears wait.
+    pub rest: ownplayer.listener.Rest = .No
     jobs: Vec<ownplayer.timing.worker.Job> = []
 }
 
@@ -112,6 +114,7 @@ fn App.tend_timing(mut a: App) needs { sql.Db } fails { sql.Error } {
     if a.timing.busy is .Some(_) { return }
     let next = if a.player.queue.at is .Some(i) { a.player.queue.ids.get_cloned(i + 1) ?? "" } else { "" }
     if a.is_untimed(next) && a.time_song(next)? { return }
+    if !(a.timing.rest is .No) { return }
     if a.timing.waiting.is_empty() && a.timing.changed {
         a.timing.changed = false
         a.timing.waiting = a.untimed_songs()

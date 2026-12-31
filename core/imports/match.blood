@@ -1,0 +1,132 @@
+/// Finds the songs of an imported playlist in the library: by title, artist and length. Two versions of a song are not
+/// the same song: a live one stays missing when only the one from the studio is there.
+namespace ownplayer.imports
+
+/// What makes another recording of a song.
+const VERSIONS: str = "live|remix|rmx|karaoke|instrumental|acoustic|akustisk|unplugged|sped|slowed|demo|cover|a cappella|acapella|orchestral|club mix|dub mix|extended mix|extended"
+/// What only says how it was released.
+const RELEASES: str = "remaster|remastered|version|single|album|mono|stereo|deluxe|explicit|clean|bonus|bonus track|edit|radio edit|original mix|mix|from"
+const GUESTS: str = "feat|feat.|ft|ft.|featuring|with|med"
+
+/// How far two lengths of one song may be apart. Without the same title to the letter there is less room.
+const NEAR_MS: u64 = 20_000
+const CLOSE_MS: u64 = 5_000
+/// How much closer the same album counts.
+const ALBUM_MS: u64 = 4_000
+
+/// A title in the forms it is compared in.
+@derive(Eq, Show)
+pub struct Shape {
+    /// Without what only says how it was released, and who else is on it.
+    pub base: str
+    /// Without anything in brackets either.
+    pub short: str
+    /// Which other recording it is, or "".
+    pub version: str
+}
+
+pub fn shape(title: str) -> Shape {
+    let (base, short, version) = ("", "", "")
+    let rest = title.clone()
+    while cut(rest) is .Some(p) {
+        base.push(p.0)
+        short.push(p.0)
+        let inside = p.1[1..p.1.len() - 1].clone()
+        if ownplayer.online.text.has_word(inside, VERSIONS) { version.push(" "); version.push(inside) } else if !is_aside(inside) { base.push(p.1) }
+        rest = p.2.clone()
+    }
+    // "Elm - 2011 Remaster", "Elm - Live at the Hall"
+    let parts = rest.split(" - ")
+    for i in 0..parts.len() {
+        if i > 0 {
+            if ownplayer.online.text.has_word(parts[i], VERSIONS) { version.push(" "); version.push(parts[i]); continue }
+            if is_aside(parts[i]) { continue }
+        }
+        base.push(" "); base.push(parts[i])
+        short.push(" "); short.push(parts[i])
+    }
+    let all = ownplayer.online.text.key(title)
+    let b = ownplayer.online.text.key(ownplayer.online.artists.without_guests(base))
+    let s = ownplayer.online.text.key(ownplayer.online.artists.without_guests(short))
+    let v = ownplayer.online.text.key(version)
+    // "Live" is the name of a song too.
+    if b.is_empty() { return Shape { base: all.clone(), short: all, version: "" } }
+    Shape { base: b.clone(), short: if s.is_empty() { b } else { s }, version: v }
+}
+
+priv fn is_aside(s: str) -> bool {
+    let words = std.text.lower(s).trim()
+    if ownplayer.online.text.has_word(words, RELEASES) { return true }
+    for g in GUESTS.split("|") { if words.starts_with("$g ") { return true } }
+    false
+}
+
+/// Whether two versions are the same: "live at the hall" and "live" are, two remixes by different people are not.
+priv fn same_version(a: str, b: str) -> bool {
+    if a == b { return true }
+    if a.is_empty() || b.is_empty() { return false }
+    if ownplayer.online.text.has_word(a, "remix|rmx|mix") || ownplayer.online.text.has_word(b, "remix|rmx|mix") { return false }
+    for w in VERSIONS.split("|") { if ownplayer.online.text.has_word(a, w) != ownplayer.online.text.has_word(b, w) { return false } }
+    true
+}
+
+/// The library's titles, for finding many songs.
+pub struct Index {
+    shapes: Vec<Shape> = []
+    base: Map<str, Vec<u64>> = Map.new()
+    short: Map<str, Vec<u64>> = Map.new()
+}
+
+pub fn Index.of(tracks: [ownplayer.track.Track]) -> Index {
+    let x = Index {}
+    for i in 0..tracks.len() {
+        let s = shape(tracks[i].title)
+        note(mut x.base, s.base, i)
+        note(mut x.short, s.short, i)
+        x.shapes.push(s)
+    }
+    x
+}
+
+priv fn note(mut m: Map<str, Vec<u64>>, key: str, i: u64) {
+    let all = m.remove(key) ?? []
+    all.push(i)
+    let _ = m.insert(key.clone(), all)
+}
+
+/// The place of a song among the `tracks` the index was made of.
+pub fn Index.find(x: Index, tracks: [ownplayer.track.Track], w: Wanted) -> Option<u64> {
+    let s = shape(w.title)
+    if x.best(tracks, w, s, x.base.lookup(s.base) ?? [], NEAR_MS) is .Some(i) { return .Some(i) }
+    x.best(tracks, w, s, x.short.lookup(s.short) ?? [], CLOSE_MS)
+}
+
+priv fn Index.best(x: Index, tracks: [ownplayer.track.Track], w: Wanted, s: Shape, among: [u64], room: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least = std.u64.MAX
+    for i in among {
+        let t: view ownplayer.track.Track = tracks[i]
+        if !same_version(s.version, x.shapes[i].version) || !same_artist(w.artist, t.artist) { continue }
+        let known = w.duration_ms > 0 && t.duration_ms > 0
+        // The short form needs the length to say that it is the same song.
+        if !known && room == CLOSE_MS { continue }
+        let off = if !known { 0 } else if w.duration_ms > t.duration_ms { w.duration_ms - t.duration_ms } else { t.duration_ms - w.duration_ms }
+        if off > room { continue }
+        let far = off + if !w.album.is_empty() && ownplayer.online.text.key(w.album) == ownplayer.online.text.key(t.album) { 0 } else { ALBUM_MS }
+        if far < least { least = far; best = .Some(i) }
+    }
+    best
+}
+
+/// Whether anyone is in both credits. A song without an artist is nobody's.
+priv fn same_artist(a: str, b: str) -> bool {
+    let (one, two) = (ownplayer.online.text.key(a), ownplayer.online.text.key(b))
+    if one.is_empty() || two.is_empty() { return false }
+    if one == two { return true }
+    let others: Vec<str> = [ownplayer.online.text.key(n) for n in ownplayer.online.artists.split(b)]
+    for n in ownplayer.online.artists.split(a) {
+        let k = ownplayer.online.text.key(n)
+        for o in others { if !k.is_empty() && ownplayer.online.text.join_initials(k) == ownplayer.online.text.join_initials(o) { return true } }
+    }
+    false
+}

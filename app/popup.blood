@@ -6,16 +6,19 @@ const RULES_W: f32 = 680.0
 
 fn popup(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     if a.lists.popup is .None { return }
-    in_front(mut v, "popup", if a.lists.popup is .Rules { RULES_W } else { CARD_W }, t, .List { step: .Cancel }, .List { step: .Cancel }) { mut v =>
+    in_front(mut v, "popup", match a.lists.popup { .Rules => RULES_W, .Import { .. } => IMPORT_W, _ => CARD_W }, t, a.close_popup(), a.close_popup()) { mut v =>
         match a.lists.popup {
             .None => {}
             .Choose { song } => choose(a, song, t, mut v)
-            .Name { text, song, rename } => name(text, rename, !song.is_empty(), t, mut v)
+            .Name { text, song, rename } => name(a, text, rename, !song.is_empty(), t, mut v)
             .Rules => rules(a, t, mut v)
             .Delete => sure(a, t, mut v)
+            .Import { from } => import_card(a, from, t, mut v)
         }
     }
 }
+
+priv fn App.close_popup(a: App) -> Msg { if a.lists.popup is .Import { .. } { .Import { step: .Close } } else { .List { step: .Cancel } } }
 
 /// A card `w` wide over the darkened window. A click beside it sends `away`, and Escape sends `escape`.
 fn in_front(mut v: ui.View<Msg>, key: str, w: f32, t: ownplayer.themes.Theme, move away: Msg, move escape: Msg, body: |mut ui.View<Msg>| -> ()) {
@@ -76,9 +79,9 @@ priv fn choose(a: App, song: str, t: ownplayer.themes.Theme, mut v: ui.View<Msg>
     }
 }
 
-priv fn name(text: str, rename: bool, for_song: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+priv fn name(a: App, text: str, rename: bool, for_song: bool, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     section(mut v, "title", if rename { t.tr("Rename playlist") } else { t.tr("New playlist") }, t)
-    field(mut v, "name", t.tr("Name of the playlist"), text, .Fill, t, |move typed: str| -> Msg { .List { step: .Name { text: typed } } })
+    field(a, mut v, "name", t.tr("Name of the playlist"), text, .Fill, t, |move typed: str| -> Msg { .List { step: .Name { text: typed } } })
     v.on_key(.Enter, ui.Mods {}, .List { step: .Keep })
     v.on_key(.Escape, ui.Mods {}, .List { step: .Cancel })
     v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, gap: 10.0, justify: .End }) { mut v =>
@@ -113,7 +116,7 @@ priv fn rules(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
                 stepper(mut v, "field", t.tr(r.field.name()), 170.0, t, .List { step: .Rule { step: .PickField { at: i } } })
                 stepper(mut v, "test", t.tr(r.how.name()), 190.0, t, .List { step: .Rule { step: .Test { at: i } } })
                 if r.hint().is_empty() { v.spacer("none", .Fill, .Fixed { pt: 1.0 }) } else {
-                    field(mut v, "value", if r.hint() == "Text" { t.tr("Text") } else { t.put("For example {1}", [r.hint()]) }, r.value, .Fill, t, |move text: str| -> Msg { .List { step: .Rule { step: .Value { at: i, text } } } })
+                    field(a, mut v, "value", if r.hint() == "Text" { t.tr("Text") } else { t.put("For example {1}", [r.hint()]) }, r.value, .Fill, t, |move text: str| -> Msg { .List { step: .Rule { step: .Value { at: i, text } } } })
                 }
                 icon_button(mut v, "drop", t.tr("Remove rule"), .Close, 14.0, t.soft, t, .List { step: .Rule { step: .Drop { at: i } } })
             }

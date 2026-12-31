@@ -1,0 +1,246 @@
+/// Bringing in a playlist from another service: the card that leads there, what becomes of the file, and the songs that
+/// aren't in the library.
+namespace ownplayer.app
+
+/// In the order of the menu.
+@derive(Copy, Eq, Show)
+pub enum Origin { YouTube, Spotify, Apple }
+
+const ORIGINS: [Origin; 3] = [.YouTube, .Spotify, .Apple]
+
+fn Origin.name(o: Origin) -> str { match o { .YouTube => "YouTube Music", .Spotify => "Spotify", .Apple => "Apple Music" } }
+fn Origin.mark(o: Origin) -> Icon { match o { .YouTube => .YouTube, .Spotify => .Spotify, .Apple => .AppleMusic } }
+
+/// The site where the listener logs in and gets the file. No service gives its playlists to every app.
+fn Origin.site(o: Origin) -> str { if o is .Spotify { "Exportify" } else { "Tune My Music" } }
+
+fn Origin.page(o: Origin) -> str {
+    match o {
+        .YouTube => "https://www.tunemymusic.com/transfer/youtube-music-to-file"
+        .Spotify => "https://exportify.net"
+        .Apple => "https://www.tunemymusic.com/transfer/apple-music-to-file"
+    }
+}
+
+pub enum ImportStep {
+    Ask { from: Origin }
+    /// Opens the site, and waits for the file.
+    Visit
+    Browse
+    Path { text: str }
+    ReadPath
+    Close
+    /// Writes down the open playlist's missing songs.
+    Export { form: ownplayer.imports.missing.Form }
+    /// Takes the missing song at this place out of the open playlist.
+    Drop { at: u64 }
+}
+
+pub struct Imports {
+    /// The songs in playlists that the library doesn't have, by their ids there.
+    pub missing: Map<str, ownplayer.imports.Wanted> = Map.new()
+    pub ask: Vec<ownplayer.imports.arrivals.Job> = []
+    /// Whether a downloaded file is looked for.
+    pub waiting: bool = false
+    /// The path being typed, where there is no system dialog.
+    pub path: Option<str> = .None
+    pub trouble: str = ""
+    /// Where browsers put what they download, which `main` fills in.
+    pub downloads: str = ""
+}
+
+/// The most of a playlist that is read. No service lets one grow to this.
+const MOST_SONGS: u64 = 20_000
+
+fn App.on_import(mut a: App, move step: ImportStep) needs { sql.Db, std.sys.Clock, std.sys.Fs, ownplayer.folders.FolderPicker } fails { sql.Error } {
+    match move step {
+        .Ask { from } => { a.stop_import(); a.lists.popup = .Import { from }; a.menu = .None }
+        .Visit => if a.lists.popup is .Import { from } {
+            a.online.visit = .Some(from.page())
+            a.imports.trouble = ""
+            if !a.imports.downloads.is_empty() { a.imports.waiting = true; a.imports.ask.push(.Wait { folder: a.imports.downloads.clone() }) }
+        }
+        .Browse => match try ownplayer.folders.FolderPicker.file(a.theme.tr("Choose the playlist file"), a.theme.tr("Import")) {
+            .Ok(.Some(path)) => a.read_list(path)?
+            .Ok(.None) => {}
+            .Err(_) => a.imports.path = .Some("")
+        }
+        .Path { text } => a.imports.path = .Some(move text)
+        .ReadPath => if a.imports.path is .Some(typed) { let path = typed.trim(); if !path.is_empty() { a.read_list(path)? } }
+        .Close => a.stop_import()
+        .Export { form } => { a.menu = .None; a.export_missing(form) }
+        .Drop { at } => if a.open_list() is .Some(i) {
+            a.menu = .None
+            let _ = (try a.lists.all[i].songs.remove(at)).ok()
+            ownplayer.playlists.set_songs(a.lists.all[i])?
+            a.filter()
+        }
+    }
+}
+
+fn App.stop_import(mut a: App) {
+    if a.imports.waiting { a.imports.ask.push(.Halt) }
+    a.imports.waiting = false
+    a.imports.path = .None
+    a.imports.trouble = ""
+    if a.lists.popup is .Import { .. } { a.lists.popup = .None }
+}
+
+priv fn App.read_list(mut a: App, path: str) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error } {
+    let data = std.sys.Fs.read(path) ?? []
+    if data.is_empty() || data.len() > ownplayer.imports.arrivals.MOST { a.imports.trouble = a.theme.tr("That file can't be read."); return }
+    match move (try ownplayer.imports.read(path, data)) {
+        .Ok(sheets) => a.bring_lists(sheets)?
+        .Err(.Packed) => a.imports.trouble = a.theme.tr("That is a zip file. Open it first, and choose the file inside.")
+        .Err(.NoSongs) => a.imports.trouble = a.theme.tr("No songs with a title and an artist were found in that file.")
+    }
+}
+
+/// Makes the playlists, and goes to the first.
+fn App.bring_lists(mut a: App, sheets: [ownplayer.imports.Sheet]) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let x = ownplayer.imports.Index.of(a.tracks)
+    let (here, all, first) = (0u64, 0u64, "")
+    for s in sheets {
+        let name = ownplayer.playlists.clean_name(s.name) ?? a.theme.tr("Imported playlist")
+        let p = ownplayer.playlists.Playlist { id: ownplayer.playlists.create(name)?, name }
+        let lost: Vec<(str, ownplayer.imports.Wanted)> = []
+        for i in 0..std.num.min(s.songs.len(), MOST_SONGS) {
+            let w: view ownplayer.imports.Wanted = s.songs[i]
+            all += 1
+            if x.find(a.tracks, w) is .Some(k) { p.songs.push(a.tracks[k].id.clone()); here += 1; continue }
+            let id = ownplayer.imports.missing.id_of(w)
+            p.songs.push(id.clone())
+            let _ = a.imports.missing.insert(id.clone(), s.songs[i].clone())
+            lost.push((id, s.songs[i].clone()))
+        }
+        ownplayer.imports.missing.save(lost)?
+        ownplayer.playlists.set_songs(p)?
+        if first.is_empty() { first = "${p.id}" }
+        a.lists.all.push(p)
+    }
+    a.stop_import()
+    if first.is_empty() { return }
+    a.go(.Playlist, first)
+    a.tell(if here == all { a.theme.put("Imported {1}. All of them are in your library.", [a.theme.count(all, "song")]) } else { a.theme.put("Imported {1}. {2} of them are in your library.", [a.theme.count(all, "song"), a.theme.number(here)]) })
+}
+
+/// Looks for the missing songs again, after the library changed.
+fn App.find_missing(mut a: App) needs { sql.Db } fails { sql.Error } {
+    if a.imports.missing.is_empty() { return }
+    let x = ownplayer.imports.Index.of(a.tracks)
+    let found: Map<str, str> = Map.new()
+    for (id, w) in a.imports.missing.entries() { if x.find(a.tracks, w) is .Some(i) { let _ = found.insert(id.clone(), a.tracks[i].id.clone()) } }
+    if found.is_empty() { return }
+    for i in 0..a.lists.all.len() {
+        if a.lists.all[i].smart is .Some(_) { continue }
+        let songs: Vec<str> = [if found.lookup(id) is .Some(now) { now.clone() } else { id.clone() } for id in a.lists.all[i].songs]
+        if songs == a.lists.all[i].songs { continue }
+        a.lists.all[i].songs = songs
+        ownplayer.playlists.set_songs(a.lists.all[i])?
+    }
+    for id in found.keys() { let _ = a.imports.missing.remove(id) }
+    a.filter()
+}
+
+/// The songs of a playlist that aren't in the library, in its order.
+fn App.missing_of(a: App, p: ownplayer.playlists.Playlist) -> Vec<ownplayer.imports.Wanted> {
+    if a.imports.missing.is_empty() { return [] }
+    let out: Vec<ownplayer.imports.Wanted> = []
+    for id in p.songs { if a.imports.missing.lookup(id) is .Some(w) { out.push(w.clone()) } }
+    out
+}
+
+priv fn App.export_missing(mut a: App, form: ownplayer.imports.missing.Form) needs { std.sys.Clock, std.sys.Fs, ownplayer.folders.FolderPicker } {
+    let .Some(p) = a.playlist() else { return }
+    let all = a.missing_of(p)
+    if all.is_empty() { return }
+    let name = "${a.theme.put("{1} - missing songs", [p.name.replace("/", "-").replace(":", "-")])}.${form.ending()}"
+    match try ownplayer.folders.FolderPicker.place(a.theme.tr("Export missing songs"), a.theme.tr("Export"), name) {
+        .Ok(.Some(path)) => a.write_missing(path, all, form)
+        .Ok(.None) => {}
+        // Without a dialog it goes where downloads go, beside what may be there already.
+        .Err(_) => {
+            let folder = if a.imports.downloads.is_empty() { a.home.clone() } else { a.imports.downloads.clone() }
+            let path = std.path.join(folder, name)
+            let n = 2u64
+            while std.sys.Fs.exists(path) ?? false { path = std.path.join(folder, "${name[0..name.len() - 4]} $n.${form.ending()}"); n += 1 }
+            a.write_missing(path, all, form)
+        }
+    }
+}
+
+priv fn App.write_missing(mut a: App, path: str, all: [ownplayer.imports.Wanted], form: ownplayer.imports.missing.Form) needs { std.sys.Clock, std.sys.Fs } {
+    if (try std.sys.Fs.write_atomic(path, ownplayer.imports.missing.written(all, form))) is .Err(_) { a.say(a.theme.put("{1} can't be written.", ["$path"])); return }
+    a.tell(a.theme.put("{1} written to {2}", [a.theme.count(all.len(), "song"), "$path"]))
+}
+
+// The card
+
+const IMPORT_W: f32 = 460.0
+
+/// Where the path of a playlist file is typed.
+pub fn import_path_id() -> ui.Id { ui.key("root").child("popup").child("middle").child("card").child("path") }
+
+fn import_card(a: App, from: Origin, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    v.row("head", ui.Box { h: .Fixed { pt: 32.0 }, gap: 12.0, align: .Center }) { mut v =>
+        icon(mut v, "mark", from.mark(), 28.0, ownplayer.themes.ink(t.accent_text))
+        section(mut v, "title", t.put("Import from {1}", [from.name()]), t)
+    }
+    let site = from.site()
+    let steps = [
+        t.put("Open {1} and log in with {2}.", [site.clone(), from.name()])
+        if from is .Spotify { t.tr("Press Export beside the playlist you want.") } else { t.tr("Pick your playlists and download them as a CSV file.") }
+        if a.imports.downloads.is_empty() { t.tr("Choose the file here.") } else { t.tr("OwnPlayer finds the file in your downloads and makes the playlist.") }
+    ]
+    v.col("steps", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+        for i in 0..steps.len() {
+            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                let st = v.style(ui.Style { corners: .Circle, bg: .Some(ownplayer.themes.ink(t.selected)) })
+                v.row("number", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, style: st }) { mut v => words(mut v, "text", "${i + 1}", .Hug, 13.0, ui.FACE_BOLD, t.accent_text) }
+                v.col("said", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v => paragraph(mut v, "text", steps[i], IMPORT_W - 82.0, 14.0, ui.FACE_REGULAR, t.text) }
+            }
+        }
+    }
+    if from is .Apple && std.os.target() is .MacOs {
+        paragraph(mut v, "own", t.tr("Or in the Music app: select the playlist, choose File, Library, Export Playlist, and choose that file here."), IMPORT_W - 46.0, 13.0, ui.FACE_REGULAR, t.soft)
+    }
+    if a.imports.path is .Some(path) {
+        field(a, mut v, "path", t.tr("Path of the playlist file"), path, .Fill, t, |move text: str| -> Msg { .Import { step: .Path { text } } })
+        v.on_key(.Enter, ui.Mods {}, .Import { step: .ReadPath })
+        v.on_key(.Escape, ui.Mods {}, .Import { step: .Close })
+    }
+    if !a.imports.trouble.is_empty() { paragraph(mut v, "trouble", a.imports.trouble, IMPORT_W - 46.0, 13.0, ui.FACE_MEDIUM, t.error) }
+    else if a.imports.waiting { words(mut v, "waiting", t.tr("Waiting for the file"), .Fill, 13.0, ui.FACE_MEDIUM, t.accent_text) }
+    v.row("buttons", ui.Box { h: .Fixed { pt: 42.0 }, gap: 10.0, justify: .End }) { mut v =>
+        pill(mut v, "cancel", t.tr("Cancel"), .None, false, 42.0, t, .Import { step: .Close })
+        if a.imports.path is .Some(_) { pill(mut v, "read", t.tr("Import"), .None, true, 42.0, t, .Import { step: .ReadPath }) } else {
+            pill(mut v, "browse", t.tr("Choose file"), .None, a.imports.waiting, 42.0, t, .Import { step: .Browse })
+            pill(mut v, "visit", t.put("Open {1}", [site]), .None, !a.imports.waiting, 42.0, t, .Import { step: .Visit })
+        }
+    }
+}
+
+// In the playlist
+
+/// A song of the playlist that isn't in the library, where it stands.
+fn missing_row(a: App, at: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    let .Some(p) = a.open_list() else { return }
+    let .Some(w) = a.imports.missing.lookup(a.lists.all[p].songs[at]) else { return }
+    let (title, artist, album) = widths(a)
+    let key = "missing_$at"
+    let pad = v.style(ui.Style { pad: ui.Insets { left: a.row_lead(), top: 0.0, right: 10.0, bottom: 0.0 } })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center, style: pad }) { mut v =>
+        v.describe(0, t.tr("Not in your library"))
+        let dim = v.style(ui.Style { opacity: 0.55 })
+        v.row("song", ui.Box { w: .Fixed { pt: title + artist + album + TIME_W }, h: .Fill, align: .Center, style: dim }) { mut v =>
+            blank_cover(mut v, "cover", 36.0, 6.0, t)
+            v.spacer("g0", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 })
+            words(mut v, "name", w.title, .Fixed { pt: title - 60.0 }, 14.0, ui.FACE_SEMIBOLD, t.soft)
+            v.spacer("g1", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 })
+            if artist > 0.0 { words(mut v, "artist", w.artist, .Fixed { pt: artist - 12.0 }, 14.0, ui.FACE_REGULAR, t.soft); v.spacer("g2", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 }) }
+            if album > 0.0 { words(mut v, "album", w.album, .Fixed { pt: album - 12.0 }, 14.0, ui.FACE_REGULAR, t.soft); v.spacer("g3", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 }) }
+            if w.duration_ms > 0 { words(mut v, "time", ownplayer.track.format_duration(w.duration_ms), .Fixed { pt: TIME_W }, 14.0, ui.FACE_REGULAR, t.soft) }
+        }
+        v.row("end", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End }) { mut v => row_dots(a, mut v, !a.is_carrying(), t, .Missing { at }) }
+    }
+}

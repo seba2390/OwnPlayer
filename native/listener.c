@@ -299,6 +299,8 @@ done:
     return code;
 }
 
+uint32_t op_listen_is_open(void) { return session != NULL; }
+
 size_t op_listen_why(char *out, size_t cap) {
     size_t n = strlen(why);
     if (n > cap) n = cap;
@@ -357,3 +359,17 @@ void op_embed_close(void) {
     give();
     give_back();
 }
+
+#ifndef __APPLE__
+// There is no Neural Engine here. See neural.h.
+#include "neural.h"
+uint32_t op_neural_open(const char *folder, size_t folder_len, uint32_t wait_ms) { (void)folder; (void)folder_len; (void)wait_ms; return 0; }
+uint32_t op_neural_is_open(void) { return 0; }
+int64_t op_neural_begin(const float *samples, size_t count, const uint32_t *letters, size_t letter_count) { (void)samples; (void)count; (void)letters; (void)letter_count; return 0; }
+int64_t op_neural_next(float *out, size_t cap) { (void)out; (void)cap; return FAILED; }
+void op_neural_end(void) {}
+size_t op_neural_why(char *out, size_t cap) { (void)out; (void)cap; return 0; }
+void op_neural_close(void) {}
+void op_neural_forget(void) {}
+uint32_t op_neural_rest(void) { return 0; }
+#endif

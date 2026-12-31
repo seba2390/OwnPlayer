@@ -18,7 +18,7 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSDesktopFolderUsageDescription</key><string>OwnPlayer reads the music in the folders you add.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>OwnPlayer reads the music in the folders you add.</string>
-  <key>NSDownloadsFolderUsageDescription</key><string>OwnPlayer reads the music in the folders you add.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>OwnPlayer reads the music in the folders you add, and picks up playlists you import.</string>
   <key>NSRemovableVolumesUsageDescription</key><string>OwnPlayer reads the music in the folders you add.</string>
   <key>NSNetworkVolumesUsageDescription</key><string>OwnPlayer reads the music in the folders you add.</string>
 </dict>

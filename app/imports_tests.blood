@@ -1,0 +1,101 @@
+namespace ownplayer.app
+
+const FILE: str = "Track Name,Artist Name(s),Album Name,Duration (ms)\nAspen,Bo,,1000\nElm,\"Cy, Dee\",Trees,2000\nCedar,Ann,,1000\nOak,Bo,,3000\n"
+
+test "an imported playlist keeps its order, with what the library lacks between the songs" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        std.sys.Fs.make_dir_all("/d")?
+        std.sys.Fs.write("/d/Road_trip.csv", std.bytes.of_str(FILE))?
+        r.send(.Import { step: .Ask { from: .Spotify } })
+        // There is no dialog here, so the path is typed.
+        r.send(.Import { step: .Browse })
+        r.send(.Import { step: .Path { text: " /d/nothing.csv " } })
+        r.send(.Import { step: .ReadPath })
+        assert !r.app.imports.trouble.is_empty() && r.app.lists.all.is_empty()
+        r.send(.Import { step: .Path { text: "/d/Road_trip.csv" } })
+        r.send(.Import { step: .ReadPath })
+        assert r.app.lists.popup is .None && r.app.at.page is .Playlist && r.app.lists.all[0].name == "Road trip"
+        assert r.titles() == ["Aspen", "Cedar"] && r.app.rows() == 4
+        assert [g.line for g in r.app.ghosts] == [1, 3] && r.app.ghosts[0].missing == .Some(1)
+        // The search looks through them too.
+        r.send(.Search { text: "elm" })
+        r.send(.Open { page: .Playlist, key: "${r.app.lists.all[0].id}" })
+        assert [w.title.clone() for w in r.app.missing_of(r.app.lists.all[0])] == ["Elm", "Oak"]
+        // It is all there after a restart.
+        let again = App.open()?
+        assert again.lists.all[0].songs == r.app.lists.all[0].songs && again.imports.missing.len() == 2
+        r.send(.Import { step: .Drop { at: 3 } })
+        assert r.app.rows() == 3 && App.open()?.lists.all[0].songs.len() == 3 && App.open()?.imports.missing.len() == 1
+    } }
+}
+
+test "a missing song takes its place in the playlist once the library has it" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.imports.waiting = true
+        let _ = r.news.send(.Import { sheets: [ownplayer.imports.Sheet { name: "Trees", songs: [ownplayer.imports.Wanted { title: "Elm", artist: "Cy", duration_ms: 1000 }, ownplayer.imports.Wanted { title: "Birch", artist: "Ann" }] }] })
+        r.send(.Tick)
+        assert r.titles() == ["Birch"] && !r.app.imports.waiting
+        let _ = r.news.send(.Tracks { tracks: [song("Elm", "Cy")], pictured: [], done: 1, total: 1 })
+        let _ = r.news.send(.ScanEnded { found: 4, unread: [], gone: .Remove { ids: [] } })
+        r.send(.Tick)
+        assert r.titles() == ["Elm", "Birch"] && r.app.ghosts.is_empty() && r.app.imports.missing.is_empty()
+        assert App.open()?.lists.all[0].songs[0] == ownplayer.track.stable_id("/m/Elm.flac")
+    } }
+}
+
+test "missing songs are written to a file beside what is there" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.imports.downloads = "/d"
+        std.sys.Fs.make_dir_all("/d")?
+        r.app.bring_lists([ownplayer.imports.Sheet { name: "A/B", songs: [ownplayer.imports.Wanted { title: "Elm", artist: "Cy" }] }])?
+        r.send(.Import { step: .Export { form: .Text } })
+        r.send(.Import { step: .Export { form: .Text } })
+        assert std.sys.Fs.read_text("/d/A-B - missing songs.txt")? == "Cy - Elm\n" && std.sys.Fs.exists("/d/A-B - missing songs 2.txt")?
+    } }
+}
+
+test "waiting for a file goes on until it comes or the card is closed" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.imports.downloads = "/d"
+        r.send(.Import { step: .Ask { from: .YouTube } })
+        r.send(.Import { step: .Visit })
+        assert r.app.online.visit is .Some(url) && url.contains("youtube") && r.app.imports.waiting && r.app.imports.ask[0] is .Wait { .. }
+        r.send(.Import { step: .Close })
+        assert !r.app.imports.waiting && r.app.imports.ask[1] is .Halt && r.app.lists.popup is .None
+        // One that comes too late is left alone.
+        let _ = r.news.send(.Import { sheets: [ownplayer.imports.Sheet { name: "Late", songs: [ownplayer.imports.Wanted { title: "Elm", artist: "Cy" }] }] })
+        r.send(.Tick)
+        assert r.app.lists.all.is_empty()
+    } }
+}
+
+test "the menu, the card and a missing song are drawn, and lead where they say" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        let r = rig()?
+        defer r.close()
+        r.app.bring_lists([ownplayer.imports.Sheet { name: "Road", songs: [ownplayer.imports.Wanted { title: "Elm", artist: "Cy", duration_ms: 65_000 }, ownplayer.imports.Wanted { title: "Aspen", artist: "Bo" }] }])?
+        let w = ui.Scene.open<Msg>(4096, r.app.w, r.app.h)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+        for of in 0..3u64 {
+            r.app.menu = .Some(Menu { of: if of == 0 { .Import } else if of == 1 { .Export } else { .Missing { at: 0 } }, from: ui.Id.none(), box: .Some(ui.Rect.new(300.0, 300.0, 20.0, 20.0)) })
+            w.invalidate()
+            let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+            let row = if of == 0 { "Spotify" } else if of == 1 { "csv" } else { "drop" }
+            assert w.rect_of(ui.key("root").child("menu").child("place").child("card").child(row)) is .Some(_)
+        }
+        r.send(.Import { step: .Ask { from: .Spotify } })
+        r.send(.Import { step: .Browse })
+        w.invalidate()
+        let _ = w.step_with(r.app, mut shell, ui.OutlineText {}, draw)
+        assert r.app.menu is .None && w.rect_of(import_path_id()) is .Some(_)
+    } }
+}

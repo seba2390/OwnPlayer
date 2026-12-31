@@ -6,6 +6,23 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-31
+
+### Added
+
+- Import playlists from Spotify, Apple Music and YouTube Music with the arrow beside the plus at Playlists. You log in
+  on a website in your browser, and OwnPlayer picks up the file it gives you.
+- Songs of such a playlist that aren't in your library stay in it, in grey, and turn into real ones when you add them.
+  "Export missing" saves them as CSV or text.
+
+### Changed
+
+- Timing lyrics on a Mac runs on the Neural Engine and is about six times as fast: a song of four minutes takes some
+  3 seconds instead of 17, and about 200 MB of memory instead of 600. The first time, it prepares itself for a minute or
+  two and uses another 620 MB of disk. Songs that aren't playing wait while the Mac runs on battery or is hot.
+- Text fields have a proper blinking caret. The search field moves its text to the start and gets a clear edge while
+  you type, and has a button that empties it.
+
 ## [0.13.0] - 2026-12-30
 
 ### Changed

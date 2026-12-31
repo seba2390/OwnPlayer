@@ -21,9 +21,10 @@ pub struct Marks {
     pub left_ms: u64 = 0
 }
 
-/// A song that was taken out, shown between the others: the line it is on, and its place in the library.
+/// A song shown between those that can be played: the line it is on, and its place in the library when the agent took it
+/// out, or its place in the playlist when the library doesn't have it.
 @derive(Copy)
-pub struct Ghost { pub line: u64, pub song: u64 }
+pub struct Ghost { pub line: u64, pub song: u64 = 0, pub missing: Option<u64> = .None }
 
 fn Marks.is_empty(m: Marks) -> bool { !m.created && m.added.is_empty() && m.gone.is_empty() }
 
@@ -109,15 +110,35 @@ fn App.tend_marks(mut a: App, ms: u64) {
 /// The songs that were taken out of the open playlist, on the lines where they stood.
 fn App.find_ghosts(a: App) -> Vec<Ghost> {
     let out: Vec<Ghost> = []
-    let .Some(m) = a.marks() else { return out }
-    if !a.query.is_empty() || a.agent.marks[m].gone.is_empty() { return out }
-    let lines: Vec<(str, bool)> = [(a.tracks[i].id.clone(), false) for i in a.shown]
-    for x in a.agent.marks[m].gone {
-        if a.place_of(x.song) is .None { continue }
-        let at = if x.after.is_empty() { 0 } else if lines.find_index({ l => l.0 == x.after }) is .Some(i) { i + 1 } else { lines.len() }
-        let _ = (try lines.insert(at, (x.song.clone(), true))).ok()
+    if a.imports.missing.is_empty() && a.marks() is .None { return out }
+    let lines = a.with_missing()
+    if a.query.is_empty() && a.marks() is .Some(m) {
+        for x in a.agent.marks[m].gone {
+            if a.place_of(x.song) is .None { continue }
+            let at = if x.after.is_empty() { 0 } else if lines.find_index({ l => l.song == x.after }) is .Some(i) { i + 1 } else { lines.len() }
+            let _ = (try lines.insert(at, Line { song: x.song.clone(), gone: true })).ok()
+        }
     }
-    for i in 0..lines.len() { if lines[i].1 && a.place_of(lines[i].0) is .Some(song) { out.push(Ghost { line: i, song }) } }
+    for i in 0..lines.len() {
+        if lines[i].missing is .Some(_) { out.push(Ghost { line: i, missing: lines[i].missing }) }
+        else if lines[i].gone && a.place_of(lines[i].song) is .Some(song) { out.push(Ghost { line: i, song }) }
+    }
+    out
+}
+
+priv struct Line { song: str, gone: bool = false, missing: Option<u64> = .None }
+
+/// The songs shown, with those of the open playlist that aren't in the library where they stand in it.
+priv fn App.with_missing(a: App) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let p = a.open_list() ?? a.lists.all.len()
+    if a.imports.missing.is_empty() || p == a.lists.all.len() { for i in a.shown { out.push(Line { song: a.tracks[i].id.clone() }) }; return out }
+    let row = 0u64
+    for at in 0..a.lists.all[p].songs.len() {
+        let id: view str = a.lists.all[p].songs[at]
+        if row < a.places.len() && a.places[row] == at { out.push(Line { song: a.lists.all[p].songs[at].clone() }); row += 1 }
+        else if a.imports.missing.lookup(id) is .Some(w) && ownplayer.track.has_words("${w.title} ${w.artist} ${w.album}", a.query) { out.push(Line { song: a.lists.all[p].songs[at].clone(), missing: .Some(at) }) }
+    }
     out
 }
 

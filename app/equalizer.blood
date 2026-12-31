@@ -76,7 +76,7 @@ priv fn bands(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
 priv fn profile_line(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     v.row("last", ui.Box { h: .Fixed { pt: 38.0 }, gap: 8.0, align: .Center }) { mut v =>
         if a.naming is .Some(name) {
-            field(mut v, "name", t.tr("Name of the profile"), name, .Fill, t, |move text: str| -> Msg { .Equalize { step: .Name { text } } })
+            field(a, mut v, "name", t.tr("Name of the profile"), name, .Fill, t, |move text: str| -> Msg { .Equalize { step: .Name { text } } })
             v.on_key(.Enter, ui.Mods {}, .Equalize { step: .SaveAs })
             v.on_key(.Escape, ui.Mods {}, .Equalize { step: .CancelName })
             filled_button(mut v, "keep", t.tr("Save"), t, .Equalize { step: .SaveAs })

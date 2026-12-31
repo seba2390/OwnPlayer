@@ -19,7 +19,7 @@ priv fn gaps(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let list_w = if form { std.num.max(a.page_w() - FORM_W - 24.0, 190.0) } else { a.page_w() }
     v.row("columns", ui.Box { w: .Fill, h: .Fill, gap: 24.0 }) { mut v =>
         v.col("left", ui.Box { w: .Fixed { pt: list_w }, h: .Fill, gap: 12.0 }) { mut v =>
-            field(mut v, "find", t.tr("Find a song to change"), f.query, .Fill, t, |move text: str| -> Msg { form_msg(.Find { text }) })
+            field(a, mut v, "find", t.tr("Find a song to change"), f.query, .Fill, t, |move text: str| -> Msg { form_msg(.Find { text }) })
             if f.rows.is_empty() {
                 message(mut v, if f.query.is_empty() { t.tr("Nothing is missing") } else { t.tr("No songs match") }, if f.query.is_empty() { t.tr("Every song has this filled in.") } else { t.put("Nothing has \"{1}\" in its title, artist or album.", ["${f.query}"]) }, t)
             } else {
@@ -84,7 +84,7 @@ priv fn form_card(a: App, f: Form, t: ownplayer.themes.Theme, mut v: ui.View<Msg
         let shown: Vec<ownplayer.edits.Field> = [x for x in ownplayer.edits.FIELDS if !(x is .Lyrics)]
         let row: u64 = 0
         while row * 2 < shown.len() {
-            v.row_ix(row, ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v => for k in (row * 2)..std.num.min(row * 2 + 2, shown.len()) { entry(f, shown[k], (FORM_W - 48.0) / 2.0, t, mut v) } }
+            v.row_ix(row, ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v => for k in (row * 2)..std.num.min(row * 2 + 2, shown.len()) { entry(a, f, shown[k], (FORM_W - 48.0) / 2.0, t, mut v) } }
             row += 1
         }
         lyrics_entry(f, t, mut v)
@@ -117,11 +117,11 @@ fn matches(f: Form, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn entry(f: Form, which: ownplayer.edits.Field, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+priv fn entry(a: App, f: Form, which: ownplayer.edits.Field, w: f32, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let bad = f.wrong == .Some(which)
     v.col(which.key(), ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0 }) { mut v =>
         words(mut v, "label", t.tr(which.label()), .Fill, 13.0, ui.FACE_REGULAR, if bad { t.error } else { t.soft })
-        field(mut v, "value", t.tr(which.label()), f.get(which), .Fill, t, |move text: str| -> Msg { form_msg(.Type { field: which, text }) })
+        field(a, mut v, "value", t.tr(which.label()), f.get(which), .Fill, t, |move text: str| -> Msg { form_msg(.Type { field: which, text }) })
         v.on_key(.Enter, ui.Mods {}, form_msg(.Save))
     }
 }

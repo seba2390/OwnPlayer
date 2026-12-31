@@ -1,0 +1,49 @@
+/// The caret of the field that is being typed in. `ui` draws it as a still line, so here it is made to blink, and the
+/// fields learn which of them has it.
+namespace ownplayer.app
+
+/// How long it shows, and is gone, at a time.
+const BLINK_NS: u64 = 530_000_000
+
+@derive(Copy)
+priv struct Typed { id: ui.Id = ui.Id.none(), sum: u64 = 0 }
+
+pub struct Caret {
+    /// What has the keyboard, which can be a button too.
+    on: ui.Id = ui.Id.none()
+    /// The field that said so while the window was drawn, and what is typed in it.
+    noted: std.cell.Cell<Typed> = std.cell.Cell.new(Typed {})
+    typed: u64 = 0
+    since: u64 = 0
+    shows: bool = true
+    /// Milliseconds until it changes, or 0 when nothing blinks.
+    next_ms: i64 = 0
+}
+
+/// Before the window is drawn again.
+fn Caret.forget(c: Caret) { c.noted.set(Typed {}) }
+
+/// Whether the field `id`, which has `value` in it, is being typed in.
+fn Caret.is_in(c: Caret, id: ui.Id, value: str) -> bool {
+    if id != c.on { return false }
+    let sum = value.len()
+    for b in std.bytes.of_str(value) { sum = sum.wrapping_mul(31).wrapping_add(b.to_u64()) }
+    c.noted.set(Typed { id, sum })
+    true
+}
+
+/// Runs between frames. True when the window has to be drawn again. What was just typed or clicked shows it at once.
+pub fn App.measure_caret(mut a: App, w: ui.Scene<Msg>, now: u64) -> bool { a.caret.move_on(w.focused(), now) }
+
+fn Caret.move_on(mut c: Caret, on: ui.Id, now: u64) -> bool {
+    if on != c.on { c.on = on; c.since = now; c.shows = true; c.next_ms = 0; return true }
+    let now_in = c.noted.get()
+    if on.is_none() || now_in.id != on { c.next_ms = 0; return false }
+    if now_in.sum != c.typed { c.typed = now_in.sum; c.since = now }
+    let gone = now.saturating_sub(c.since)
+    let shows = (gone / BLINK_NS) % 2 == 0
+    c.next_ms = ((BLINK_NS - gone % BLINK_NS) / 1_000_000 + 1).to_i64()
+    let news = shows != c.shows
+    c.shows = shows
+    news
+}

@@ -30,9 +30,22 @@ The button at the end of the play bar, beside the volume, chooses the speakers o
 
 Capitals are otherwise left alone, as many artists choose odd ones.
 
+## Importing playlists
+
+The arrow beside the plus at Playlists brings a playlist from Spotify, Apple Music or YouTube Music. Each opens a website in your browser that hands over the playlist as a file, where you log in; OwnPlayer never sees the login. While the card is open, it takes any playlist file that arrives in your Downloads folder. "Choose a file" takes one from anywhere else: CSV, text, or the XML file that the Music app on a Mac saves under File, Library, Export Playlist.
+
+| From | Website |
+|---|---|
+| Spotify | [Exportify](https://exportify.net) |
+| Apple Music, YouTube Music | [Tune My Music](https://www.tunemymusic.com), free for up to 500 songs. Choose the service, then "Export to file" and CSV. |
+
+These websites are run by others, and their own terms apply.
+
+The playlist has all its songs in their order. Those that aren't in your library are grey, and take their place by themselves once you add them. The dots beside one find it in a shop or take it off the list. "Export missing", at the top of the playlist, saves the grey ones as CSV or text.
+
 ## Timing lyrics on this computer
 
-The button under the lyrics in the full-screen player opens a panel that moves the words earlier or later, and has every word timed on this computer; the second is also in Settings, under Online. It downloads a small speech model once, 301 MB on a Mac, which then listens to the songs that have lyrics and finds when each word is sung, the playing song first. Nothing leaves the computer. On 26 songs, 16 of them Danish, 86 of 100 lines then started within 0.3 seconds of the voice, up from 40.
+The button under the lyrics in the full-screen player opens a panel that moves the words earlier or later, and has every word timed on this computer; the second is also in Settings, under Online. It downloads a small speech model once, 301 MB on a Mac, which then listens to the songs that have lyrics and finds when each word is sung, the playing song first. Nothing leaves the computer. On 26 songs, 16 of them Danish, 86 of 100 lines then started within 0.3 seconds of the voice, up from 40. On a Mac the Neural Engine does the work. It prepares itself for a minute or two the first time, which takes another 620 MB of disk. After that a song takes some 3 seconds, and songs that aren't playing wait while the Mac runs on battery or is hot.
 
 ## Command line
 

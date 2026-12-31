@@ -19,7 +19,8 @@ biographies, and plays. There is no account, and your files are never changed.
   ffmpeg.
 - **Sound map.** See which songs sound alike, worked out on your computer by a small neural network.
 - **Artist news** and **suggestions**, worked out on your computer from what you play.
-- **Playlists**, including smart ones that fill themselves by rules.
+- **Playlists**, including smart ones that fill themselves by rules, and
+  [the ones you bring](USAGE.md#importing-playlists) from Spotify, Apple Music or YouTube Music.
 - **Equalizer**, a **full-screen player** with lyrics timed word by word, and **ten themes**.
 - **Agent Mode.** Let an AI assistant build playlists and play music for you, over
   [MCP](MCP.md).

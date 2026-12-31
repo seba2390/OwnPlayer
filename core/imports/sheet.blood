@@ -1,0 +1,298 @@
+/// Reading a playlist that another service, or a site that logs in there, saved as a file: a table with a line of
+/// names (CSV, or tabs as from Apple's Music), Apple's XML, or plain lines of "Artist - Title".
+namespace ownplayer.imports
+
+/// A song as a service names it.
+@derive(Eq, Show)
+pub struct Wanted {
+    pub title: str
+    pub artist: str = ""
+    pub album: str = ""
+    /// 0 when the file doesn't say.
+    pub duration_ms: u64 = 0
+    pub isrc: str = ""
+    /// Its page at the service, or "".
+    pub url: str = ""
+}
+
+@derive(Eq, Show)
+pub struct Sheet { pub name: str, pub songs: Vec<Wanted> = [] }
+
+@derive(Copy, Eq, Show)
+pub enum Unreadable {
+    /// An archive that has to be opened first.
+    Packed
+    /// Nothing in it that names songs.
+    NoSongs
+}
+
+/// What the columns are called, in the form of `ownplayer.online.text.key`. The Danish ones are Apple's.
+const TITLES: [str; 8] = ["track name", "title", "name", "song", "song title", "track title", "track", "navn"]
+const ARTISTS: [str; 6] = ["artist name s", "artist name", "artist names", "artist", "artists", "kunstner"]
+const ALBUMS: [str; 3] = ["album name", "album", "album title"]
+const LENGTHS: [str; 7] = ["track duration ms", "duration ms", "duration", "length", "time", "tid", "varighed"]
+const PAGES: [str; 5] = ["track uri", "spotify uri", "spotify id", "url", "link"]
+const LISTS: [str; 2] = ["playlist name", "playlist"]
+
+/// The playlists in the file called `file`. A file can hold several.
+pub fn read(file: str, data: [u8]) -> Vec<Sheet> fails { Unreadable } {
+    if data.len() > 3 && data[0] == 'P' && data[1] == 'K' && data[2] == 3 { fail .Packed }
+    let text = text_of(data)
+    // The Music app ends its lines as Macs did long ago.
+    if text.contains("\r") && !text.contains("\n") { text = text.replace("\r", "\n") }
+    let name = name_of(file)
+    let all = if text[0..text.floor_char_boundary(std.num.min(text.len(), 600))].contains("<plist") { from_plist(text, name) } else { from_table(text, name) }
+    all.retain(|s: Sheet| -> bool { !s.songs.is_empty() })
+    if all.is_empty() { fail .NoSongs }
+    all
+}
+
+/// Apple's Music writes its text files in UTF-16.
+priv fn text_of(data: [u8]) -> str {
+    let wide = data.len() >= 2 && ((data[0] == 0xff && data[1] == 0xfe) || (data[0] == 0xfe && data[1] == 0xff))
+    if !wide { return std.text.from_utf8_lossy(data[csv.bom_len(data)..data.len()]) }
+    let low: u64 = if data[0] == 0xff { 0 } else { 1 }
+    let out = ""
+    let high: u32 = 0
+    let i: u64 = 2
+    while i + 1 < data.len() {
+        let u = data[i + low].to_u32() | (data[i + 1 - low].to_u32() << 8)
+        i += 2
+        if u >= 0xd800 && u < 0xdc00 { high = u; continue }
+        let c = if u >= 0xdc00 && u < 0xe000 { if high == 0 { 0xfffdu32 } else { 0x10000 + ((high - 0xd800) << 10) + (u - 0xdc00) } } else { u }
+        high = 0
+        std.text.push_scalar(mut out, std.text.Char(c))
+    }
+    out
+}
+
+/// "my_road_trip (1).csv" is "my road trip".
+pub fn name_of(file: str) -> str {
+    let s = ownplayer.track.file_name(file).clone()
+    if (try s.rfind(".")) is .Ok(i) && i > 0 { s = s[0..i].clone() }
+    s = s.replace("_", " ").trim()
+    let q = ownplayer.online.text.qualifier(s)
+    let copy: Option<u64> = try std.num.parse_u64(q)
+    if copy is .Some(_) { s = ownplayer.online.text.without_qualifier(s) }
+    ownplayer.online.text.squeeze(s)
+}
+
+// Tables
+
+struct Columns {
+    title: Option<u64> = .None
+    artist: Option<u64> = .None
+    album: Option<u64> = .None
+    length: Option<u64> = .None
+    isrc: Option<u64> = .None
+    page: Option<u64> = .None
+    list: Option<u64> = .None
+    kind: Option<u64> = .None
+    in_ms: bool = false
+}
+
+priv fn columns_of(head: [str]) -> Columns {
+    let keys: Vec<str> = [ownplayer.online.text.key(h) for h in head]
+    let length = column(keys, LENGTHS)
+    Columns {
+        title: column(keys, TITLES), artist: column(keys, ARTISTS), album: column(keys, ALBUMS), length, isrc: column(keys, ["isrc"]), page: column(keys, PAGES)
+        list: column(keys, LISTS), kind: column(keys, ["type"]), in_ms: if length is .Some(i) { keys[i].ends_with(" ms") } else { false }
+    }
+}
+
+/// Where the first of `names` that there is stands.
+priv fn column(keys: [str], names: [str]) -> Option<u64> {
+    for n in names { for i in 0..keys.len() { if keys[i] == n { return .Some(i) } } }
+    .None
+}
+
+priv fn from_table(text: str, name: str) -> Vec<Sheet> {
+    let end = (try text.find("\n")).ok() ?? text.len()
+    let first: view str = text[0..end]
+    let delimiter: u8 = if first.contains("\t") { '\t' } else if first.contains(";") && !first.contains(",") { ';' } else { ',' }
+    let rows = rows_of(text, delimiter)
+    if rows.is_empty() { return [] }
+    let c = columns_of(rows[0])
+    let .Some(title) = c.title else { return from_lines(text, name) }
+    // A table with titles alone can't be matched, and is more likely about something else.
+    if c.artist is .None { return from_lines(text, name) }
+    let out: Vec<Sheet> = []
+    for r in rows[1..rows.len()] {
+        // Tune My Music also lists artists and albums that are followed.
+        let kind = ownplayer.online.text.key(cell(r, c.kind))
+        if kind == "artist" || kind == "album" { continue }
+        let w = Wanted {
+            title: cell(r, .Some(title)), artist: credit(cell(r, c.artist)), album: cell(r, c.album), duration_ms: length_of(cell(r, c.length), c.in_ms)
+            isrc: cell(r, c.isrc), url: page_of(cell(r, c.page))
+        }
+        if w.title.is_empty() { continue }
+        let list = cell(r, c.list)
+        put(mut out, if list.is_empty() { name } else { list }, tidied(w))
+    }
+    out
+}
+
+priv fn rows_of(text: str, delimiter: u8) -> Vec<Vec<str>> {
+    // The Music app puts no quotes around anything, so a quote there belongs to the name, as in 12" Mix.
+    if delimiter == 9u8 { return [[c.trim() for c in l.split("\t")] for l in text.lines()] }
+    let data = std.bytes.of_str(text)
+    let out: Vec<Vec<str>> = []
+    let at = csv.Cursor.new(0, 1)
+    let rec = csv.OwnedRecord.new()
+    loop {
+        let from = at.at
+        match try at.next_record(data, csv.Options { delimiter }, mut rec) {
+            .Ok(.None) => return out
+            .Ok(.Some(_)) => out.push([std.text.from_utf8_lossy(rec.field(i)).trim() for i in 0..rec.len()])
+            // A quote that is never closed: the line is cut at its delimiters alone.
+            .Err(_) => {
+                let end = from
+                while end < data.len() && data[end] != 10u8 { end = end + 1 }
+                out.push([c.trim() for c in std.text.from_utf8_lossy(data[from..end]).split(std.text.from_utf8_lossy([delimiter]))])
+                at = csv.Cursor.new(end + 1, 1)
+            }
+        }
+    }
+}
+
+priv fn cell(row: [str], at: Option<u64>) -> str { if at is .Some(i) && i < row.len() { row[i].clone() } else { "" } }
+
+priv fn put(mut out: Vec<Sheet>, name: str, move w: Wanted) {
+    for i in 0..out.len() { if out[i].name == name { out[i].songs.push(w); return } }
+    out.push(Sheet { name: name.clone(), songs: [w] })
+}
+
+/// "A;B" and "A,B" are "A, B", as credits are written elsewhere.
+priv fn credit(s: str) -> str {
+    let out = ""
+    let last: std.text.Char = ' '
+    let gap = false
+    for c in s.chars() {
+        let digit = c >= '0' && c <= '9'
+        if gap && c != ' ' { out.push(if last == ',' && digit { "" } else { " " }) }
+        gap = c == ';' || c == ','
+        std.text.push_scalar(mut out, if c == ';' { ',' } else { c })
+        last = c
+    }
+    out
+}
+
+/// "3:25", "205" seconds, or milliseconds. No song lasts so many seconds that the last two are confused.
+priv fn length_of(s: str, in_ms: bool) -> u64 {
+    if s.contains(":") {
+        let sum: u64 = 0
+        for part in s.split(":") { 
+            let part_of: Option<u64> = try std.num.parse_u64(part.trim())
+            let .Some(n) = part_of else { return 0 }
+            if n > 100_000 { return 0 }
+            sum = sum * 60 + n
+        }
+        return sum * 1000
+    }
+    let n = (try std.num.parse_f64(s)).ok() ?? 0.0
+    if !(n > 0.0 && n < 1_000_000_000.0) { return 0 }
+    if in_ms || n > 20_000.0 { n.to_u64() } else { (n * 1000.0).to_u64() }
+}
+
+/// A Spotify address in either form as its page, and any other https page as it is.
+priv fn page_of(s: str) -> str {
+    let id = if s.starts_with("spotify:track:") { s[14..s.len()].clone() } else { s.clone() }
+    if id.len() == 22 && std.bytes.of_str(id).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }) { return "https://open.spotify.com/track/$id" }
+    if s.starts_with("https://") { s.clone() } else { "" }
+}
+
+/// Lines of "Artist - Title". Anything else in them means that it isn't a list of songs.
+priv fn from_lines(text: str, name: str) -> Vec<Sheet> {
+    let songs: Vec<Wanted> = []
+    let lines: u64 = 0
+    for l in text.lines() {
+        if l.trim().is_empty() { continue }
+        lines += 1
+        if (try l.find(" - ")) is .Ok(i) { songs.push(tidied(Wanted { artist: l[0..i].trim(), title: l[i + 3..l.len()].trim() })) }
+    }
+    if songs.len() * 10 < lines * 9 { return [] }
+    [Sheet { name: name.clone(), songs }]
+}
+
+// What videos are called
+
+const EXTRAS: str = "official|video|videoclip|audio|lyrics|lyric|visualizer|visualiser|hd|hq|4k|mv|m/v"
+
+/// Takes away what YouTube puts around a song: "Ann - Topic", and "Ann - Elm (Official Video)".
+priv fn tidied(move w: Wanted) -> Wanted {
+    if w.artist.ends_with(" - Topic") { w.artist = w.artist[0..w.artist.len() - 8].trim() }
+    if w.artist.len() > 4 && w.artist.ends_with("VEVO") { w.artist = w.artist[0..w.artist.len() - 4].trim() }
+    let out = ""
+    let rest = w.title.clone()
+    while cut(rest) is .Some(p) {
+        out.push(p.0)
+        if !ownplayer.online.text.has_word(p.1, EXTRAS) { out.push(p.1) }
+        rest = p.2.clone()
+    }
+    out.push(rest)
+    let title = ownplayer.online.text.squeeze(out)
+    if !title.is_empty() { w.title = title }
+    if (try w.title.find(" - ")) is .Ok(i) && i > 0 {
+        let before = w.title[0..i].trim()
+        let after = w.title[i + 3..w.title.len()].trim()
+        if !after.is_empty() && (w.artist.is_empty() || joined(before) == joined(w.artist)) { w.title = after; if w.artist.is_empty() { w.artist = before } }
+    }
+    w
+}
+
+/// "AnnMusic" and "Ann Music" are one channel.
+priv fn joined(s: str) -> str { ownplayer.online.text.key(s).replace(" ", "") }
+
+/// What stands before the first bracket, the bracket with what is in it, and the rest.
+pub fn cut(s: str) -> Option<(str, str, str)> {
+    for i in 0..s.len() {
+        let close = if s.byte(i) == '(' { ")" } else if s.byte(i) == '[' { "]" } else { continue }
+        let .Ok(end) = try s.find_from(close, i) else { return .None }
+        return .Some((s[0..i].clone(), s[i..end + 1].clone(), s[end + 1..s.len()].clone()))
+    }
+    .None
+}
+
+// Apple's XML
+
+/// The songs stand first, each under its number, and the playlist after them names the numbers in its order.
+priv fn from_plist(text: str, name: str) -> Vec<Sheet> {
+    let s = xml.Scanner.new()
+    s.push(std.bytes.of_str(text))
+    s.finish()
+    let songs: Map<str, Wanted> = Map.new()
+    let out: Vec<Sheet> = []
+    let (key, value) = ("", "")
+    let id = ""
+    let w = Wanted { title: "" }
+    let listed = false
+    loop {
+        let .Ok(step) = try s.next() else { break }
+        let .Token { token } = step else { break }
+        match token.kind {
+            .Text => value = xml.decode(token.content(s.buffer()))
+            .StartTag => value = ""
+            .EndTag => {
+                if token.named(s.buffer(), "key") { key = move value; value = ""; continue }
+                if token.named(s.buffer(), "dict") { if !listed && !id.is_empty() { let _ = songs.insert(id.clone(), w.clone()); id = "" }; continue }
+                if token.named(s.buffer(), "array") { continue }
+                match key {
+                    "Track ID" => if listed {
+                        if !out.is_empty() && songs.lookup(value) is .Some(x) && !x.title.is_empty() { let n = out.len() - 1; out[n].songs.push(tidied(x)) }
+                    } else { id = value.clone(); w = Wanted { title: "" } }
+                    "Name" => if listed { let n = out.len() - 1; if out[n].songs.is_empty() { out[n].name = value.trim() } } else { w.title = value.trim() }
+                    "Artist" => w.artist = value.trim()
+                    "Album" => w.album = value.trim()
+                    "Total Time" => w.duration_ms = std.num.parse_u64(value) ?? 0
+                    _ => {}
+                }
+                value = ""
+            }
+            _ => {}
+        }
+        if key == "Playlists" && !listed { listed = true; out.push(Sheet { name: name.clone() }) }
+        // A whole library has many playlists in one file.
+        if listed && key == "Playlist ID" { let n = out.len() - 1; if !out[n].songs.is_empty() { out.push(Sheet { name: name.clone() }) }; key = "" }
+    }
+    out
+}

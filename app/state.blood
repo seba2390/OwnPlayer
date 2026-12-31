@@ -93,6 +93,7 @@ pub enum Msg {
     Setting { step: SettingStep }
     Equalize { step: Tuning }
     List { step: ListStep }
+    Import { step: ImportStep }
     /// A song of a playlist is dragged to another place in it.
     Carry { step: CarryStep }
     Online { step: OnlineStep }
@@ -152,7 +153,7 @@ pub struct App {
     pub years: Vec<ownplayer.browse.Group> = []
     /// Indexes into `tracks`, in the order shown.
     pub shown: Vec<u64> = []
-    /// Songs that the agent took out of the open playlist, drawn between those shown.
+    /// Songs of the open playlist that can't be played, drawn between those shown.
     pub ghosts: Vec<Ghost> = []
     /// On the queue page, each row's place in the queue; on a playlist, each row's place in it. They
     /// differ from the row once a song leaves the library.
@@ -175,6 +176,8 @@ pub struct App {
     pub error: Option<str> = .None
     /// A line that goes away by itself, and when.
     pub brief: Option<(str, u64)> = .None
+    /// Whether what is said went well.
+    pub pleased: bool = false
     /// The path being typed, where there is no system folder dialog.
     pub typing: Option<str> = .None
     /// The folder that was asked to be removed.
@@ -208,6 +211,8 @@ pub struct App {
     /// How many seconds the clock on the wall is ahead of UTC.
     pub zone_s: i64 = 0
     pub lists: Lists = Lists {}
+    pub imports: Imports = Imports {}
+    pub caret: Caret = Caret {}
     pub glance: Glance = Glance {}
     /// Ticks to go before an idle window slows down.
     awake: u64 = AWAKE
@@ -270,6 +275,7 @@ pub fn App.open() -> App needs { sql.Db, ownplayer.output.AudioOut } fails { sql
     a.last_dance = match dance_from(ownplayer.store.setting("visualizer")? ?? "") { .Off => .Silk, d => d }
     a.player.equalizer = a.presets.now
     a.lists.all = ownplayer.playlists.load()?
+    a.imports.missing = ownplayer.imports.missing.load()?
     a.open_online()?
     a.open_news()?
     a.open_prefs()?
@@ -300,6 +306,11 @@ const AWAKE: u64 = 8
 /// Milliseconds until the next look at the player and at finished work. Every look draws the whole window, so there are
 /// no more of them than what is on screen needs: a song that plays only moves its time and a bar of its waveform.
 pub fn App.tempo(a: App) -> i64 {
+    let pace = a.pace()
+    if a.caret.next_ms > 0 && !a.hidden { std.num.min(pace, a.caret.next_ms) } else { pace }
+}
+
+priv fn App.pace(a: App) -> i64 {
     if a.moves() { return if a.hidden { HIDDEN_MS } else { 16 } }
     if a.is_flowing() && !a.hidden {
         let now = a.shown_ms()

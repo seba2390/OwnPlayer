@@ -155,3 +155,18 @@ test "the places the measuring points at are a song and a line of the side panel
         }
     } }
 }
+
+const IMPORT_LIMIT: u64 = 300_000_000
+
+test "a playlist of 500 songs finds its place in a library of 5,000 at once" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, Deaf, ownplayer.folders.FolderPicker.Typed } { provide { std.sys.Random.Fixed, sql.sqlite.Memory } {
+        ownplayer.store.migrate()?
+        ownplayer.store.save([song("Song $i", "Ann ${i % 300}") for i in 0..5_000])?
+        let r = rig()?
+        defer r.close()
+        let start = std.sys.Clock.now()
+        r.app.bring_lists([ownplayer.imports.Sheet { name: "Road", songs: [ownplayer.imports.Wanted { title: "Song ${i * 11}", artist: "Ann ${i * 11 % 300}" } for i in 0..500] }])?
+        let took = std.sys.Clock.now() - start
+        assert took < IMPORT_LIMIT
+    } }
+}

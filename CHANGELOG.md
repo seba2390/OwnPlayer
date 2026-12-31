@@ -6,6 +6,19 @@ All notable changes to OwnPlayer are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Import playlists from Spotify, Apple Music and YouTube Music with the arrow beside the plus at Playlists. You log in
+  on a website in your browser, and OwnPlayer picks up the file it gives you.
+- Songs of such a playlist that aren't in your library stay in it, in grey, and turn into real ones when you add them.
+  "Export missing" saves them as CSV or text.
+
+### Changed
+
+- @TIMING@
+- Text fields have a proper blinking caret. The search field moves its text to the start and gets a clear edge while
+  you type, and has a button that empties it.
+
 ## [0.13.0] - 2026-12-30
 
 ### Changed

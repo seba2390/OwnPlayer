@@ -64,3 +64,10 @@ test "missing songs are written so that they can be read again" {
     assert (read("a.csv", ownplayer.imports.missing.written(all, .Csv)) ?? [])[0].songs == all
     assert ownplayer.imports.missing.written(all, .Text) == std.bytes.of_str("Ann - Æble, \"rød\"\nBo - Oak\n")
 }
+
+test "a quote that is never closed costs no songs" {
+    let tabs = sheets("Mix.txt", "Name\tArtist\nElm\tAnn\n12\" Mix\tBo\n\"Oak\t7\" Band\nAsh\tCy")
+    assert [w.title.clone() for w in tabs[0].songs] == ["Elm", "12\" Mix", "\"Oak", "Ash"]
+    let commas = sheets("Mix.csv", "Name,Artist\n\"Elm\",Ann\n\"Oak,Bo\nAsh,Cy")
+    assert [w.artist.clone() for w in commas[0].songs] == ["Ann", "Bo", "Cy"]
+}

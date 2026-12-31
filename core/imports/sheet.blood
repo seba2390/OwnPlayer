@@ -131,15 +131,25 @@ priv fn from_table(text: str, name: str) -> Vec<Sheet> {
 }
 
 priv fn rows_of(text: str, delimiter: u8) -> Vec<Vec<str>> {
+    // The Music app puts no quotes around anything, so a quote there belongs to the name, as in 12" Mix.
+    if delimiter == 9u8 { return [[c.trim() for c in l.split("\t")] for l in text.lines()] }
     let data = std.bytes.of_str(text)
     let out: Vec<Vec<str>> = []
     let at = csv.Cursor.new(0, 1)
     let rec = csv.OwnedRecord.new()
     loop {
-        // What follows a broken quote can't be told apart any more.
-        let row = at.next_record(data, csv.Options { delimiter }, mut rec) catch { _ => return out }
-        if row is .None { return out }
-        out.push([std.text.from_utf8_lossy(rec.field(i)).trim() for i in 0..rec.len()])
+        let from = at.at
+        match try at.next_record(data, csv.Options { delimiter }, mut rec) {
+            .Ok(.None) => return out
+            .Ok(.Some(_)) => out.push([std.text.from_utf8_lossy(rec.field(i)).trim() for i in 0..rec.len()])
+            // A quote that is never closed: the line is cut at its delimiters alone.
+            .Err(_) => {
+                let end = from
+                while end < data.len() && data[end] != 10u8 { end = end + 1 }
+                out.push([c.trim() for c in std.text.from_utf8_lossy(data[from..end]).split(std.text.from_utf8_lossy([delimiter]))])
+                at = csv.Cursor.new(end + 1, 1)
+            }
+        }
     }
 }
 

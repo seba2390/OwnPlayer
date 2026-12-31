@@ -12,7 +12,7 @@ const LOOK_NS: u64 = 1_000_000_000
 /// No playlist takes this much.
 pub const MOST: u64 = 33_554_432
 
-pub fn worker(jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Fs, std.sys.Clock } {
+pub fn worker(jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Fs } {
     loop {
         let .Ok(job) = try jobs.recv() else { return }
         let next: Option<Job> = .Some(job)
@@ -25,7 +25,7 @@ pub fn worker(jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.work
 }
 
 /// Returns the job that cut it short.
-priv fn wait(folder: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) -> Option<Job> needs { std.sys.Fs, std.sys.Clock } {
+priv fn wait(folder: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) -> Option<Job> needs { std.sys.Fs } {
     let .Some(old) = lists_in(folder) else { return .None }
     // Files that were looked into, by the size they had: one may still have been on its way.
     let seen: Map<str, u64> = Map.new()

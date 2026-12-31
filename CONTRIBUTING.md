@@ -46,7 +46,8 @@ replaced; see [docs/COMPONENTS.md](docs/COMPONENTS.md).
 | `core/` | Library, decoding, queue, transport, storage, workers, and the services adapters implement. No window. | The standard library, and the services it declares |
 | `core/formats/` | Reading tags, finding the samples in WAV and AIFF, and playing FLAC from any place (`flac_stream`) | `core/track.blood`, `core/tape.blood` and Blood's `flac` package |
 | `core/sound/` | What a song sounds like: cutting stretches out of it (`clips`), the neural network (`onnx`, `clmr`), the larger model that can be downloaded (`mel`, `finer`), the stored results (`features`) and the workers (`listen`) | `core/`, its services, ONNX Runtime through `native/listener.c` |
-| `core/timing/` | Timing lyrics by listening: the model's service (`listener`), finding the words in what it hears (`path`, `timing`), its download, what is kept (`store`) and the worker | `core/`, ONNX Runtime through `native/listener.c` |
+| `core/imports/` | Playlists from other services: reading their files (`sheet`), finding their songs in the library (`match`), the songs that aren't there (`missing`) and watching the Downloads folder (`arrivals`) | `core/`, Blood's `csv` and `xml` packages |
+| `core/timing/` | Timing lyrics by listening: the model's service (`listener`), finding the words in what it hears (`path`, `timing`), its download, what is kept (`store`) and the worker | `core/`, ONNX Runtime through `native/listener.c`, Core ML through `native/neural.m` |
 | `core/online/` | One file for each source, the order they are asked in (`gather`, `lyrics_sources`, `albums`), what is kept (`store`), an artist's releases each once and with their first year (`discography`), the short biography (`digest`), the years things first came out (`first`), what files have wrong (`fixes`), new and coming releases (`news`), which of several namesakes is meant (`ids`), and the two workers (`worker`), which look up albums, artists and lyrics side by side. `web` spaces out the requests and is the only door to the network | `core/`, Blood's `http` package |
 | `core/updates/` | Looking for a newer OwnPlayer on GitHub (`release`), its changelog in parts (`notes`), putting it in the place of this one (`install`), and the worker. `OWNPLAYER_PRETEND_VERSION=0.5.0` makes the app take itself for an older one, to see the card | `core/`, `core/online/web.blood` |
 | `core/map/` | Which songs are alike (`graph`), their groups (`communities`), where they go (`layout`) and the view onto them (`camera`) | The standard library |
@@ -54,7 +55,7 @@ replaced; see [docs/COMPONENTS.md](docs/COMPONENTS.md).
 | `app/settings/` | The settings: what can be chosen and how it is kept (`prefs`), and one file for each tab | `core/`, `ui`, the rest of `app/` |
 | `app/` | The window: state (`state`), what actions do (`update`), and one file for each part that is drawn | `core/`, `ui` |
 | `adapters/` | Everything that isn't native Blood, one file each | The service it implements |
-| `native/`, `vendor/` | The C behind `adapters/miniaudio.blood` | |
+| `native/`, `vendor/` | The C behind `adapters/miniaudio.blood` and `adapters/onnx_runtime.blood`. `neural_parts.c` rewrites the lyrics model for Core ML, and `neural.m` runs it. | |
 | `package/` | Icons and the scripts that make the Mac app and the Linux packages | |
 | `measure.blood` | `--measure` | All of it |
 | `options.blood` | The command line | The standard library |

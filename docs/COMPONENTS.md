@@ -38,7 +38,7 @@ Artist photos and biographies, album covers, genres, years and lyrics. Once a ne
 
 - Songs play from disk a few seconds at a time, so length costs no memory. If the disk goes away, the song breaks off within seconds.
 - MP3, M4A/AAC, Ogg and WMA are unpacked whole by ffmpeg before their first play, about 10 MB a minute on disk, so an hour-long one takes a moment to start the first time.
-- Timing lyrics takes some 20 seconds a song on an M1 Pro and some 600 MB of memory while it works, 1.1 GB at its peak, which it gives back when it is done. Started from a terminal, macOS keeps some 500 MB of it. Screamed lyrics and heavy mixes are followed least well; lines it isn't sure of keep the time they came with.
+- Timing lyrics takes some 3 seconds a song on an M1 Pro and about 200 MB of memory while it works. The first time, preparing the model takes a minute or two, and it stays on disk with 620 MB more. On Linux, and on a Mac whose Neural Engine can't be used, a song takes some 17 seconds on the same processor, or far longer in the background, and some 600 MB, 1.1 GB at its peak. Screamed lyrics and heavy mixes are followed least well; lines it isn't sure of keep the time they came with.
 - Files with more than two channels are mixed down by ffmpeg.
 - Blood's window has no screen reader support on Linux.
 - Playback is not gapless: the next song is decoded when the last one ends.

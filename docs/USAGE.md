@@ -45,7 +45,7 @@ The playlist has all its songs in their order. Those that aren't in your library
 
 ## Timing lyrics on this computer
 
-The button under the lyrics in the full-screen player opens a panel that moves the words earlier or later, and has every word timed on this computer; the second is also in Settings, under Online. It downloads a small speech model once, 301 MB on a Mac, which then listens to the songs that have lyrics and finds when each word is sung, the playing song first. Nothing leaves the computer. On 26 songs, 16 of them Danish, 86 of 100 lines then started within 0.3 seconds of the voice, up from 40. On a Mac the Neural Engine does the work. It prepares itself the first time, and songs that aren't playing wait while the Mac runs on battery or is hot.
+The button under the lyrics in the full-screen player opens a panel that moves the words earlier or later, and has every word timed on this computer; the second is also in Settings, under Online. It downloads a small speech model once, 301 MB on a Mac, which then listens to the songs that have lyrics and finds when each word is sung, the playing song first. Nothing leaves the computer. On 26 songs, 16 of them Danish, 86 of 100 lines then started within 0.3 seconds of the voice, up from 40. On a Mac the Neural Engine does the work. It prepares itself for a minute or two the first time, which takes another 620 MB of disk. After that a song takes some 3 seconds, and songs that aren't playing wait while the Mac runs on battery or is hot.
 
 ## Command line
 

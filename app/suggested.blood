@@ -297,14 +297,14 @@ const SHOPS: [Shop; 5] = [.Bandcamp, .AppleMusic, .Spotify, .Deezer, .YouTube]
 
 fn Shop.name(s: Shop) -> str { match s { .Bandcamp => "Bandcamp", .AppleMusic => "Apple Music", .Spotify => "Spotify", .Deezer => "Deezer", .YouTube => "YouTube" } }
 
-/// Where a suggestion is searched for there.
-fn Shop.page(s: Shop, p: ownplayer.suggest.Pick) -> str {
-    let what = if p.is_song() { "${p.artist} ${p.title}" } else { p.artist.clone() }
+/// Where an artist, or a song when there is a `title`, is searched for there.
+fn Shop.page(s: Shop, artist: str, title: str) -> str {
+    let what = if title.is_empty() { artist.clone() } else { "$artist $title" }
     match s {
         .Bandcamp => ownplayer.online.text.url("https://bandcamp.com/search", [("q", what)])
         .AppleMusic => ownplayer.online.text.url("https://music.apple.com/search", [("term", what)])
         .Spotify => "https://open.spotify.com/search/${ownplayer.online.text.segment(what)}"
         .Deezer => "https://www.deezer.com/search/${ownplayer.online.text.segment(what)}"
-        .YouTube => web_page(p.artist, p.title)
+        .YouTube => web_page(artist, title)
     }
 }

@@ -1,0 +1,61 @@
+/// Waits for a playlist to be downloaded while its card is open, so that the listener doesn't have to look for the file.
+/// It runs in a worker: on a Mac the first look into the folder waits for the listener's leave.
+namespace ownplayer.imports.arrivals
+
+pub enum Job {
+    /// Tells of the first new file in `folder` that has songs.
+    Wait { folder: str }
+    Halt
+}
+
+const LOOK_NS: u64 = 1_000_000_000
+/// No playlist takes this much.
+pub const MOST: u64 = 33_554_432
+
+pub fn worker(jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) needs { std.sys.Fs, std.sys.Clock } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        let next: Option<Job> = .Some(job)
+        while move next is .Some(j) {
+            next = .None
+            if j is .Wait { folder } { next = wait(folder, jobs, news) }
+        }
+        if jobs.is_closed() { return }
+    }
+}
+
+/// Returns the job that cut it short.
+priv fn wait(folder: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<ownplayer.worker.News>) -> Option<Job> needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(old) = lists_in(folder) else { return .None }
+    // Files that were looked into, by the size they had: one may still have been on its way.
+    let seen: Map<str, u64> = Map.new()
+    loop {
+        match move jobs.recv_timeout(LOOK_NS) { .Ok(job) => return .Some(job), .Err(e) => if e is .Closed { return .None } }
+        for name in lists_in(folder) ?? [] {
+            if old.contains(name) { continue }
+            let path = std.path.join(folder, name)
+            let data = std.sys.Fs.read(path) ?? []
+            if data.is_empty() || data.len() > MOST || seen.lookup(name) == .Some(data.len()) { continue }
+            let _ = seen.insert(name.clone(), data.len())
+            if (try ownplayer.imports.read(name, data)) is .Ok(sheets) { let _ = news.send(.Import { sheets }); return .None }
+        }
+    }
+}
+
+/// The names of the files that could be a playlist, or `.None` when the folder can't be read.
+priv fn lists_in(folder: str) -> Option<Vec<str>> needs { std.sys.Fs } {
+    let .Ok(all) = try std.sys.Fs.list(folder) else { return .None }
+    .Some([e.name.clone() for e in all if is_list(e.name)])
+}
+
+fn is_list(name: str) -> bool { !name.starts_with(".") && match ownplayer.track.extension(name) { "csv" => true, "tsv" => true, "txt" => true, "xml" => true, _ => false } }
+
+/// Where browsers put what they download. On Linux a file says so, as the folder has another name in every language.
+pub fn downloads(home: str) -> str needs { std.sys.Fs } {
+    if home.is_empty() { return "" }
+    let said = std.text.from_utf8_lossy(std.sys.Fs.read(std.path.join(home, ".config/user-dirs.dirs")) ?? [])
+    for l in said.lines() {
+        if l.starts_with("XDG_DOWNLOAD_DIR=") { return l[17..l.len()].trim().replace("\"", "").replace("$$HOME", home) }
+    }
+    std.path.join(home, "Downloads")
+}

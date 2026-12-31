@@ -6,6 +6,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     // A card in front takes the keys too.
     if !a.shows_update() && !a.shows_crash() && !a.shows_finer() { keys(a, mut v) }
     a.pointed.forget()
+    a.caret.forget()
     v.stack("root", ui.Box.fill()) { mut v =>
         if a.at.page is .Player { player_page(a, t, mut v); scrollbars(a, false, t, mut v); equalizer(a, t, mut v); play_on(a, t, mut v); lyric_panel(a, t, mut v); popup(a, t, mut v); similar_songs(a, t, mut v); crash_card(a, t, mut v); update_card(a, t, mut v); scrollbars(a, true, t, mut v); return }
         if a.is_opening() {
@@ -104,7 +105,7 @@ priv fn notice(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let row = ui.Box { h: .Fixed { pt: NOTICE_H }, gap: 10.0, align: .Center, style: st }
     if a.typing is .Some(path) {
         v.row("notice", row) { mut v =>
-            field(mut v, "folder", t.tr("Path of your music folder"), path, .Fill, t, |move text: str| -> Msg { .TypeFolder { text } })
+            field(a, mut v, "folder", t.tr("Path of your music folder"), path, .Fill, t, |move text: str| -> Msg { .TypeFolder { text } })
             v.on_key(.Enter, ui.Mods {}, .ConfirmFolder)
             v.on_key(.Escape, ui.Mods {}, .CancelFolder)
             filled_button(mut v, "confirm", t.tr("Add"), t, .ConfirmFolder)
@@ -112,7 +113,7 @@ priv fn notice(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
         }
     } else if a.error is .Some(text) {
         v.row("notice", row) { mut v =>
-            words(mut v, "text", text, .Fill, 13.5, ui.FACE_MEDIUM, t.error)
+            words(mut v, "text", text, .Fill, 13.5, ui.FACE_MEDIUM, if a.pleased { t.text } else { t.error })
             icon_button(mut v, "close", t.tr("Dismiss"), .Close, 14.0, t.soft, t, .Dismiss)
         }
     }

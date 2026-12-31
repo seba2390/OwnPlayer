@@ -48,6 +48,7 @@ pub enum Popup {
     /// Rules being written. The page behind shows what they pick.
     Rules
     Delete
+    Import { from: Origin }
 }
 
 pub struct Lists {
@@ -58,7 +59,7 @@ pub struct Lists {
 }
 
 /// Where the open playlist is in `lists.all`.
-priv fn App.open_list(a: App) -> Option<u64> {
+fn App.open_list(a: App) -> Option<u64> {
     if !(a.at.page is .Playlist) { return .None }
     for i in 0..a.lists.all.len() { if "${a.lists.all[i].id}" == a.at.open { return .Some(i) } }
     .None

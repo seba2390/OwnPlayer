@@ -1,0 +1,66 @@
+namespace ownplayer.imports
+
+fn track(title: str, artist: str, album: str, s: u64) -> ownplayer.track.Track {
+    ownplayer.track.from_file("/m/$title $artist $s.flac", 10, ownplayer.track.Tags { title: title.clone(), artist: artist.clone(), album: album.clone(), duration_ms: s * 1000 })
+}
+
+fn sheets(file: str, text: str) -> Vec<Sheet> { read(file, std.bytes.of_str(text)) ?? [] }
+
+test "a file from Exportify is read with all it says" {
+    let text = "\u{feff}Track URI,ISRC,Track Name,Album Name,Artist Name(s),Release Date,Duration (ms)\r\nspotify:track:4uLU6hMCjMI75M1A2tKUQC,DKABC1,\"Elm, \"\"again\"\"\",Trees,Ann;Bo,2001,205000\r\n,,,,,,\r\n"
+    let all = sheets("/d/my_road_trip (1).csv", text)
+    assert all.len() == 1 && all[0].name == "my road trip" && all[0].songs == [
+        Wanted { title: "Elm, \"again\"", artist: "Ann, Bo", album: "Trees", duration_ms: 205_000, isrc: "DKABC1", url: "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC" }
+    ]
+}
+
+test "a file from Tune My Music can hold several playlists, and what YouTube adds is left out" {
+    let text = "Track name,Artist name,Album,Playlist name,Type,ISRC\nAnn - Elm (Official Video),Ann,,Road,Playlist,\nOak [Lyrics],Bo - Topic,,Night,Playlist,\n,Ann,,Artists,Artist,\nAsh (Live),CyVEVO,,Road,Playlist,\n"
+    let all = sheets("My YouTube Music Library.csv", text)
+    assert [s.name.clone() for s in all] == ["Road", "Night"]
+    assert [(w.title.clone(), w.artist.clone()) for w in all[0].songs] == [("Elm", "Ann"), ("Ash (Live)", "Cy")]
+    assert all[1].songs[0].title == "Oak" && all[1].songs[0].artist == "Bo"
+}
+
+test "Apple's XML keeps the playlist's order, and its text files are UTF-16 with tabs" {
+    let text = "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>Tracks</key><dict><key>7</key><dict><key>Track ID</key><integer>7</integer><key>Name</key><string>Salt &amp; Sea</string><key>Artist</key><string>Ann</string><key>Total Time</key><integer>61000</integer></dict><key>9</key><dict><key>Track ID</key><integer>9</integer><key>Name</key><string>Oak</string><key>Artist</key><string>Bo</string></dict></dict><key>Playlists</key><array><dict><key>Name</key><string>Night</string><key>Playlist ID</key><integer>1</integer><key>Playlist Items</key><array><dict><key>Track ID</key><integer>9</integer></dict><dict><key>Track ID</key><integer>7</integer></dict></array></dict></array></dict></plist>"
+    let all = sheets("Night.xml", text)
+    assert all.len() == 1 && all[0].name == "Night" && [w.title.clone() for w in all[0].songs] == ["Oak", "Salt & Sea"] && all[0].songs[1].duration_ms == 61_000
+    let wide: Vec<u8> = [0xff, 0xfe]
+    for c in "Navn\tKunstner\tTid\r\nÆble\tBo\t125\r\n".chars() { let u: u32 = c; wide.push((u & 0xff).to_u8()); wide.push((u >> 8).to_u8()) }
+    assert (read("Nat.txt", wide) ?? [])[0].songs == [Wanted { title: "Æble", artist: "Bo", duration_ms: 125_000 }]
+}
+
+test "plain lines are read, and what isn't a list of songs is refused" {
+    assert sheets("a.txt", "Ann - Elm\nBo - Oak - Live\n")[0].songs == [Wanted { title: "Elm", artist: "Ann" }, Wanted { title: "Oak - Live", artist: "Bo" }]
+    assert (try read("bank.csv", std.bytes.of_str("Date,Amount\n1,2\n"))) == .Err(.NoSongs)
+    assert (try read("a.csv", std.bytes.of_str(""))) == .Err(.NoSongs)
+    assert (try read("all.zip", [0x50, 0x4b, 3, 4, 0])) == .Err(.Packed)
+}
+
+fn find(x: Index, tracks: [ownplayer.track.Track], title: str, artist: str, album: str, s: u64) -> Option<u64> {
+    x.find(tracks, Wanted { title: title.clone(), artist: artist.clone(), album: album.clone(), duration_ms: s * 1000 })
+}
+
+test "a song is found by title, artist and length, whatever its release is called" {
+    let tracks = [
+        track("Elm", "Ann feat. Bo", "Trees", 200), track("Elm (Live)", "Ann", "Hall", 230), track("Elm", "Cy", "Other", 200), track("Oak (Remastered 2011)", "Bo", "Trees", 180)
+        track("Oak", "Bo", "Best Of", 181), track("(I Can't Get No) Rest", "Dee", "", 150), track("Fir (Kai Remix)", "Bo", "", 300)
+    ]
+    let x = Index.of(tracks)
+    assert find(x, tracks, "Elm (feat. Bo)", "Ann, Bo", "", 201) == .Some(0)
+    assert find(x, tracks, "ELM - 2020 Remaster", "ann", "", 0) == .Some(0)
+    assert find(x, tracks, "Elm - Live at the Hall", "Ann", "", 231) == .Some(1)
+    assert find(x, tracks, "Elm", "Dee", "", 200) is .None
+    assert find(x, tracks, "Elm", "Ann", "", 300) is .None
+    assert find(x, tracks, "Oak", "Bo", "Trees", 180) == .Some(3) && find(x, tracks, "Oak", "Bo", "Best of", 181) == .Some(4)
+    assert find(x, tracks, "Rest", "Dee", "", 151) == .Some(5) && find(x, tracks, "Rest", "Dee", "", 0) is .None
+    assert find(x, tracks, "Fir - Kai Remix", "Bo", "", 300) == .Some(6) && find(x, tracks, "Fir - Max Remix", "Bo", "", 300) is .None && find(x, tracks, "Fir", "Bo", "", 300) is .None
+    assert find(x, tracks, "Elm", "", "", 200) is .None
+}
+
+test "missing songs are written so that they can be read again" {
+    let all = [Wanted { title: "Æble, \"rød\"", artist: "Ann", album: "Trees", duration_ms: 125_000, isrc: "X", url: "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC" }, Wanted { title: "Oak", artist: "Bo" }]
+    assert (read("a.csv", ownplayer.imports.missing.written(all, .Csv)) ?? [])[0].songs == all
+    assert ownplayer.imports.missing.written(all, .Text) == std.bytes.of_str("Ann - Æble, \"rød\"\nBo - Oak\n")
+}

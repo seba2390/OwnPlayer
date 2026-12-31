@@ -4,7 +4,7 @@ namespace ownplayer.app
 @derive(Copy, Eq)
 pub enum Icon {
     Play, Pause, Next, Previous, Shuffle, Repeat, RepeatOne, Heart, HeartFull, Speaker, Muted, Plus, Minus, Close, Restore
-    Home, Note, Person, Disc, Bars, Search, Sliders, Equalizer, Down, Up, Back, Forward, Grid, Lines, AddToList, Queue, Folder, Check, Pencil, Map, Expand, Gear, Skip, Stop, Headphones, Loudspeaker, Screen, Sun, Moon, Timing, Dots, News, Sparkle, Web, Info, Download, Wrench, Shield, Trash, Bug, Panel
+    Home, Note, Person, Disc, Bars, Search, Sliders, Equalizer, Down, Up, Back, Forward, Grid, Lines, AddToList, Queue, Folder, Check, Pencil, Map, Expand, Gear, Skip, Stop, Headphones, Loudspeaker, Screen, Sun, Moon, Timing, Dots, News, Sparkle, Web, Info, Download, Wrench, Shield, Trash, Bug, Panel, Upload, YouTube, Spotify, AppleMusic
 }
 
 /// Each icon is laid out on a 20 by 20 grid and scaled to `size`.
@@ -177,6 +177,34 @@ pub fn icon(mut v: ui.View<Msg>, key: str, which: Icon, size: f32, ink: ui.Color
                 let round = ui.canvas.StrokeStyle { caps: ui.CAP_ROUND, ..pen }
                 c.line(pt(k, 10.0, 3.4), pt(k, 10.0, 12.2), round); c.line(pt(k, 6.2, 8.6), pt(k, 10.0, 12.4), round); c.line(pt(k, 13.8, 8.6), pt(k, 10.0, 12.4), round)
                 c.line(pt(k, 3.8, 13.0), pt(k, 3.8, 16.4), round); c.line(pt(k, 3.8, 16.4), pt(k, 16.2, 16.4), round); c.line(pt(k, 16.2, 16.4), pt(k, 16.2, 13.0), round)
+            }
+            .Upload => {
+                let round = ui.canvas.StrokeStyle { caps: ui.CAP_ROUND, ..pen }
+                c.line(pt(k, 10.0, 3.6), pt(k, 10.0, 12.4), round); c.line(pt(k, 6.2, 7.4), pt(k, 10.0, 3.6), round); c.line(pt(k, 13.8, 7.4), pt(k, 10.0, 3.6), round)
+                c.line(pt(k, 3.8, 13.0), pt(k, 3.8, 16.4), round); c.line(pt(k, 3.8, 16.4), pt(k, 16.2, 16.4), round); c.line(pt(k, 16.2, 16.4), pt(k, 16.2, 13.0), round)
+            }
+            // A screen with a triangle in it.
+            .YouTube => {
+                let round = ui.canvas.StrokeStyle { caps: ui.CAP_ROUND, ..pen }
+                c.line(pt(k, 5.0, 4.2), pt(k, 15.0, 4.2), round); c.line(pt(k, 5.0, 15.8), pt(k, 15.0, 15.8), round); c.line(pt(k, 2.2, 7.0), pt(k, 2.2, 13.0), round); c.line(pt(k, 17.8, 7.0), pt(k, 17.8, 13.0), round)
+                c.arc(pt(k, 5.0, 7.0), 2.8 * k, 3.1416, 4.7124, round); c.arc(pt(k, 15.0, 7.0), 2.8 * k, 4.7124, 6.2832, round)
+                c.arc(pt(k, 15.0, 13.0), 2.8 * k, 0.0, 1.5708, round); c.arc(pt(k, 5.0, 13.0), 2.8 * k, 1.5708, 3.1416, round)
+                c.tri_solid(pt(k, 8.2, 7.0), pt(k, 13.2, 10.0), pt(k, 8.2, 13.0), ink, 0)
+            }
+            // Three waves in a circle.
+            .Spotify => {
+                let round = ui.canvas.StrokeStyle { caps: ui.CAP_ROUND, ..pen }
+                c.arc(pt(k, 10.0, 10.0), 7.8 * k, 0.0, 6.2832, pen)
+                c.quad_bezier(pt(k, 5.8, 7.8), pt(k, 10.6, 6.2), pt(k, 14.4, 8.4), round)
+                c.quad_bezier(pt(k, 6.3, 10.6), pt(k, 10.4, 9.3), pt(k, 13.6, 11.1), round)
+                c.quad_bezier(pt(k, 6.8, 13.2), pt(k, 10.2, 12.2), pt(k, 12.7, 13.6), round)
+            }
+            // Two notes under one beam.
+            .AppleMusic => {
+                let round = ui.canvas.StrokeStyle { caps: ui.CAP_ROUND, ..pen }
+                c.line(pt(k, 7.6, 14.8), pt(k, 7.6, 5.2), round); c.line(pt(k, 16.0, 13.2), pt(k, 16.0, 3.4), round)
+                c.line(pt(k, 7.6, 5.2), pt(k, 16.0, 3.4), wide)
+                c.arc(pt(k, 5.9, 14.9), 1.0 * k, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 2.0 * k, ink }); c.arc(pt(k, 14.3, 13.3), 1.0 * k, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 2.0 * k, ink })
             }
             // An open jaw at the upper right, and the handle.
             .Wrench => {

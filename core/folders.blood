@@ -1,4 +1,4 @@
-/// Asking for a music folder.
+/// Asking for a folder or a file.
 namespace ownplayer.folders
 
 @derive(Copy, Eq, Show)
@@ -11,9 +11,15 @@ pub enum Error {
 pub service FolderPicker {
     /// The chosen folder, or `.None` when the dialog was cancelled. `title` and `button` are written on it.
     fn pick(title: str, button: str) -> Option<str> fails { Error }
+    /// The chosen playlist file.
+    fn file(title: str, button: str) -> Option<str> fails { Error }
+    /// Where to write a file, which is called `name` unless the listener renames it.
+    fn place(title: str, button: str, name: str) -> Option<str> fails { Error }
 }
 
 /// Never offers a dialog.
 pub layer FolderPicker.Typed: FolderPicker {
     fn pick(_title: str, _button: str) -> Option<str> fails { Error } { fail .Unsupported }
+    fn file(_title: str, _button: str) -> Option<str> fails { Error } { fail .Unsupported }
+    fn place(_title: str, _button: str, _name: str) -> Option<str> fails { Error } { fail .Unsupported }
 }

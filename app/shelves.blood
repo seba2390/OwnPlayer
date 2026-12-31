@@ -111,10 +111,16 @@ fn hero(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     v.row("hero", ui.Box { h: .Fixed { pt: size + 22.0 }, gap: 26.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 22.0 } }) { mut v =>
         if a.playlist() is .Some(p) {
             mosaic(a, a.present(p), size, t, mut v)
+            let missing = a.missing_of(p).len()
+            if missing > 0 { length = if a.shown.is_empty() { t.put("{1} not in your library", [t.count(missing, "song")]) } else { t.put("{1}, {2} not in your library", [length, t.number(missing)]) } }
             let sort = if p.smart is .Some(_) { t.tr("Smart playlist") } else { t.tr("Playlist") }
             hero_words(mut v, |mut v: ui.View<Msg>| -> () { words(mut v, "above", sort, .Fill, 14.0, ui.FACE_SEMIBOLD, t.soft) }, p.name, length, size, t) { mut v =>
                 if !a.shown.is_empty() { pill(mut v, "play", t.tr("Play"), .Some(.Play), true, 44.0, t, .PlayAll { shuffle: false }) }
                 if p.smart is .Some(_) { pill(mut v, "rules", t.tr("Rules"), .Some(.Sliders), false, 44.0, t, .List { step: .AskRules }) }
+                if missing > 0 {
+                    let from = v.scope_id().child("export")
+                    pill(mut v, "export", t.tr("Export missing"), .Some(.Upload), false, 44.0, t, .Menu { step: .Open { of: .Export, from } })
+                }
                 pill(mut v, "rename", t.tr("Rename"), .Some(.Pencil), false, 44.0, t, .List { step: .AskRename })
                 pill(mut v, "delete", t.tr("Delete"), .None, false, 44.0, t, .List { step: .AskDelete })
             }

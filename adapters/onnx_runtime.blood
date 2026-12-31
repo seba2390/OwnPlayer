@@ -9,8 +9,28 @@ shareable extern service NativeOrt {
     fn hear(samples: [f32], letters: [u32], mut out: [f32]) -> i64 = "op_listen_hear"
     fn why(mut out: [u8]) -> u64 = "op_listen_why"
     fn hurry(on: u32) = "op_listen_hurry"
+    fn is_open() -> u32 = "op_listen_is_open"
     fn close() = "op_listen_close"
 }
+
+/// The same network on a Mac's Neural Engine, written there from the file that ONNX Runtime uses. It is about 75 times
+/// as fast as ONNX Runtime at its calmest, which goes on until it is ready and wherever it can't be used.
+shareable extern service NativeNeural {
+    fn open(folder: [u8], wait_ms: u32) -> u32 = "op_neural_open"
+    fn is_open() -> u32 = "op_neural_is_open"
+    fn begin(samples: [f32], letters: [u32]) -> i64 = "op_neural_begin"
+    fn next(mut out: [f32]) -> i64 = "op_neural_next"
+    fn end() = "op_neural_end"
+    fn why(mut out: [u8]) -> u64 = "op_neural_why"
+    fn close() = "op_neural_close"
+    fn forget() = "op_neural_forget"
+    fn rest() -> u32 = "op_neural_rest"
+}
+
+/// How long loading what was written before may take. The first time takes a minute, and isn't waited for.
+const LOAD_MS: u32 = 5_000
+/// The most steps in one stretch.
+const STRETCH: u64 = 800
 
 const RATE: u32 = 16_000
 const STEP_MS: u64 = 20
@@ -18,7 +38,7 @@ const STEP_MS: u64 = 20
 const NOT_A_TOKEN: u32 = 4_294_967_295
 
 /// `threads` leaves the rest of the computer to the listener's music.
-pub layer Listener.Omnilingual(move folder: str, threads: u32): Listener needs { std.sys.Fs, NativeOrt } {
+pub layer Listener.Omnilingual(move folder: str, threads: u32): Listener needs { std.sys.Fs, NativeOrt, NativeNeural } {
     let tokens: std.sync.Mutex<Map<str, u32>> = std.sync.Mutex.new<Map<str, u32>>(Map.new())
     defer drop_tokens(move tokens)
 
@@ -31,12 +51,11 @@ pub layer Listener.Omnilingual(move folder: str, threads: u32): Listener needs {
         let text = try { std.sys.Fs.read_text(std.path.join(folder, TOKENS))? } catch { _ => fail Unavailable { why: "the list of letters is missing" } }
         let read = numbers(text)
         std.sync.Mutex.with(tokens) { mut all: Map<str, u32> => all = read.clone() }
-        if NativeOrt.open(std.bytes.of_str(std.path.join(folder, LIBRARY)), std.bytes.of_str(std.path.join(folder, NETWORK)), threads) != 0 { fail Unavailable { why: reason() } }
+        if NativeNeural.open(std.bytes.of_str(folder), LOAD_MS) == 0 { open_runtime(folder, threads)? }
     }
     fn hear(samples: [f32], letters: [str]) -> Vec<f32> fails { Unavailable } {
-        // Its first number is silence.
-        let ids: Vec<u32> = [0]
-        std.sync.Mutex.with(tokens) { mut all: Map<str, u32> => for l in letters { ids.push(all.get(l) ?? NOT_A_TOKEN) } }
+        if NativeOrt.is_open() == 0 { open_runtime(folder, threads)? }
+        let ids = ids_of(tokens, letters)
         let width = ids.len() + 1
         let out: Vec<f32> = Vec.filled((samples.len() / (RATE.to_u64() / 1_000 * STEP_MS) + 2) * width, 0.0)
         let steps = NativeOrt.hear(samples, ids, mut out)
@@ -45,7 +64,43 @@ pub layer Listener.Omnilingual(move folder: str, threads: u32): Listener needs {
         out
     }
     fn hurry(on: bool) { NativeOrt.hurry(if on { 1 } else { 0 }) }
-    fn close() { NativeOrt.close() }
+    fn begin(sound: [f32], letters: [str]) -> u64 {
+        if NativeNeural.is_open() == 0 && NativeNeural.open(std.bytes.of_str(folder), 0) == 0 { return 0 }
+        // One of them in memory is enough.
+        NativeOrt.close()
+        let n = NativeNeural.begin(sound, ids_of(tokens, letters))
+        if n < 0 { 0 } else { n.to_u64() }
+    }
+    fn next(width: u64) -> Vec<f32> fails { Unavailable } {
+        let out: Vec<f32> = Vec.filled(STRETCH * width, 0.0)
+        let steps = NativeNeural.next(mut out)
+        if steps < 0 {
+            let room: Vec<u8> = Vec.filled(512, 0u8)
+            let n = std.num.min(NativeNeural.why(mut room), room.len())
+            fail Unavailable { why: std.text.from_utf8_lossy(room[0..n]) }
+        }
+        out.truncate(steps.to_u64() * width)
+        out
+    }
+    fn end() { NativeNeural.end() }
+    /// ONNX Runtime keeps itself cool.
+    fn rest() -> Rest {
+        if !(std.sys.Fs.exists(std.path.join(folder, "neural/version")) ?? false) { return .No }
+        match NativeNeural.rest() { 1 => .Battery, 2 => .Hot, _ => .No }
+    }
+    fn close() { NativeNeural.close(); NativeOrt.close() }
+    fn forget() { NativeNeural.forget(); NativeOrt.close() }
+}
+
+priv fn open_runtime(folder: str, threads: u32) needs { NativeOrt } fails { Unavailable } {
+    if NativeOrt.open(std.bytes.of_str(std.path.join(folder, LIBRARY)), std.bytes.of_str(std.path.join(folder, NETWORK)), threads) != 0 { fail Unavailable { why: reason() } }
+}
+
+/// The letters by their numbers in the model. The first number is silence.
+priv fn ids_of(tokens: std.sync.Mutex<Map<str, u32>>, letters: [str]) -> Vec<u32> {
+    let ids: Vec<u32> = [0]
+    std.sync.Mutex.with(tokens) { mut all: Map<str, u32> => for l in letters { ids.push(all.get(l) ?? NOT_A_TOKEN) } }
+    ids
 }
 
 priv fn drop_tokens(move tokens: std.sync.Mutex<Map<str, u32>>) { let _ = std.sync.Mutex.into_inner(move tokens) }

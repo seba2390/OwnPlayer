@@ -18,6 +18,8 @@ Package {
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "csv", source: .Blood }
+        Dep { name: "xml", source: .Blood }
     ]
     grants: [
         Grant { source: .Blood, via: ["http", "schedule"], caps: [.Clock] }
@@ -25,14 +27,18 @@ Package {
         Grant { source: .Blood, via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
     ffi: Ffi {
-        symbols: ["op_audio_*", "op_listen_*", "op_embed_*", "op_pinch_*", "op_system_*", "op_agent_*"]
+        symbols: ["op_audio_*", "op_listen_*", "op_neural_*", "op_embed_*", "op_pinch_*", "op_system_*", "op_agent_*"]
         common: Link {
-            c_sources: ["native/audio_out.c", "native/listener.c", "native/pinch.c", "native/system.c", "native/agent.c"]
+            c_sources: ["native/audio_out.c", "native/listener.c", "native/neural_parts.c", "native/pinch.c", "native/system.c", "native/agent.c"]
             include_dirs: ["native"]
             c_flags: ["-std=c17"]
         }
         linux: Link { libs: ["dl", "m"], ld_flags: ["-pthread"] }
-        macos: Link { frameworks: ["CoreFoundation"] }
+        macos: Link {
+            c_sources: ["native/neural.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["Accelerate", "CoreFoundation", "CoreML", "Foundation", "IOKit"]
+        }
         // miniaudio loads CoreAudio and WASAPI at run time, so macOS and Windows link nothing extra.
     }
 }

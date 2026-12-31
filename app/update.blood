@@ -179,6 +179,7 @@ fn App.act(
         .RemoveFolder => if a.leaving is .Some(path) { let gone = path.clone(); a.leaving = .None; a.remove_folder(gone)? }
         .Rescan => a.start_scan(scan)
         .List { step } => a.arrange_list(move step)?
+        .Import { step } => a.on_import(move step)?
         .Carry { step } => a.on_carry(step)?
         .Equalize { step } => a.tune(move step)?
         .Online { step } => a.do_online(move step)?
@@ -219,6 +220,8 @@ priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.
         .Timing { news } => a.hear_timing(move news)?
         .Finer { news } => a.hear_finer(move news)?
         .Update { item } => a.hear_update(move item)
+        // It may have come just as the card was closed.
+        .Import { sheets } => if a.imports.waiting { a.bring_lists(sheets)? }
         .Preview { key, got } => a.hear_preview(key, move got)?
         .Decoded { id, tape } => {
             // The queue only moves on by itself while its own song sounds.
@@ -297,6 +300,7 @@ priv fn App.hear(mut a: App, move item: ownplayer.worker.News, decode: std.sync.
                 .Suspicious { missing } => { a.jot(.Warn, "scan", "$missing songs seem to be missing, so nothing was removed"); a.say(a.theme.put("{1} songs seem to be missing, so nothing was removed. Is a disk unplugged?", ["$missing"])) }
             }
             a.lay_over()
+            a.find_missing()?
             a.timing.changed = true
             a.waves.changed = true
             a.evenness.changed = true
@@ -457,7 +461,7 @@ pub fn App.start_scan(mut a: App, scan: std.sync.Channel<ownplayer.worker.ScanJo
     let _ = scan.send(ownplayer.worker.ScanJob { folders: a.folders.clone(), known })
 }
 
-fn App.say(mut a: App, text: str) { a.error = .Some(text.clone()); a.brief = .None; a.filter() }
+fn App.say(mut a: App, text: str) { a.error = .Some(text.clone()); a.brief = .None; a.pleased = false; a.filter() }
 
 /// How long a line stays that nobody has to act on.
 const BRIEF_NS: u64 = 5_000_000_000
@@ -467,6 +471,9 @@ fn App.say_briefly(mut a: App, text: str) needs { std.sys.Clock } {
     a.say(text)
     a.brief = .Some((text.clone(), std.sys.Clock.now() + BRIEF_NS))
 }
+
+/// The same for something that went well.
+fn App.tell(mut a: App, text: str) needs { std.sys.Clock } { a.say_briefly(text); a.pleased = true }
 
 /// Takes it away again, unless something else is said by now.
 priv fn App.hush(mut a: App) needs { std.sys.Clock } {

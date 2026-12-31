@@ -1,0 +1,35 @@
+namespace ownplayer.app
+
+test "the caret of the field that is typed in blinks, and shows at once after a key" {
+    let c = Caret {}
+    let (field, button) = (ui.key("field"), ui.key("button"))
+    let ms = 1_000_000u64
+    assert c.move_on(field, 0) && c.shows
+    c.forget()
+    assert c.is_in(field, "a") && !c.is_in(button, "a")
+    assert !c.move_on(field, 100 * ms) && c.shows && c.next_ms > 0 && c.next_ms <= 531
+    assert c.move_on(field, 700 * ms) && !c.shows
+    assert !c.move_on(field, 800 * ms)
+    // Another letter.
+    assert c.is_in(field, "ab") && c.move_on(field, 900 * ms) && c.shows
+    assert c.move_on(field, 1500 * ms) && !c.shows
+    // A button that is pressed has no caret, and wakes nothing.
+    assert c.move_on(button, 1600 * ms)
+    c.forget()
+    assert !c.move_on(button, 1700 * ms) && !c.move_on(button, 9000 * ms) && c.next_ms == 0
+}
+
+fn glass_x(mut a: App, value: str) -> f32 {
+    a.query = value.clone()
+    let w = ui.Scene.open<Msg>(256, 400.0, 100.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(a, mut shell, ui.OutlineText {}, |a: App, mut v: ui.View<Msg>| { search_field_centred(a, mut v, "s", "Search", a.query, 300.0, a.theme, |move text: str| -> Msg { .Search { text } }) })
+    if w.rect_of(ui.key("s").child("mark").child("icon")) is .Some(r) { r.x } else { -1.0 }
+}
+
+test "a search in the middle of its box goes to the start once it is typed in" {
+    let a = App { theme: ownplayer.themes.Theme { calm: true, ..ownplayer.themes.find("") } }
+    assert glass_x(mut a, "") > 80.0 && glass_x(mut a, "a") == GLASS_LEFT
+    a.caret.on = ui.key("s").child("field")
+    assert glass_x(mut a, "") == GLASS_LEFT
+}

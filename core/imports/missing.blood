@@ -1,0 +1,60 @@
+/// The songs of imported playlists that aren't in the library. In a playlist such a song keeps its place under an id of
+/// its own, and gives it up when the song comes into the library.
+namespace ownplayer.imports.missing
+
+pub const TABLE: str = """
+CREATE TABLE missing_songs (
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, duration_ms INTEGER NOT NULL, isrc TEXT NOT NULL, url TEXT NOT NULL
+);
+"""
+
+const MARK: str = "missing:"
+
+/// The same song has the same id in every playlist.
+pub fn id_of(w: ownplayer.imports.Wanted) -> str { "$MARK${ownplayer.track.stable_id("${w.title}\n${w.artist}\n${w.album}\n${w.duration_ms}")}" }
+
+pub fn is_missing(id: str) -> bool { id.starts_with(MARK) }
+
+@derive(sql.Row)
+priv struct Row { id: str, title: str, artist: str, album: str, duration_ms: u64, isrc: str, url: str }
+
+/// All of them, by id. Those that no playlist has any more are forgotten.
+pub fn load() -> Map<str, ownplayer.imports.Wanted> needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM missing_songs WHERE id NOT IN (SELECT track_id FROM playlist_tracks)".exec()?
+    let out: Map<str, ownplayer.imports.Wanted> = Map.new()
+    for r in sql"SELECT id, title, artist, album, duration_ms, isrc, url FROM missing_songs".query_as<Row>()? {
+        let _ = out.insert(r.id.clone(), ownplayer.imports.Wanted { title: r.title.clone(), artist: r.artist.clone(), album: r.album.clone(), duration_ms: r.duration_ms, isrc: r.isrc.clone(), url: r.url.clone() })
+    }
+    out
+}
+
+pub fn save(all: [(str, ownplayer.imports.Wanted)]) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        for (id, w) in all {
+            let _ = tx.exec(sql"INSERT INTO missing_songs(id, title, artist, album, duration_ms, isrc, url) VALUES($id, ${w.title}, ${w.artist}, ${w.album}, ${w.duration_ms}, ${w.isrc}, ${w.url}) ON CONFLICT(id) DO NOTHING")?
+        }
+    }?
+}
+
+@derive(Copy, Eq, Show)
+pub enum Form { Csv, Text }
+
+pub fn Form.ending(f: Form) -> str { match f { .Csv => "csv", .Text => "txt" } }
+
+/// The songs as a file to take elsewhere. Excel only knows the letters of a CSV file that begins with a mark.
+pub fn written(all: [ownplayer.imports.Wanted], f: Form) -> Vec<u8> {
+    if f is .Text { return std.bytes.of_str("${std.text.join([if w.artist.is_empty() { w.title.clone() } else { "${w.artist} - ${w.title}" } for w in all], "\n")}\n") }
+    let out = std.bytes.Bytes.new()
+    out.push_bytes([0xef, 0xbb, 0xbf])
+    line(mut out, ["Title", "Artist", "Album", "Duration", "ISRC", "Link"])
+    for w in all { line(mut out, [w.title.clone(), w.artist.clone(), w.album.clone(), if w.duration_ms == 0 { "" } else { ownplayer.track.format_duration(w.duration_ms) }, w.isrc.clone(), w.url.clone()]) }
+    std.bytes.Bytes.into_vec(out)
+}
+
+priv fn line(mut out: std.bytes.Bytes, cells: [str]) {
+    for i in 0..cells.len() {
+        if i > 0 { out.push_byte(',') }
+        csv.write_field(mut out, std.bytes.of_str(cells[i]), csv.Options.rfc4180())
+    }
+    out.push_str("\r\n")
+}

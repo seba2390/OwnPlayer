@@ -3,8 +3,9 @@
 /// Both stand by a button that may be anywhere. `App.measure_pointed` finds out between frames where that is.
 namespace ownplayer.app
 
-/// What the menu is for: the song or the album its dots belong to, the order of the albums or the news, or a suggestion.
-pub enum DotsOf { Song { id: str }, Album { key: str }, Sort, NewsSort, Pick { key: str } }
+/// What the menu is for: the song or the album its dots belong to, the order of the albums or the news, a suggestion, where
+/// playlists come from, how the missing songs of one are written down, or the missing song at a place in the open one.
+pub enum DotsOf { Song { id: str }, Album { key: str }, Sort, NewsSort, Pick { key: str }, Import, Export, Missing { at: u64 } }
 
 pub enum MenuStep {
     /// Opens the menu by the button `from`, or closes it when it is open there.
@@ -23,7 +24,7 @@ pub struct Menu {
 @derive(Copy, Eq)
 enum Tip {
     Similar, List, Queue, Like, Unlike, More, Unqueue
-    Previous, Play, Pause, Next, ShuffleOn, ShuffleOff, RepeatOff, RepeatAll, RepeatOne, ShowQueue, Equalizer, Mute, Unmute, Device, Refuse, Web, Page, Owned, Preview, StopPreview, NoPreview
+    Previous, Play, Pause, Next, ShuffleOn, ShuffleOff, RepeatOff, RepeatAll, RepeatOne, ShowQueue, Equalizer, Mute, Unmute, Device, Refuse, Web, Page, Owned, Preview, StopPreview, NoPreview, Import, NewList
 }
 
 fn Tip.label(p: Tip) -> str {
@@ -34,6 +35,7 @@ fn Tip.label(p: Tip) -> str {
         .RepeatOff => "Repeat off", .RepeatAll => "Repeat all", .RepeatOne => "Repeat one", .ShowQueue => "Queue", .Equalizer => "Equalizer"
         .Mute => "Mute", .Unmute => "Unmute", .Device => "Play on", .Refuse => "Not for me"
         .Web | .Page => "Opens in your browser", .Owned => "Opens the album in your library", .Preview => "Play a preview", .StopPreview => "Stop the preview", .NoPreview => "No preview to be had"
+        .Import => "Import a playlist", .NewList => "New playlist"
     }
 }
 
@@ -165,7 +167,7 @@ fn App.listed_row(a: App, id: str) -> Option<u64> {
 fn dots_menu(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     let .Some(m) = a.menu else { return }
     let .Some(box) = m.box else { return }
-    let (left, top) = menu_place(box, match m.of { .Sort => ALBUM_SORTS.len(), .NewsSort => NEWS_SORTS.len(), .Pick { .. } => SHOPS.len(), .Song { id } => if a.listed_row(id) is .Some(_) { 4 } else { 3 }, .Album { .. } => 3 }, a.w, a.h)
+    let (left, top) = menu_place(box, match m.of { .Sort => ALBUM_SORTS.len(), .NewsSort => NEWS_SORTS.len(), .Pick { .. } => SHOPS.len(), .Import => ORIGINS.len(), .Export => 2, .Missing { .. } => SHOPS.len() + 1, .Song { id } => if a.listed_row(id) is .Some(_) { 4 } else { 3 }, .Album { .. } => 3 }, a.w, a.h)
     let whole = v.style(ui.Style { overlay: true })
     v.stack("menu", ui.Box { w: .Fill, h: .Fill, style: whole }) { mut v =>
         let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: unseen() })
@@ -190,13 +192,26 @@ fn dots_menu(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
                         menu_row(mut v, "shuffle", t.tr("Shuffle"), .Shuffle, t, .PlayAlbum { key: key.clone(), shuffle: true })
                         menu_row(mut v, "edit", t.tr("Edit metadata"), .Pencil, t, .Edit { step: .Album { key: key.clone() } })
                     }
-                    .Pick { key } => if a.pick_of(key) is .Some(p) { for s in SHOPS { menu_row(mut v, s.name(), t.put("Find on {1}", [s.name()]), .Search, t, .Online { step: .Visit { url: s.page(p) } }) } }
+                    .Pick { key } => if a.pick_of(key) is .Some(p) { shop_rows(p.artist, p.title, t, mut v) }
+                    .Import => for o in ORIGINS { menu_row(mut v, o.name(), o.name(), o.mark(), t, .Import { step: .Ask { from: o } }) }
+                    .Export => {
+                        menu_row(mut v, "csv", t.tr("As a table (CSV)"), .Grid, t, .Import { step: .Export { form: .Csv } })
+                        menu_row(mut v, "text", t.tr("As plain text"), .Lines, t, .Import { step: .Export { form: .Text } })
+                    }
+                    .Missing { at } => if a.open_list() is .Some(p) && at < a.lists.all[p].songs.len() && a.imports.missing.lookup(a.lists.all[p].songs[at]) is .Some(w) {
+                        shop_rows(w.artist, w.title, t, mut v)
+                        menu_row(mut v, "drop", t.tr("Remove from playlist"), .Close, t, .Import { step: .Drop { at } })
+                    }
                     .Sort => for by in ALBUM_SORTS { sort_row(mut v, by.label(), a.album_sort == by, t, .SortAlbums { by }) }
                     .NewsSort => for by in NEWS_SORTS { sort_row(mut v, by.label(a.news.part), a.news.sort == by, t, .News { step: .Sort { by } }) }
                 }
             }
         }
     }
+}
+
+priv fn shop_rows(artist: str, title: str, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    for s in SHOPS { menu_row(mut v, s.name(), t.put("Find on {1}", [s.name()]), .Search, t, .Online { step: .Visit { url: s.page(artist, title) } }) }
 }
 
 /// An order to choose, with a tick at the one in use.

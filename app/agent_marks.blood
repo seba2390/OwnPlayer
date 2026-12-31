@@ -2,8 +2,9 @@
 /// to keep that or undo it.
 namespace ownplayer.app
 
-/// A song that the agent took out, where it stood.
+/// A song that the agent took out, where it stood, or one that the library doesn't have.
 fn ghost_row(a: App, k: u64, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
+    if a.ghosts[k].missing is .Some(at) { missing_row(a, at, t, mut v); return }
     let i = a.ghosts[k].song
     let song: view ownplayer.track.Track = a.tracks[i]
     let (title, artist, album) = widths(a)

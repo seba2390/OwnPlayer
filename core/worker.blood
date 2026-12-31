@@ -52,6 +52,8 @@ pub enum News {
     Update { item: ownplayer.updates.worker.News }
     /// From the worker that looks for new releases.
     Releases { item: ownplayer.online.news.Found }
+    /// A playlist from another service was downloaded.
+    Import { sheets: Vec<ownplayer.imports.Sheet> }
 }
 
 /// Files read at once, and so how often a scan reports back.

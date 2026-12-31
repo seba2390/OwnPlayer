@@ -8,7 +8,7 @@ fn sidebar(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     })
     v.col("side", ui.Box { w: .Fixed { pt: SIDE_W }, h: .Fill, gap: 2.0, style: st }) { mut v =>
         brand(a, t, mut v)
-        search_field(mut v, "search", t.tr("Search your music"), a.query, t, |move text: str| -> Msg { .Search { text } })
+        search_field(a, mut v, "search", t.tr("Search your music"), a.query, t, |move text: str| -> Msg { .Search { text } })
         v.spacer("after_search", .Fill, .Fixed { pt: 6.0 })
         // In a low window the pages and the playlists scroll together, so that the playlists aren't squeezed out.
         // What there is to discover stays in sight under them.
@@ -53,7 +53,9 @@ priv fn pages(a: App, t: ownplayer.themes.Theme, mut v: ui.View<Msg>) {
     nav(mut v, high, "favorites", t.tr("Favorites"), .Heart, t.number(a.glance.favorites), a.at.page is .Favorites, t, .Show { page: .Favorites })
     v.row("lists_title", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, pad: ui.Insets { left: 10.0, top: 6.0, right: 2.0, bottom: 0.0 } }) { mut v =>
         words(mut v, "text", t.tr("Playlists"), .Fill, 13.0, ui.FACE_SEMIBOLD, t.soft)
-        icon_button(mut v, "new", t.tr("New playlist"), .Plus, 16.0, t.text, t, .List { step: .AskNew { song: "" } })
+        let from = v.scope_id().child("import").child("press")
+        tip_button(a, mut v, "import", .Import, .Download, 16.0, if a.is_open(from) { t.accent_text } else { t.text }, t, .Menu { step: .Open { of: .Import, from } })
+        tip_button(a, mut v, "new", .NewList, .Plus, 16.0, t.text, t, .List { step: .AskNew { song: "" } })
     }
 }
 

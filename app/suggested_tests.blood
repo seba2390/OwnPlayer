@@ -132,6 +132,6 @@ test "the page fits its window with a list, without one, and with the menu that 
         }
         let _ = page
         let p = pick("7", "A & B")
-        assert Shop.Bandcamp.page(p).starts_with("https://bandcamp.com/search?q=New") && Shop.Spotify.page(p).ends_with("A%20%26%20B") && Shop.Deezer.page(p).starts_with("https://www.deezer.com/search/New")
+        assert Shop.Bandcamp.page(p.artist, p.title).starts_with("https://bandcamp.com/search?q=New") && Shop.Spotify.page(p.artist, p.title).ends_with("A%20%26%20B") && Shop.Deezer.page(p.artist, p.title).starts_with("https://www.deezer.com/search/New")
     } }
 }

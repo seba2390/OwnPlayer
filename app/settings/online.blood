@@ -94,7 +94,12 @@ priv fn App.timing_note(a: App, size: u64) -> str {
     if !a.timing.here { return t.put("A small model listens to your songs and finds when each word is sung. It works on lyrics you have, and needs one download of {1}.", [t.size(size)]) }
     if !a.timing.on { return t.tr("Off, so lyrics keep the times they came with.") }
     let (done, all) = a.timing_count()
-    if done == all { t.put("Done for {1} with lyrics.", [t.count(all, "song")]) } else { t.put("{1} of {2} with lyrics done, the one that is playing first.", [t.number(done), t.count(all, "song")]) }
+    if done == all { return t.put("Done for {1} with lyrics.", [t.count(all, "song")]) }
+    match a.timing.rest {
+        .Battery => t.put("{1} of {2} with lyrics done. The rest waits for the charger.", [t.number(done), t.count(all, "song")])
+        .Hot => t.put("{1} of {2} with lyrics done. The rest waits until the computer is cooler.", [t.number(done), t.count(all, "song")])
+        .No => t.put("{1} of {2} with lyrics done, the one that is playing first.", [t.number(done), t.count(all, "song")])
+    }
 }
 
 /// What a source is called here, with a line about it.

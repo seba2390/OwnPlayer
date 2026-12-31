@@ -38,6 +38,8 @@ const LISTS: [str; 2] = ["playlist name", "playlist"]
 pub fn read(file: str, data: [u8]) -> Vec<Sheet> fails { Unreadable } {
     if data.len() > 3 && data[0] == 'P' && data[1] == 'K' && data[2] == 3 { fail .Packed }
     let text = text_of(data)
+    // The Music app ends its lines as Macs did long ago.
+    if text.contains("\r") && !text.contains("\n") { text = text.replace("\r", "\n") }
     let name = name_of(file)
     let all = if text[0..text.floor_char_boundary(std.num.min(text.len(), 600))].contains("<plist") { from_plist(text, name) } else { from_table(text, name) }
     all.retain(|s: Sheet| -> bool { !s.songs.is_empty() })

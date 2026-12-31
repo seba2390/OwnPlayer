@@ -66,7 +66,7 @@ test "missing songs are written so that they can be read again" {
 }
 
 test "a quote that is never closed costs no songs" {
-    let tabs = sheets("Mix.txt", "Name\tArtist\nElm\tAnn\n12\" Mix\tBo\n\"Oak\t7\" Band\nAsh\tCy")
+    let tabs = sheets("Mix.txt", "Name\tArtist\rElm\tAnn\r12\" Mix\tBo\r\"Oak\t7\" Band\rAsh\tCy\r")
     assert [w.title.clone() for w in tabs[0].songs] == ["Elm", "12\" Mix", "\"Oak", "Ash"]
     let commas = sheets("Mix.csv", "Name,Artist\n\"Elm\",Ann\n\"Oak,Bo\nAsh,Cy")
     assert [w.artist.clone() for w in commas[0].songs] == ["Ann", "Bo", "Cy"]

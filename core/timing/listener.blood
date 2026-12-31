@@ -38,7 +38,7 @@ pub shareable service Listener {
     /// also for what is being heard already.
     fn hurry(on: bool)
     /// Starts on a whole song, for a model that hears several pieces at once. Returns how many stretches `next` will give,
-    /// or 0 when it has to be heard piece by piece with `hear`.
+    /// or 0 when it has to be heard piece by piece with `hear`, which may change while that goes on.
     fn begin(sound: [f32], letters: [str]) -> u64
     /// The rows of the next stretch, each `width` numbers as from `hear`. They follow on from the last one.
     fn next(width: u64) -> Vec<f32> fails { Unavailable }
@@ -79,23 +79,19 @@ const CONTEXT_S: u64 = 2
 pub fn whole(sound: [f32], letters: [str], go_on: f32 -> bool) -> Option<Vec<f32>> needs { Listener } fails { Unavailable } {
     let m = Listener.model()
     let width = letters.len() + 2
+    let done: f32 = 0.0
+    if at_once(sound, letters, width, mut done, go_on) is .Some(heard) { return heard }
+    // Not at once, or it broke off: from the start, piece by piece.
     let out: Vec<f32> = []
-    let stretches = Listener.begin(sound, letters)
-    let broken = stretches == 0
-    for k in 0..stretches {
-        if !go_on(k.to_f32() / stretches.to_f32()) { Listener.end(); return .None }
-        match move (try Listener.next(width)) { .Ok(rows) => for x in rows { out.push(x) }, .Err(_) => { broken = true; break } }
-    }
-    Listener.end()
-    if !broken { return .Some(out) }
-    // What broke off is heard again from the start, piece by piece.
-    out = []
     let rate = m.rate.to_u64()
     let steps_a_second = 1_000 / m.step_ms
     let hop = PIECE_S - 2 * CONTEXT_S
     let at: u64 = 0
     while at * rate < sound.len() {
-        if !go_on((at * rate).to_f32() / sound.len().to_f32()) { return .None }
+        // It may have become ready meanwhile, and is then done with the whole song before this would be.
+        if at > 0 && at_once(sound, letters, width, mut done, go_on) is .Some(heard) { return heard }
+        done = std.num.max(done, (at * rate).to_f32() / sound.len().to_f32())
+        if !go_on(done) { return .None }
         let from = at.saturating_sub(CONTEXT_S)
         let until = std.num.min((at + hop + CONTEXT_S) * rate, sound.len())
         let row = Listener.hear(evened(sound[(from * rate)..until], rate), letters)?
@@ -106,6 +102,20 @@ pub fn whole(sound: [f32], letters: [str], go_on: f32 -> bool) -> Option<Vec<f32
         at += hop
     }
     .Some(out)
+}
+
+/// None when the song can't be heard at once, and otherwise what `whole` gives. `done` only ever grows.
+priv fn at_once(sound: [f32], letters: [str], width: u64, mut done: f32, go_on: f32 -> bool) -> Option<Option<Vec<f32>>> needs { Listener } {
+    let stretches = Listener.begin(sound, letters)
+    if stretches == 0 { return .None }
+    defer Listener.end()
+    let out: Vec<f32> = []
+    for k in 0..stretches {
+        done = std.num.max(done, k.to_f32() / stretches.to_f32())
+        if !go_on(done) { return .Some(.None) }
+        match move (try Listener.next(width)) { .Ok(rows) => for x in rows { out.push(x) }, .Err(_) => return .None }
+    }
+    .Some(.Some(out))
 }
 
 /// The same loudness for every piece, as the model learned it. A piece shorter than a second gets silence behind it.
